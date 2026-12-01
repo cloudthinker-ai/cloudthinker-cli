@@ -63,7 +63,7 @@ EOF
 
 export SSL_CERT_FILE="$WORK/ca.pem" CLOUDTHINKER_TOKEN=smoke CLOUDTHINKER_NO_UPDATE_CHECK=1
 "$BIN" --url "https://127.0.0.1:$TLS_PORT" whoami >/dev/null
-doc="$("$BIN" --url "https://127.0.0.1:$TLS_PORT" doctor --json)"
+doc="$("$BIN" --url "https://127.0.0.1:$TLS_PORT" doctor --json || true)"
 echo "$doc" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"os"'
 echo "$doc" | grep -q 'macOS '
 

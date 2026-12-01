@@ -148,7 +148,6 @@ class ConnectProxyHandler(socketserver.StreamRequestHandler):
 
 
 class LocalHTTPServer(http.server.ThreadingHTTPServer):
-    # The stock bind does a reverse DNS lookup of 127.0.0.1, which stalls for seconds on macOS runners.
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
         self.server_name = "127.0.0.1"
