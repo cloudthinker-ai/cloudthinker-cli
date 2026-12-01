@@ -76,13 +76,23 @@ elif command -v apk >/dev/null 2>&1; then
 elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   printf "Acquire::Retries 1;\nAcquire::http::Timeout 15;\n" >/etc/apt/apt.conf.d/99-cloudthinker-smoke
-  if ! apt-get update -qq >/dev/null 2>&1; then
-    sed -i -e "s#//security.debian.org/debian-security#//archive.debian.org/debian-security#g" \
-      -e "s#//security.debian.org#//archive.debian.org/debian-security#g" \
-      -e "s#//deb.debian.org#//archive.debian.org#g" -e "/-updates/d" /etc/apt/sources.list
-    apt-get -o Acquire::Check-Valid-Until=false update -qq >/dev/null 2>&1
+  for list in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+    [ -f "$list" ] || continue
+    sed -i -e "s#//archive.ubuntu.com#//azure.archive.ubuntu.com#g" \
+      -e "s#//security.ubuntu.com#//azure.archive.ubuntu.com#g" "$list"
+  done
+  apt-get update -qq >/tmp/apt.log 2>&1 || :
+  if ! apt-get install -s -qq curl ca-certificates xz-utils >/dev/null 2>&1; then
+    if [ -f /etc/apt/sources.list ]; then
+      sed -i -e "s#//security.debian.org/debian-security#//archive.debian.org/debian-security#g" \
+        -e "s#//security.debian.org#//archive.debian.org/debian-security#g" \
+        -e "s#//deb.debian.org#//archive.debian.org#g" -e "/-updates/d" /etc/apt/sources.list
+    fi
+    apt-get -o Acquire::Check-Valid-Until=false update -qq >/tmp/apt.log 2>&1 \
+      || { echo "apt-get update failed:"; tail -n 5 /tmp/apt.log; exit 1; }
   fi
-  apt-get install -y -qq --force-yes curl ca-certificates xz-utils >/dev/null 2>&1
+  apt-get install -y -qq --force-yes curl ca-certificates xz-utils >/tmp/apt.log 2>&1 \
+    || { echo "apt-get install failed:"; tail -n 5 /tmp/apt.log; exit 1; }
 elif command -v zypper >/dev/null 2>&1; then
   zypper --non-interactive --quiet install --no-recommends curl tar xz gzip gawk >/dev/null
 elif command -v dnf >/dev/null 2>&1; then

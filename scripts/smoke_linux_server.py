@@ -147,13 +147,21 @@ class ConnectProxyHandler(socketserver.StreamRequestHandler):
             upstream.close()
 
 
+class LocalHTTPServer(http.server.ThreadingHTTPServer):
+    # The stock bind does a reverse DNS lookup of 127.0.0.1, which stalls for seconds on macOS runners.
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "127.0.0.1"
+        self.server_port = self.server_address[1]
+
+
 class ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
 
 def start_tls(directory: Path, cert: str, key: str) -> int:
-    secure = http.server.ThreadingHTTPServer(
+    secure = LocalHTTPServer(
         ("127.0.0.1", 0), partial(Handler, directory=str(directory))
     )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -171,7 +179,7 @@ def main() -> None:
         args = [a for a in args if a != "--drills"]
 
     directory = Path(args[0]).resolve()
-    server = http.server.ThreadingHTTPServer(
+    server = LocalHTTPServer(
         ("127.0.0.1", 0), partial(Handler, directory=str(directory))
     )
     print(server.server_address[1], flush=True)
@@ -182,7 +190,7 @@ def main() -> None:
         threading.Thread(target=proxy.serve_forever, daemon=True).start()
         print(proxy.server_address[1], flush=True)
 
-        skew = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SkewHandler)
+        skew = LocalHTTPServer(("127.0.0.1", 0), SkewHandler)
         threading.Thread(target=skew.serve_forever, daemon=True).start()
         print(skew.server_address[1], flush=True)
 

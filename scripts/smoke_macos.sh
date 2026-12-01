@@ -22,8 +22,9 @@ python3 -I "$SCRIPT_DIR/smoke_linux_server.py" --drills "$DIST" "$WORK/cert.pem"
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
 
-for _ in $(seq 1 50); do
+for _ in $(seq 1 600); do
   [ "$(wc -l < "$WORK/ports")" -ge 4 ] && break
+  kill -0 "$SERVER_PID" 2>/dev/null || break
   sleep 0.1
 done
 PORT="$(sed -n '1p' "$WORK/ports")"
