@@ -11,6 +11,37 @@ use crate::error::{CtError, CtResult};
 
 const TRANSPORT_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_POLL_INTERVAL: Duration = Duration::from_secs(30);
+/// Stop waiting when the server has not answered a single poll for this long.
+const UNREACHABLE_AFTER: Duration = Duration::from_secs(120);
+
+/// The two ways a wait ends without an answer, worded for the user.
+struct WaitEnd {
+    expired: CtError,
+    unreachable: CtError,
+}
+
+impl WaitEnd {
+    fn for_origin(base_url: &str) -> Self {
+        let host = url::Url::parse(base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_else(|| base_url.to_owned());
+        Self {
+            expired: device_code_expired(base_url),
+            unreachable: CtError::Timeout(format!(
+                "Login timed out waiting for {host}. Check that this server can reach {host} over HTTPS, or set HTTPS_PROXY."
+            )),
+        }
+    }
+
+    fn finish(self, unanswered: bool) -> CtError {
+        if unanswered {
+            self.unreachable
+        } else {
+            self.expired
+        }
+    }
+}
 
 /// Wait for a browser decision without ever polling faster than the server asks.
 pub async fn wait_for_device_token(
@@ -19,7 +50,7 @@ pub async fn wait_for_device_token(
 ) -> CtResult<StoredToken> {
     wait_for_device_token_with(
         authorization,
-        device_code_expired(client.base_url()),
+        WaitEnd::for_origin(client.base_url()),
         || client.poll_device_token(&authorization.device_code),
     )
     .await
@@ -27,7 +58,7 @@ pub async fn wait_for_device_token(
 
 async fn wait_for_device_token_with<F, Fut>(
     authorization: &DeviceAuthorization,
-    expired: CtError,
+    end: WaitEnd,
     mut poll: F,
 ) -> CtResult<StoredToken>
 where
@@ -38,18 +69,27 @@ where
         .checked_add(authorization.expires_in)
         .ok_or_else(|| CtError::Protocol("device response has invalid expires_in".into()))?;
     let mut interval = authorization.interval;
+    // Set while the last poll got no answer from the server; cleared by any answer.
+    let mut unanswered_since: Option<Instant> = None;
 
     loop {
         if tokio::time::timeout_at(deadline, tokio::time::sleep(interval))
             .await
             .is_err()
         {
-            return Err(expired);
+            return Err(end.finish(unanswered_since.is_some()));
         }
 
         let Ok(poll_result) = tokio::time::timeout_at(deadline, poll()).await else {
-            return Err(expired);
+            return Err(end.finish(unanswered_since.is_some()));
         };
+
+        match &poll_result {
+            Err(CtError::Transport(_)) => {
+                unanswered_since.get_or_insert_with(Instant::now);
+            }
+            _ => unanswered_since = None,
+        }
 
         match poll_result {
             Ok(DeviceTokenPoll::Token(token)) => return Ok(token),
@@ -73,8 +113,11 @@ where
             Err(error) => return Err(error),
         }
 
+        if unanswered_since.is_some_and(|since| since.elapsed() >= UNREACHABLE_AFTER) {
+            return Err(end.finish(true));
+        }
         if Instant::now() >= deadline {
-            return Err(expired);
+            return Err(end.finish(unanswered_since.is_some()));
         }
     }
 }
@@ -107,8 +150,8 @@ mod tests {
         }
     }
 
-    fn expired() -> CtError {
-        device_code_expired("https://app.cloudthinker.io")
+    fn expired() -> WaitEnd {
+        WaitEnd::for_origin("https://app.cloudthinker.io")
     }
 
     fn record_call(calls: &Mutex<Vec<Instant>>) {

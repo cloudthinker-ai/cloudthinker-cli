@@ -640,7 +640,7 @@ pub(crate) async fn download(
         .get(url)
         .send()
         .await
-        .map_err(|e| CtError::Transport(e.to_string()))?;
+        .map_err(|e| crate::error::transport_error(&e))?;
     let status = response.status();
     if !status.is_success() {
         return Err(install_error(format!(
@@ -664,7 +664,7 @@ pub(crate) async fn read_download(
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|e| CtError::Transport(e.to_string()))?
+        .map_err(|e| crate::error::transport_error(&e))?
     {
         if (body.len() + chunk.len()) as u64 > max_bytes {
             return Err(oversized_error(url, max_bytes, install_error));

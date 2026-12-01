@@ -25,6 +25,7 @@ use console as _;
 use flate2 as _;
 use fs2 as _;
 use globset as _;
+use hcl as _;
 use httparse as _;
 use indicatif as _;
 use landlock as _;
@@ -33,6 +34,7 @@ use open as _;
 use owo_colors as _;
 use rand as _;
 use regex as _;
+use reqwest as _;
 use rustix as _;
 use seccompiler as _;
 use serde as _;
@@ -44,6 +46,7 @@ use tempfile as _;
 use tokio as _;
 use tokio_util as _;
 use unicode_width as _;
+use url as _;
 use wiremock as _;
 
 use std::collections::VecDeque;
@@ -478,6 +481,10 @@ impl RecordingApi {
 
     fn start_with_token_shape(responses: Vec<(&str, String)>, legacy_token: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::start_on(listener, responses, legacy_token)
+    }
+
+    fn start_on(listener: TcpListener, responses: Vec<(&str, String)>, legacy_token: bool) -> Self {
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -998,8 +1005,533 @@ fn a_403_shows_the_server_reason_and_does_not_ask_for_a_login() {
     assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("API error 403: Unauthorized workspace access; ask a workspace admin"));
+    assert!(
+        stderr.contains("You do not have access to this workspace"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("pick another with --workspace"), "{stderr}");
+    assert!(
+        stderr.contains("Server said: Unauthorized workspace access"),
+        "{stderr}"
+    );
     assert!(!stderr.contains("not authenticated"));
+}
+
+fn closed_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+fn failure_line(cmd: &mut Command) -> String {
+    let output = cmd.arg("whoami").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.trim().lines().count(), 1, "{stderr}");
+    stderr
+}
+
+#[test]
+fn a_refused_connection_names_the_host_and_the_firewall_fix() {
+    let port = closed_port();
+
+    let stderr = failure_line(&mut cli(&format!("http://127.0.0.1:{port}")));
+
+    assert!(
+        stderr.contains(&format!("Cannot reach 127.0.0.1:{port} (connection refused). Allow outbound HTTPS to 127.0.0.1:{port} or set HTTPS_PROXY.")),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_unresolvable_host_says_dns_failed_and_what_to_check() {
+    let stderr = failure_line(&mut cli("https://nonexistent.invalid"));
+
+    assert!(
+        stderr.contains("Cannot find nonexistent.invalid (DNS lookup failed). Check the URL and this server's DNS settings, or set HTTPS_PROXY."),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_dead_proxy_is_named_instead_of_the_server() {
+    let port = closed_port();
+
+    let stderr = failure_line(cli("https://api.example.invalid").env(
+        "HTTPS_PROXY",
+        format!("http://user:secret@127.0.0.1:{port}"),
+    ));
+
+    assert!(
+        stderr.contains(&format!(
+            "Cannot reach the proxy 127.0.0.1:{port} (connection refused). Check HTTPS_PROXY"
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("secret"), "{stderr}");
+}
+
+#[test]
+fn doctor_reports_host_and_network_rows_with_proxy_credentials_hidden() {
+    let api = RoutedApi::start(doctor_routes(&[], &[]));
+    let home = doctor_home();
+
+    let (_, report, stderr) = doctor_json(
+        doctor_cli(&api.base_url, home.path())
+            .env("HTTPS_PROXY", "http://user:secret@proxy.example:3128")
+            .args(["doctor", "--json"]),
+    );
+
+    for id in ["os", "libc", "proxy", "dns", "tcp", "clock"] {
+        top_check(&report, id);
+    }
+    let proxy = top_check(&report, "proxy")["summary"].as_str().unwrap();
+    assert!(
+        proxy.contains("HTTPS_PROXY=http://proxy.example:3128 (credentials hidden)"),
+        "{proxy}"
+    );
+    assert!(!report.to_string().contains("secret"), "{stderr}");
+    assert_eq!(top_check(&report, "tcp")["status"], "healthy");
+}
+
+#[test]
+fn doctor_text_names_an_unreachable_server_and_the_firewall_fix() {
+    let port = closed_port();
+    let home = doctor_home();
+
+    let output = doctor_cli(&format!("http://127.0.0.1:{port}"), home.path())
+        .arg("doctor")
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains(&format!("Cannot reach 127.0.0.1:{port} (connection refused). Allow outbound HTTPS to 127.0.0.1:{port} or set HTTPS_PROXY.")),
+        "{stdout}"
+    );
+}
+
+fn report_body(request: &str) -> &str {
+    request.split("\r\n\r\n").nth(1).unwrap_or_default()
+}
+
+#[test]
+#[cfg(unix)]
+fn an_interrupted_command_is_reported_once_after_the_process_stops() {
+    for (signal, number) in [("-INT", 2), ("-ABRT", 6)] {
+        check_interrupted_command(signal, number);
+    }
+}
+
+#[cfg(unix)]
+fn check_interrupted_command(signal: &str, number: i32) {
+    use std::os::unix::process::ExitStatusExt;
+
+    let home = doctor_home();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "ulimit -c 0; exec \"$@\"", "sh"])
+        .arg(assert_cmd::cargo::cargo_bin("cloudthinker"))
+        .env("CLOUDTHINKER_URL", &base)
+        .env("CLOUDTHINKER_CONFIG_DIR", home.path().join("config"))
+        .env("HOME", home.path())
+        .env("CLOUDTHINKER_TOKEN", "test-access-token")
+        .env("CLOUDTHINKER_NO_UPDATE_CHECK", "1")
+        .env_remove("CLOUDTHINKER_WORKSPACE")
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .arg("whoami")
+        .spawn()
+        .unwrap();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let first_listener = listener.try_clone().unwrap();
+    let wait_for_request = std::thread::spawn(move || {
+        let (mut request, _) = first_listener.accept().unwrap();
+        assert!(read_request(&mut request).starts_with(b"GET /api/v1/cli/whoami"));
+        ready_tx.send(request).unwrap();
+    });
+    let ready = ready_rx.recv_timeout(Duration::from_secs(10));
+    let run_config = || {
+        doctor_cli(&base, home.path())
+            .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+            .args(["config", "get", "reports.auto"])
+            .output()
+            .unwrap()
+    };
+    let api = RecordingApi::start_on(
+        listener,
+        vec![("200 OK", r#"{"reference":"cr_00000000000000aa"}"#.into())],
+        false,
+    );
+    assert!(run_config().status.success());
+    assert!(
+        std::process::Command::new("kill")
+            .args([signal, &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(child.wait().unwrap().signal(), Some(number));
+    let _held_request = ready.unwrap();
+    wait_for_request.join().unwrap();
+    assert!(api.requests().is_empty(), "reported a running process");
+
+    let recovered = run_config();
+    assert!(recovered.status.success());
+    let stderr = String::from_utf8_lossy(&recovered.stderr);
+    assert!(!stderr.to_lowercase().contains("crash"), "{stderr}");
+    assert!(run_config().status.success());
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    let body = report_body(&requests[0]);
+    assert!(body.contains(r#""kind":"interrupted""#), "{body}");
+    assert!(!body.contains(r#""kind":"crash""#), "{body}");
+    assert!(body.contains(r#""command":"whoami""#), "{body}");
+    assert!(body.contains("command started"), "{body}");
+    assert!(!body.contains("test-access-token"), "{body}");
+
+    let out = home.path().join("doctor-report.json");
+    doctor_cli("http://127.0.0.1:9", home.path())
+        .args(["doctor", "--report", "--out"])
+        .arg(&out)
+        .assert()
+        .success();
+    let bundle = std::fs::read_to_string(&out).unwrap();
+    assert!(!bundle.contains("The previous CloudThinker command stopped"));
+}
+
+#[test]
+fn a_crash_sends_its_report_by_default_and_prints_the_reference() {
+    let home = doctor_home();
+    let api = RecordingApi::start(vec![(
+        "200 OK",
+        r#"{"reference":"cr_00000000000000aa"}"#.into(),
+    )]);
+
+    let output = doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .env("CLOUDTHINKER_TEST_PANIC", "1")
+        .env("PLANTED_SECRET", "planted-env-value-123")
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(101));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("Crash report sent: cr_00000000000000aa"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Crash reports are on"), "{stderr}");
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(requests[0].starts_with("POST /api/v1/client-events/cli-report"));
+    assert!(!requests[0].to_ascii_lowercase().contains("authorization"));
+    let body = report_body(&requests[0]);
+    for field in [
+        "\"kind\":\"crash\"",
+        "\"command\":\"doctor\"",
+        "\"flags\":[\"--json\"]",
+        "\"exit_code\":101",
+        "forced test crash",
+        "\"server\":\"custom\"",
+        "\"first_run_after_update\":true",
+    ] {
+        assert!(body.contains(field), "{field} missing from {body}");
+    }
+    for secret in [
+        "planted-env-value-123",
+        "test-access-token",
+        &home.path().display().to_string(),
+    ] {
+        assert!(!body.contains(secret), "{secret} leaked into {body}");
+    }
+    let saved = std::fs::read_dir(home.path().join("config").join("reports"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("crash-"))
+        .count();
+    assert_eq!(saved, 1);
+}
+
+#[test]
+fn the_crash_notice_prints_only_on_the_first_run() {
+    let home = doctor_home();
+
+    let run = || {
+        doctor_cli("http://127.0.0.1:9", home.path())
+            .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+            .args(["config", "get", "reports.auto"])
+            .output()
+            .unwrap()
+    };
+    let first = String::from_utf8(run().stderr).unwrap();
+    let second = String::from_utf8(run().stderr).unwrap();
+
+    assert!(
+        first.contains("cloudthinker config set reports.auto false"),
+        "{first}"
+    );
+    assert!(!second.contains("Crash reports are on"), "{second}");
+}
+
+#[test]
+fn reports_auto_false_keeps_a_crash_on_this_machine() {
+    let home = doctor_home();
+    let api = RecordingApi::start(vec![]);
+
+    doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .args(["config", "set", "reports.auto", "false"])
+        .assert()
+        .code(0)
+        .stdout(predicates::str::contains("Crash reports are off"));
+    let output = doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .env("CLOUDTHINKER_TEST_PANIC", "1")
+        .arg("doctor")
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(101));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("Send the crash report with: cloudthinker doctor --report"),
+        "{stderr}"
+    );
+    assert!(api.requests().is_empty(), "{:?}", api.requests());
+}
+
+#[test]
+fn no_reports_env_never_sends_even_when_asked() {
+    let home = doctor_home();
+    let api = RecordingApi::start(vec![]);
+
+    let crash = doctor_cli(&api.base_url, home.path())
+        .env("CLOUDTHINKER_TEST_PANIC", "1")
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(crash.stderr).unwrap();
+    assert!(stderr.contains("--out report.json"), "{stderr}");
+    assert!(!stderr.contains("Crash reports are on"), "{stderr}");
+
+    doctor_cli(&api.base_url, home.path())
+        .args(["doctor", "--report", "--yes"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("CLOUDTHINKER_CLI_NO_REPORTS"));
+    assert!(
+        !api.requests()
+            .iter()
+            .any(|request| request.contains("cli-report")),
+        "{:?}",
+        api.requests()
+    );
+}
+
+#[test]
+fn doctor_report_out_saves_the_last_crash_without_personal_data() {
+    let home = doctor_home();
+    doctor_cli("http://127.0.0.1:9", home.path())
+        .env("CLOUDTHINKER_TEST_PANIC", "1")
+        .env("PLANTED_SECRET", "planted-env-value-123")
+        .arg("doctor")
+        .output()
+        .unwrap();
+    std::fs::write(
+        home.path().join("config").join("cli.log"),
+        "Authorization: Bearer opaque-secret-value\n",
+    )
+    .unwrap();
+    let out = home.path().join("bundle.json");
+
+    let output = doctor_cli("http://127.0.0.1:9", home.path())
+        .env("PLANTED_SECRET", "planted-env-value-123")
+        .args([
+            "doctor",
+            "--report",
+            "--message",
+            "token ct_pat_PLANTED99 from jane@example.com",
+        ])
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("Email it to support@cloudthinker.io."),
+        "{stdout}"
+    );
+    let bundle = std::fs::read_to_string(&out).unwrap();
+    for secret in [
+        "ct_pat_PLANTED99",
+        "jane@example.com",
+        "planted-env-value-123",
+        "opaque-secret-value",
+        "test-access-token",
+        &home.path().display().to_string(),
+    ] {
+        assert!(!bundle.contains(secret), "{secret} leaked into {bundle}");
+    }
+    for field in [
+        "\"kind\": \"issue\"",
+        "forced test crash",
+        "\"CLOUDTHINKER_URL\"",
+    ] {
+        assert!(bundle.contains(field), "{field} missing from {bundle}");
+    }
+    assert!(!bundle.contains("\"log\""), "{bundle}");
+}
+
+#[test]
+fn doctor_report_without_a_terminal_needs_yes_before_sending() {
+    let home = doctor_home();
+
+    doctor_cli("http://127.0.0.1:9", home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .args(["doctor", "--report"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("--yes"));
+}
+
+#[test]
+fn every_api_call_names_the_cli_version_and_command() {
+    let api = RecordingApi::start(vec![("200 OK", WHOAMI_BODY.into())]);
+
+    cli(&api.base_url).arg("whoami").output().unwrap();
+
+    let requests = api.requests();
+    let first = requests
+        .first()
+        .map(String::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    assert!(
+        first.contains(&format!(
+            "x-cloudthinker-cli-version: {}",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains("x-cloudthinker-cli-command: whoami"),
+        "{first}"
+    );
+}
+
+#[test]
+fn a_407_connect_proxy_prints_the_proxy_auth_line_without_leaking_credentials() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read as _, Write as _};
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"corp\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+
+    let stderr = failure_line(
+        cli("https://api.example.invalid").env("HTTPS_PROXY", format!("http://127.0.0.1:{port}")),
+    );
+    handle.join().unwrap();
+
+    assert!(
+        stderr.contains(&format!(
+            "The proxy 127.0.0.1:{port} needs a username and password. Put them in HTTPS_PROXY as http://user:pass@host:port."
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn doctor_reports_clock_skew_from_a_stale_server_date_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read as _, Write as _};
+        for _ in 0..4 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+            let mut buf = [0u8; 4096];
+            let read = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..read]);
+            let body = if req.contains("/api/v1/cli/whoami") {
+                r#"{"user_id":"00000000-0000-4000-8000-000000000001","user_email":"u@example.com","workspace_id":"00000000-0000-4000-8000-000000000002","workspace_name":"WS","organization_id":null}"#
+            } else {
+                r#"{"status":"ok"}"#
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nDate: Wed, 21 Oct 2015 07:28:00 GMT\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    let home = doctor_home();
+
+    let (_, report, _stderr) = doctor_json(
+        doctor_cli(&format!("http://127.0.0.1:{port}"), home.path())
+            .env_remove("CLOUDTHINKER_TOKEN")
+            .args(["doctor", "--json"]),
+    );
+    drop(handle);
+
+    let clock = top_check(&report, "clock");
+    assert_eq!(clock["status"], "error", "{clock}");
+    assert!(
+        clock["summary"]
+            .as_str()
+            .unwrap()
+            .contains("clock is off by"),
+        "{clock}"
+    );
+    assert!(
+        clock["action"].as_str().unwrap().contains("Fix NTP"),
+        "{clock}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_os_row_reports_wsl_when_wsl_env_is_set() {
+    let api = RoutedApi::start(doctor_routes(&[], &[]));
+    let home = doctor_home();
+
+    let (_, report, _) = doctor_json(
+        doctor_cli(&api.base_url, home.path())
+            .env("WSL_DISTRO_NAME", "Ubuntu")
+            .env("WSL_INTEROP", "/run/WSL/1_interop")
+            .args(["doctor", "--json"]),
+    );
+
+    let os = top_check(&report, "os")["summary"].as_str().unwrap();
+    assert!(os.contains("WSL 2"), "{os}");
+}
+
+#[test]
+fn ipv4_only_localhost_succeeds_even_when_ipv6_loopback_is_unserved() {
+    let api = RoutedApi::start(doctor_routes(&[], &[]));
+    let port = api.base_url.rsplit(':').next().unwrap();
+    let home = doctor_home();
+
+    let (_, report, _) = doctor_json(
+        doctor_cli(&format!("http://localhost:{port}"), home.path()).args(["doctor", "--json"]),
+    );
+
+    assert_eq!(top_check(&report, "tcp")["status"], "healthy");
+    assert_eq!(top_check(&report, "api")["status"], "healthy");
 }
 
 #[test]
@@ -1011,7 +1543,7 @@ fn a_rejected_credential_names_the_host_in_the_login_hint() {
         .assert()
         .code(3)
         .stderr(predicates::str::contains(format!(
-            "run `cloudthinker login --url {}`",
+            "Run `cloudthinker login --url {}`",
             api.base_url
         )));
 }
@@ -1371,6 +1903,62 @@ fn ca_rv_1_status_prints_summary_and_exits_0() {
         .success()
         .stdout(predicates::str::contains("review complete"))
         .stdout(predicates::str::contains("changes requested"));
+}
+
+#[test]
+fn review_status_reads_recent_attempts() {
+    let mut body: serde_json::Value =
+        serde_json::from_str(&review_body("failed", "failed", 0)).unwrap();
+    body["attempt_history"] = serde_json::json!({
+        "attempts": [{
+            "id": "11111111-1111-4111-8111-111111111111",
+            "current": true,
+            "created_at": "2026-07-20T00:00:00Z",
+            "settled_at": "2026-07-20T00:04:00Z",
+            "cause": "checkout_unavailable",
+            "failure_code": "setup_timed_out",
+            "disposition": "failed",
+            "retry": {
+                "operation": "remember",
+                "recorded_at": "2026-07-20T00:04:00Z",
+                "wake": "next_setup",
+                "held": false
+            }
+        }, {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "current": false,
+            "created_at": "2026-07-19T23:00:00Z",
+            "disposition": "future_disposition",
+            "cause": "future_cause"
+        }],
+        "has_more": false
+    });
+    let api = RecordingApi::start(vec![("200 OK", body.to_string()); 2]);
+    cli(&api.base_url)
+        .args(["review", "status", MR_URL])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Latest attempt: failed, setup timed out",
+        ))
+        .stdout(predicates::str::contains("retry booking recorded"))
+        .stdout(predicates::str::contains("ended 07-20 07:04:00 (UTC+7)"))
+        .stdout(predicates::str::contains(
+            "Earlier attempt: future_disposition, future cause",
+        ));
+
+    let reply = cli(&api.base_url)
+        .args(["review", "status", MR_URL, "--json"])
+        .output()
+        .unwrap();
+    assert!(reply.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+    assert_eq!(result["attempt_history"], body["attempt_history"]);
+    assert!(
+        api.requests()
+            .iter()
+            .all(|request| request.contains("include_attempt_history=true"))
+    );
 }
 
 // CA-RV-2: `findings <URL>` lists findings and exits 0 on a successful read
@@ -5819,7 +6407,12 @@ fn ca_cli_32_retry_forbidden_asks_an_admin() {
         stderr.contains("Missing permission: connectors:edit"),
         "{stderr}"
     );
-    assert!(stderr.contains("ask a workspace admin"), "{stderr}");
+    assert!(
+        stderr
+            .to_ascii_lowercase()
+            .contains("ask a workspace admin"),
+        "{stderr}"
+    );
 }
 
 // CA-CLI-33: a retry while a test runs says it is already testing and how to follow it.
@@ -6208,7 +6801,8 @@ fn ca_cli_40_unknown_server_values_render_raw() {
     let mut hostile = builtin_row(AWS_ID, "aws", Some("aws-prod"), true);
     hostile["status"] = "pau\u{1b}[31msed\u{7}".into();
     let mut unset = builtin_row(AWS_SECOND_ID, "aws", Some("aws-dev"), true);
-    unset["status"] = serde_json::Value::Null;
+    // The API now requires a status string. An unknown string still passes through.
+    unset["status"] = "unknown".into();
     let mut unset_detail = unset.clone();
     unset_detail["locations"] = serde_json::json!([]);
     let mut hostile_detail = hostile.clone();
@@ -6389,7 +6983,12 @@ fn ca_cli_42_disconnect_reports_server_refusals() {
         stderr.contains("Missing permission: connectors:edit"),
         "{stderr}"
     );
-    assert!(stderr.contains("ask a workspace admin"), "{stderr}");
+    assert!(
+        stderr
+            .to_ascii_lowercase()
+            .contains("ask a workspace admin"),
+        "{stderr}"
+    );
 
     let (code, _, stderr) = run_connections(&api, &["disconnect", "github", "--yes"]);
     assert_eq!(code, Some(1), "{stderr}");
@@ -7028,7 +7627,7 @@ fn doctor_text_names_healthy_areas_and_one_row_per_warning() {
         text,
         format!(
             "doctor · {} · {}\n\
-             ✓ Install · Sign-in · Network · Terminal · Project\n\
+             ✓ Install · Sign-in · Host · Network · Terminal · Project\n\
              ! Connections  None installed in this workspace\n\
              ! Agent        Not installed yet · cloudthinker agent\n",
             env!("CARGO_PKG_VERSION"),
@@ -7083,10 +7682,27 @@ fn doctor_text_signed_out_names_the_login_command() {
         text,
         format!(
             "doctor · {} · {base}\n\
-             ✓ Install · Network · Agent · Terminal · Project\n\
+             ✓ Install · Host · Network · Agent · Terminal · Project\n\
              ✗ Login  not signed in · cloudthinker login --url {base}\n",
             env!("CARGO_PKG_VERSION"),
             base = api.base_url
         )
     );
+}
+
+#[test]
+fn infra_strip_plan_writes_a_clean_dated_upload() {
+    let fixture = include_str!("fixtures/infra-ssm-drift-plan.json");
+    let output = cli("http://127.0.0.1:1")
+        .args(["infra", "strip-plan"])
+        .write_stdin(fixture)
+        .assert()
+        .success();
+    let stdout = &output.get_output().stdout;
+    let artifact: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+    assert_eq!(artifact["observed_at"], "2026-11-30T04:08:58Z");
+    assert!(artifact["plan"]["complete"].as_bool().unwrap());
+    let protected = String::from_utf8_lossy(stdout);
+    assert!(protected.contains("unmarked-console-drift"));
+    assert!(!protected.contains("fixture-sensitive-value-only"));
 }

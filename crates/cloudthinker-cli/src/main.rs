@@ -15,6 +15,7 @@ use predicates as _;
 
 mod commands;
 mod engine;
+mod infra_plan;
 mod skill;
 #[cfg(unix)]
 mod worker;
@@ -228,6 +229,10 @@ struct Cli {
     #[arg(long, short = 'y', global = true)]
     yes: bool,
 
+    /// Also print what the CLI logs to this terminal, for example while you work out why a command fails.
+    #[arg(long, global = true)]
+    verbose: bool,
+
     /// Agent screen for a bare `cloudthinker`: fullscreen (the default) or regular, which keeps the chat in terminal scrollback.
     #[arg(long, value_name = "MODE", value_parser = ["fullscreen", "regular"])]
     tui_mode: Option<String>,
@@ -293,7 +298,7 @@ enum Command {
     },
     #[command(
         about = "Diagnose this machine: login, API access, Connections, the agent, releases, terminal, and install paths",
-        long_about = "Read the server address and its source, the selected credential source, the signed-in account and workspace, API reachability, and up to 20 recorded Connection test snapshots. Also read the installed agent version, the skills the agent will load, the newest release on your update channel (stable on app.cloudthinker.io, dev elsewhere; skipped when offline), what your terminal supports from its environment, AGENTS.md or CLAUDE.md in this folder, and every install path with the steps to remove CloudThinker. No provider test, retry, repair, browser, login, or model is started.\n\nStored credentials may refresh through the normal guarded authentication flow. Doctor does not inspect or migrate legacy keyring logins. If compatible file credentials are absent, run cloudthinker whoami to inspect or migrate an older login before signing in again. Workspace selection never changes the active login.\n\nRequests use a 3-second timeout, credential locks wait up to 1 second, and Connection reads share a 15-second budget with concurrency 4. Network work is budgeted to finish within 70 seconds; local filesystem stalls are outside this bound. A recorded success can come from persisted Connection status and is not a fresh provider test. Server version compatibility is not checked. A CLOUDTHINKER_URL that differs from the default saved by login --url warns.\n\nStatuses: healthy, warn, error, skipped, unknown. Pending tests and no installed Connections warn without failing. Unknown phases or omitted snapshots fail with exit 1. Exits retain the CLI contract: 0 success/warnings, 1 failed/incomplete checks or transport errors, 2 invalid selection/request, 3 authentication/permission, 4 an explicit diagnostic deadline, 130 interrupted Connection reads."
+        long_about = "Read the server address and its source, the selected credential source, the signed-in account and workspace, API reachability, and up to 20 recorded Connection test snapshots. Also read the installed agent version, the skills the agent will load, the newest release on your update channel (stable on app.cloudthinker.io, dev elsewhere; skipped when offline), what your terminal supports from its environment, AGENTS.md or CLAUDE.md in this folder, and every install path with the steps to remove CloudThinker. No provider test, retry, repair, browser, login, or model is started.\n\nStored credentials may refresh through the normal guarded authentication flow. Doctor does not inspect or migrate legacy keyring logins. If compatible file credentials are absent, run cloudthinker whoami to inspect or migrate an older login before signing in again. Workspace selection never changes the active login.\n\nRequests use a 3-second timeout, credential locks wait up to 1 second, and Connection reads share a 15-second budget with concurrency 4. Network work is budgeted to finish within 70 seconds; local filesystem stalls are outside this bound. A recorded success can come from persisted Connection status and is not a fresh provider test. Server version compatibility is not checked. A CLOUDTHINKER_URL that differs from the default saved by login --url warns.\n\nStatuses: healthy, warn, error, skipped, unknown. Pending tests and no installed Connections warn without failing. Unknown phases or omitted snapshots fail with exit 1. Exits retain the CLI contract: 0 success/warnings, 1 failed/incomplete checks or transport errors, 2 invalid selection/request, 3 authentication/permission, 4 an explicit diagnostic deadline, 130 interrupted Connection reads.\n\nSomething broke? Run doctor --report to see exactly what would be sent (your last crash, these checks and your --message, with no tokens, environment values, paths or names), then answer y to send it; the recent log goes only if you also say y to that. --out <FILE> saves the report for you to email to support@cloudthinker.io instead. Crash reports send by themselves; turn that off with cloudthinker config set reports.auto false, or set CLOUDTHINKER_CLI_NO_REPORTS=1 to never send any."
     )]
     Doctor {
         #[arg(
@@ -301,9 +306,13 @@ enum Command {
             help = "Print one diagnostic JSON object on stdout, including failed checks and the exit code"
         )]
         json: bool,
+        #[command(flatten)]
+        report: commands::doctor::ReportArgs,
     },
     /// List or switch the workspace logins saved on this machine.
     Auth(AuthArgs),
+    /// Show or change CLI settings, such as whether crash reports send by themselves.
+    Config(commands::config::ConfigArgs),
     /// Cyber Apps, domains, runs, and findings; ask the agent to start a pentest.
     Cyber(CyberArgs),
     /// Call any CloudThinker public API operation by name, or by method and path.
@@ -313,6 +322,8 @@ enum Command {
     Api(ApiArgs),
     #[command(external_subcommand)]
     Public(Vec<String>),
+    /// Prepare Terraform plans for Infra.
+    Infra(commands::infra::InfraArgs),
     /// Run the worker on this machine and manage execution environments.
     Worker(commands::worker::WorkerArgs),
     /// Run the agent on a remote machine over SSH; it keeps running when the connection drops.
@@ -1063,7 +1074,7 @@ enum ReviewSub {
         #[arg(long, requires_all = ["worker", "connection", "provider"], help = "Exact repository path configured in Review.")]
         repository: Option<String>,
     },
-    /// One-shot summary of a review's current status.
+    /// Show the current review status and recent attempts.
     Status {
         /// The GitLab/GitHub merge-request URL.
         mr_url: String,
@@ -1399,7 +1410,56 @@ struct UpdateArgs {
     json: bool,
 }
 
+fn flag_names(command: &clap::Command, matches: &clap::ArgMatches, flags: &mut Vec<String>) {
+    for id in matches.ids() {
+        let typed =
+            matches.value_source(id.as_str()) == Some(clap::parser::ValueSource::CommandLine);
+        let Some(arg) = command.get_arguments().find(|arg| arg.get_id() == id) else {
+            continue;
+        };
+        if !typed || arg.is_positional() {
+            continue;
+        }
+        let name = arg
+            .get_long()
+            .map(|long| format!("--{long}"))
+            .or_else(|| arg.get_short().map(|short| format!("-{short}")));
+        if let Some(name) = name
+            && !flags.contains(&name)
+        {
+            flags.push(name);
+        }
+    }
+}
+
+fn command_path_and_flags(matches: &clap::ArgMatches) -> (Option<String>, Vec<String>) {
+    let root = Cli::command();
+    let mut names = Vec::new();
+    let mut flags = Vec::new();
+    let mut command = Some(&root);
+    let mut current = matches;
+    loop {
+        if let Some(command) = command {
+            flag_names(command, current, &mut flags);
+        }
+        let Some((name, sub)) = current.subcommand() else {
+            break;
+        };
+        command = command.and_then(|command| command.find_subcommand(name));
+        names.push(if command.is_some() { name } else { "public" });
+        current = sub;
+    }
+    ((!names.is_empty()).then(|| names.join(" ")), flags)
+}
+
 fn main() -> std::process::ExitCode {
+    cloudthinker_client::install_crypto_provider();
+    cloudthinker_client::report::init(
+        env!("CARGO_PKG_VERSION"),
+        env!("CLOUDTHINKER_BUILD_TARGET"),
+        option_env!("CLOUDTHINKER_BUILD_COMMIT"),
+    );
+    engine::crash::install_hook();
     let mut command = Cli::command();
     if std::env::args()
         .skip(1)
@@ -1419,6 +1479,17 @@ fn main() -> std::process::ExitCode {
         Err(error) => error.exit(),
     };
     drop_blank_env_selectors(&matches, &mut cli);
+    cloudthinker_client::cli_log::init(cli.verbose);
+    let (command_path, flags) = command_path_and_flags(&matches);
+    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+    cloudthinker_client::report::start_command(command_path.as_deref(), &flags);
+    let base_url = resolve_base_url(cli.url.clone());
+    engine::crash::set_base_url(&base_url);
+    engine::crash::first_run_notice();
+    let _active_run = engine::crash::track_run(&base_url);
+    if let Some(code) = engine::crash::forced_failure() {
+        return code.process();
+    }
     if let Some(module) = cli.skill {
         if cli.command.is_some() {
             engine::output::eprintln_error("--skill cannot be combined with a command");
@@ -1566,7 +1637,14 @@ async fn dispatch(cli: Cli, origin_source: OriginSource) -> ExitCode {
     } else {
         None
     };
+    cloudthinker_client::cli_log::info("command started");
     let code = run_command(command, &base_url, workspace, yes, origin_source).await;
+    cloudthinker_client::cli_log::info(&format!("command finished, exit code {}", code as u8));
+    cloudthinker_client::report::breadcrumb(
+        &format!("command finished exit {}", code as u8),
+        code == ExitCode::Ok,
+        None,
+    );
     if let Some(notice) = notice {
         notice.finish().await;
     }
@@ -1602,8 +1680,17 @@ async fn run_command(
         Command::Whoami { json } => {
             commands::whoami::run(base_url, workspace.as_deref(), json).await
         }
-        Command::Doctor { json } => {
-            commands::doctor::run(base_url, origin_source, workspace.as_deref(), json).await
+        Command::Config(args) => commands::config::run(args),
+        Command::Doctor { json, report } => {
+            commands::doctor::run(
+                base_url,
+                origin_source,
+                workspace.as_deref(),
+                json,
+                yes,
+                report,
+            )
+            .await
         }
         Command::Api(ApiArgs {
             check: Some(path), ..
@@ -2302,6 +2389,7 @@ async fn run_command(
             },
             CyberSub::Doctor { fix, json } => commands::cyber_doctor::doctor(fix, json).await,
         },
+        Command::Infra(args) => commands::infra::run(args).await,
         Command::Worker(args) => commands::worker::run(base_url, workspace.as_deref(), args).await,
         // Self-update talks to GitHub releases, not the CloudThinker API; the
         // global `--url` only picks the release channel (the prod origin

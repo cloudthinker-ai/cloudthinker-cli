@@ -15,6 +15,7 @@ use crate::doctor::{
     Area, Cause, Check, Fix, REQUEST_BUDGET, Report, Runner, SECTION_BUDGET, Status, overall,
 };
 use crate::error::{CtError, CtResult};
+use crate::host_probe::{Libc, OsSupport, ReachFailure};
 use crate::worker_api::{ProbeFailure, probe_origin};
 use crate::{display_origin, login_command, origin_of, other_origin};
 
@@ -162,6 +163,12 @@ fn check(id: &'static str, status: Status, summary: impl Into<String>) -> Server
         "configuration" => (Area::Account, "Server"),
         "credentials" => (Area::Account, "Login"),
         "api" => (Area::Server, "API"),
+        "os" => (Area::Host, "System"),
+        "libc" => (Area::Host, "Libc"),
+        "proxy" => (Area::Host, "Proxy"),
+        "dns" => (Area::Host, "DNS"),
+        "tcp" => (Area::Host, "Connect"),
+        "clock" => (Area::Host, "Clock"),
         "identity" => (Area::Account, "Account"),
         "workspace" => (Area::Account, "Workspace"),
         _ => (Area::Connections, "Connections"),
@@ -308,6 +315,10 @@ async fn collect(
             .detail(diagnosis.origin_source.label()),
     });
 
+    for row in host_checks(&origin).await {
+        report.push(row);
+    }
+
     let prepared = prepare(base_url, &origin, workspace);
     if let Err(error) = &prepared {
         let row = if matches!(error, CtError::Auth(_)) && EnvTokenStore::from_env().is_none() {
@@ -348,7 +359,9 @@ async fn collect(
     }
 
     let api_index = report.checks.len();
-    report.push(public_probe(base_url).await);
+    let (api, skew) = public_probe(base_url).await;
+    report.push(api);
+    report.push(clock_check(skew));
     let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(_) => {
@@ -538,7 +551,7 @@ fn snapshot_client(prepared: &Prepared, workspace_id: Uuid) -> CtResult<CtClient
     )
 }
 
-async fn public_probe(base_url: &str) -> ServerCheck {
+async fn public_probe(base_url: &str) -> (ServerCheck, Option<chrono::Duration>) {
     let failure = match tokio::time::timeout(PROBE_TIMEOUT, probe_origin(base_url)).await {
         Ok(Ok(probe)) => {
             let row = if (200..300).contains(&probe.status) {
@@ -554,7 +567,7 @@ async fn public_probe(base_url: &str) -> ServerCheck {
                 ))
                 .cause(Cause::Failure)
             };
-            return with_http(row, probe.status);
+            return (with_http(row, probe.status), probe.skew);
         }
         Ok(Err(failure)) => failure,
         Err(_) => ProbeFailure::Timeout,
@@ -566,7 +579,7 @@ async fn public_probe(base_url: &str) -> ServerCheck {
         ProbeFailure::Tls => "The public API TLS connection could not be verified.",
         ProbeFailure::Other => "The public API probe did not establish reachability.",
     };
-    check("api", Status::Unknown, summary)
+    let row = check("api", Status::Unknown, summary)
         .fix(step(
             "Check the configured origin, network, and trusted certificates; then run doctor again.",
         ))
@@ -574,7 +587,158 @@ async fn public_probe(base_url: &str) -> ServerCheck {
             Cause::Deadline
         } else {
             Cause::Failure
-        })
+        });
+    (row, None)
+}
+
+const CLOCK_LIMIT_SECS: i64 = 300;
+const REACH_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn host(id: &'static str, status: Status, summary: impl Into<String>) -> ServerCheck {
+    check(id, status, summary)
+}
+
+fn clock_check(skew: Option<chrono::Duration>) -> ServerCheck {
+    let Some(skew) = skew else {
+        return host("clock", Status::Skipped, "Needs a reply from the server").blocked_by("api");
+    };
+    let minutes = skew.num_seconds().abs() / 60;
+    if skew.num_seconds().abs() <= CLOCK_LIMIT_SECS {
+        return host("clock", Status::Pass, "Clock matches the server");
+    }
+    host(
+        "clock",
+        Status::Fail,
+        format!("This server's clock is off by {minutes} min."),
+    )
+    .fix(step(
+        "Fix NTP, then sign in again: expired logins and certificate errors follow a wrong clock.",
+    ))
+    .cause(Cause::Failure)
+}
+
+async fn host_checks(origin: &str) -> Vec<ServerCheck> {
+    let mut rows = Vec::new();
+    let os = tokio::task::spawn_blocking(crate::host_probe::os)
+        .await
+        .unwrap_or_else(|_| crate::host_probe::Os {
+            summary: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
+            version: None,
+            support: OsSupport::Current,
+        });
+    rows.push(match os.support {
+        OsSupport::Unsupported { reason, fix } => {
+            host("os", Status::Fail, format!("{} {reason}", os.summary))
+                .fix(step(fix))
+                .cause(Cause::Failure)
+        }
+        OsSupport::Fallback { note } => host("os", Status::Pass, format!("{}; {note}", os.summary)),
+        OsSupport::Current => host("os", Status::Pass, os.summary),
+    });
+    let libc = tokio::task::spawn_blocking(crate::host_probe::libc)
+        .await
+        .unwrap_or(Libc::Unknown);
+    rows.push(host(
+        "libc",
+        Status::Pass,
+        match libc {
+            Libc::StaticMusl => "Static musl build; no system libc needed".to_owned(),
+            Libc::Musl => "musl libc".to_owned(),
+            Libc::Glibc(version) => format!("glibc {version}"),
+            Libc::AppleLibSystem => "Apple system libraries (libSystem)".to_owned(),
+            Libc::WindowsMsvc => "Windows MSVC runtime".to_owned(),
+            Libc::Unknown => "System libc version not detected".to_owned(),
+        },
+    ));
+    let settings = crate::net_error::proxy_settings();
+    rows.push(if settings.is_empty() {
+        host(
+            "proxy",
+            Status::Pass,
+            "No proxy set (HTTPS_PROXY, HTTP_PROXY and NO_PROXY are empty)",
+        )
+    } else {
+        let shown = settings
+            .iter()
+            .map(|s| format!("{}={}", s.name, s.shown))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if settings.iter().all(|s| s.readable) {
+            host("proxy", Status::Pass, shown)
+        } else {
+            host("proxy", Status::Warn, format!("{shown}.")).fix(step(
+                "Write the proxy as http://user:pass@host:port in HTTPS_PROXY.",
+            ))
+        }
+    });
+    rows.extend(path_checks(origin).await);
+    rows
+}
+
+async fn path_checks(origin: &str) -> Vec<ServerCheck> {
+    let Ok(target) = url::Url::parse(origin) else {
+        return Vec::new();
+    };
+    let Some(host_name) = target.host_str() else {
+        return Vec::new();
+    };
+    let proxy = crate::net_error::env_proxy(&target);
+    let (name, port) = proxy.as_ref().map_or_else(
+        || {
+            (
+                host_name.to_owned(),
+                target.port_or_known_default().unwrap_or(443),
+            )
+        },
+        |p| (p.host.clone(), p.port),
+    );
+    let via = if proxy.is_some() { "the proxy " } else { "" };
+    let addrs = match crate::host_probe::resolve(&name, port).await {
+        Ok(addrs) => addrs,
+        Err(_) => {
+            let fix = if proxy.is_some() {
+                "Check the proxy name in HTTPS_PROXY."
+            } else {
+                "Check the URL and this server's DNS settings, or set HTTPS_PROXY."
+            };
+            return vec![
+                host(
+                    "dns",
+                    Status::Fail,
+                    format!("Cannot find {via}{name} (DNS lookup failed)."),
+                )
+                .fix(step(fix))
+                .cause(Cause::Failure),
+                host("tcp", Status::Skipped, "Needs DNS").blocked_by("dns"),
+            ];
+        }
+    };
+    let mut rows = vec![host(
+        "dns",
+        Status::Pass,
+        format!("{name} resolves ({} addresses)", addrs.len()),
+    )];
+    rows.push(
+        match crate::host_probe::connect(&addrs, REACH_TIMEOUT).await {
+            Ok(()) => host("tcp", Status::Pass, format!("{via}{name}:{port} reachable")),
+            Err(ReachFailure::Connect(why)) => {
+                let fix = if proxy.is_some() {
+                    "Check HTTPS_PROXY and that the proxy is running.".to_owned()
+                } else {
+                    format!("Allow outbound HTTPS to {name}:{port} or set HTTPS_PROXY.")
+                };
+                host(
+                    "tcp",
+                    Status::Fail,
+                    format!("Cannot reach {via}{name}:{port} ({why})."),
+                )
+                .fix(step(fix))
+                .cause(Cause::Failure)
+            }
+            Err(ReachFailure::Dns) => host("tcp", Status::Skipped, "Needs DNS").blocked_by("dns"),
+        },
+    );
+    rows
 }
 
 fn classify_error(error: &CtError) -> Cause {

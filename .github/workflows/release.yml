@@ -176,6 +176,22 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      # HAND-MAINTAINED addition: link the gnu builds against glibc 2.17 with zig so
+      # the installer's gnu path runs on RHEL/CentOS 7-era servers.
+      - name: Target glibc 2.17
+        if: ${{ contains(join(matrix.targets, ' '), 'unknown-linux-gnu') }}
+        shell: bash
+        run: bash scripts/zig_glibc.sh ${{ join(matrix.targets, ' ') }}
+      # HAND-MAINTAINED addition: pin the macOS deployment target so Xcode upgrades
+      # never silently raise the floor above 11.0 (Apple Silicon) or 10.12 (Intel).
+      - name: Pin macOS deployment target
+        if: ${{ contains(join(matrix.targets, ' '), 'apple-darwin') }}
+        shell: bash
+        run: |
+          case "${{ join(matrix.targets, ' ') }}" in
+            *aarch64-apple-darwin*) echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV" ;;
+            *x86_64-apple-darwin*) echo "MACOSX_DEPLOYMENT_TARGET=10.12" >> "$GITHUB_ENV" ;;
+          esac
       - name: Build artifacts
         run: |
           # Actually do builds and make zips and whatnot
@@ -309,6 +325,7 @@ jobs:
           dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
           echo "dist ran successfully"
           python3 scripts/patch_installer.py target/distrib/cloudthinker-cli-installer.sh
+          python3 scripts/patch_installer.py target/distrib/cloudthinker-cli-installer.ps1
 
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
       # Hand the global artifacts and manifest to the host job via the Actions
@@ -322,7 +339,8 @@ jobs:
           path: target/distrib
           enableCrossOsArchive: true
   # HAND-MAINTAINED addition: install every Linux build on the distros users
-  # run (old glibc, Amazon Linux, Alpine) with the real shell installer, then
+  # run (old glibc back to CentOS 7, Amazon Linux, Alpine) with the real shell
+  # installer, prove HTTPS works where getrandom is missing (kernel < 3.17), then
   # let the CLI install and start the agent it picks. A failure blocks host,
   # so no release ships a build that cannot start there. Images are pulled
   # by tag, so a broken upstream image shows up here as a failed install.
@@ -380,7 +398,85 @@ jobs:
         run: |
           bash scripts/smoke_linux.sh target/distrib \
             ubuntu:24.04 ubuntu:20.04 debian:12 rockylinux:8 \
-            amazonlinux:2 amazonlinux:2023 alpine:3.20
+            amazonlinux:2 amazonlinux:2023 alpine:3.20 \
+            registry.suse.com/bci/bci-base:15.6 registry.suse.com/suse/sles12sp5:latest opensuse/leap:15.6 \
+            centos:7 ubuntu:16.04 ubuntu:14.04 debian:9 debian:8
+
+  # HAND-MAINTAINED addition: install and verify the macOS builds on both Apple
+  # Silicon and Intel, including Mach-O deployment target floor, doctor OS row,
+  # TLS, 407 proxy auth, and clock skew.
+  smoke-macos:
+    needs:
+      - plan
+      - build-local-artifacts
+      - build-global-artifacts
+    if: ${{ needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch macOS artifacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: dist-local-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/distrib
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Fetch global artifacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: dist-global-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/distrib
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Install and verify on macOS
+        shell: bash
+        run: bash scripts/smoke_macos.sh target/distrib
+
+  # HAND-MAINTAINED addition: install and verify the Windows build under Windows
+  # PowerShell 5.1 (no admin rights), checking TLS, doctor OS row, 407 proxy auth,
+  # and clock skew.
+  smoke-windows:
+    needs:
+      - plan
+      - build-local-artifacts
+      - build-global-artifacts
+    if: ${{ needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch Windows artifacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: dist-local-x86_64-pc-windows-msvc-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/distrib
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Fetch global artifacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: dist-global-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/distrib
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Install and verify on Windows PowerShell 5.1
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_windows.ps1 target/distrib
 
   # Determines if we should publish/announce
   host:
@@ -389,11 +485,18 @@ jobs:
       - build-local-artifacts
       - build-global-artifacts
       - smoke-linux
-    # Only run if plan, local and global didn't fail (skipped is fine).
+      - smoke-macos
+      - smoke-windows
     # HAND-MAINTAINED divergence from dist's template: also run on pull_request
     # and main pushes so a build-only run exercises the host path; the Create GitHub Release
     # step below stays gated on publishing, so a PR run can never publish.
-    if: ${{ always() && needs.plan.result == 'success' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') && (needs.smoke-linux.result == 'skipped' || needs.smoke-linux.result == 'success') }}
+    if: >-
+      ${{ always() && needs.plan.result == 'success'
+      && needs.build-local-artifacts.result == 'success'
+      && needs.build-global-artifacts.result == 'success'
+      && needs.smoke-linux.result == 'success'
+      && needs.smoke-macos.result == 'success'
+      && needs.smoke-windows.result == 'success' }}
     # Publication: uploads assets and creates the GitHub Release.
     permissions:
       contents: write

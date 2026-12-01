@@ -1,3 +1,16 @@
+## [0.13.8]
+
+- Use `cloudthinker infra strip-plan` or `cloudthinker infra fetch-plan` to prepare a Terraform plan for Infra without sending state or secrets.
+- Run `cloudthinker review status` to see why recent attempts ended and whether a retry was booked.
+- `cloudthinker api` now says to run `cloudthinker login` when the API does not accept your sign-in, instead of a token error.
+- The Linux CLI now installs and logs in on older Linux kernels, such as RHEL 7 and CentOS 7, instead of stopping with "getentropy failed."
+- Run `cloudthinker worker` with the drift-runner profile to plan an Infra stack on your own runner, and upload a clean plan with `cloudthinker infra strip-plan` or `fetch-plan`.
+- When the CLI crashes it now sends a short crash report with no personal data and prints its reference; turn it off with `cloudthinker config set reports.auto false` or `CLOUDTHINKER_CLI_NO_REPORTS=1`. `cloudthinker doctor --report` shows a report before sending it, and every API error ends with its request id.
+- `cloudthinker doctor` no longer crashes on a machine without trusted CA certificates (for example a slim container); the release check says what to install instead.
+- The Windows installer supports PowerShell 5.1, proxies, and installs without admin rights.
+- If CloudThinker cannot start, the installer shows the error and what to try next. Run `cloudthinker doctor` to check your OS and connection.
+- CloudThinker can report an interrupted command the next time it runs. Set `CLOUDTHINKER_CLI_NO_REPORTS=1` to turn off reports.
+
 ## [0.13.6]
 
 - Ask for approval in the terminal with `agent -p` when you redirect the answer, and show who can approve when you need someone else.

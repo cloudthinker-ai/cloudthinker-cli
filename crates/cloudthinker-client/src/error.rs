@@ -3,7 +3,11 @@
 //! The binary crate maps these onto stable exit codes (`engine/exit.rs`); keep
 //! the variants coarse enough that the mapping stays a small table.
 
+use std::time::Duration;
+
 use cloudthinker_api::Error as ApiError;
+
+use crate::net_error::{self, NetFailure};
 
 /// Result alias used throughout the client crate.
 pub type CtResult<T> = Result<T, CtError>;
@@ -26,12 +30,13 @@ pub enum CtError {
 
     /// A structured API error carrying the HTTP status and safe backend
     /// message. The exit-code mapping keys off `status`.
-    #[error("API error {status}{}", .detail.as_deref().map(|d| format!(": {d}")).unwrap_or_default())]
+    #[error("{}", api_line(*status, detail.as_deref()))]
     Api { status: u16, detail: Option<String> },
 
-    /// A network / transport failure (connection reset, TLS, request timeout).
-    /// The watch loop tolerates a bounded run of these before giving up.
-    #[error("transport error: {0}")]
+    /// A network / transport failure (DNS, firewall, proxy, TLS, timeout),
+    /// already worded as one line saying what happened and what to do. The
+    /// watch loop tolerates a bounded run of these before giving up.
+    #[error("{0}")]
     Transport(String),
 
     /// The user gave an argument the client rejected before any request
@@ -97,6 +102,118 @@ impl CtError {
     }
 }
 
+/// Statuses whose `detail` is already the full user line.
+fn api_line(status: u16, detail: Option<&str>) -> String {
+    match (status, detail) {
+        (403 | 407 | 429 | 500..=599, Some(line)) => line.to_owned(),
+        (_, Some(note)) if note.starts_with(REQUEST_ID_NOTE) => {
+            format!("API error {status} {note}")
+        }
+        (_, Some(detail)) => format!("API error {status}: {detail}"),
+        (_, None) => format!("API error {status}"),
+    }
+}
+
+const REQUEST_ID_NOTE: &str = "(request id:";
+
+fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let id: String = headers
+        .get("x-request-id")?
+        .to_str()
+        .ok()?
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+        .take(64)
+        .collect();
+    (!id.is_empty()).then_some(id)
+}
+
+/// Fold a non-success response into the user line for its status, ending with
+/// the server's request id when it sent one so a report can name the request.
+fn status_error(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    detail: Option<String>,
+) -> CtError {
+    let error = status_line(status, headers, detail);
+    let Some(id) = request_id(headers) else {
+        crate::cli_log::warn(&format!("API error {status}"));
+        return error;
+    };
+    crate::cli_log::warn(&format!("API error {status} (request id: {id})"));
+    match error {
+        CtError::Api { status, detail } => CtError::Api {
+            status,
+            detail: Some(match detail {
+                Some(line) => format!("{line} {REQUEST_ID_NOTE} {id})"),
+                None => format!("{REQUEST_ID_NOTE} {id})"),
+            }),
+        },
+        other => other,
+    }
+}
+
+fn status_line(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    detail: Option<String>,
+) -> CtError {
+    let skew = net_error::clock_skew_note(headers);
+    match status {
+        401 => CtError::Api {
+            status,
+            detail: skew,
+        },
+        407 => CtError::Api {
+            status,
+            detail: Some(
+                NetFailure::ProxyAuth {
+                    proxy: net_error::http_proxy_label(),
+                }
+                .to_string(),
+            ),
+        },
+        429 => CtError::Api {
+            status,
+            detail: Some(net_error::rate_limit_line(crate::retry::retry_after(
+                headers,
+            ))),
+        },
+        500..=599 => CtError::Api {
+            status,
+            detail: Some(net_error::server_error_line(status)),
+        },
+        _ => CtError::Api { status, detail },
+    }
+}
+
+/// Seconds a 429 asks us to wait, only when short enough to wait out here.
+pub(crate) fn short_rate_limit_wait(error: &ApiError<()>) -> Option<Duration> {
+    let headers = match error {
+        ApiError::UnexpectedResponse(response) if response.status().as_u16() == 429 => {
+            response.headers()
+        }
+        ApiError::ErrorResponse(response) if response.status().as_u16() == 429 => {
+            response.headers()
+        }
+        _ => return None,
+    };
+    let wait = crate::retry::retry_after(headers).unwrap_or(Duration::from_secs(1));
+    (wait <= RATE_LIMIT_WAIT_CAP).then_some(wait)
+}
+
+const RATE_LIMIT_WAIT_CAP: Duration = Duration::from_secs(10);
+
+fn host_of(url: Option<&url::Url>, origin: &str) -> String {
+    url.and_then(|u| u.host_str().map(str::to_owned))
+        .or_else(|| {
+            url::Url::parse(origin)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| "the server".into())
+}
+
 pub fn is_retryable_status(status: u16) -> bool {
     matches!(status, 408 | 429 | 500..=599)
 }
@@ -138,34 +255,45 @@ pub(crate) fn parse_error_message(body: &str) -> Option<String> {
 ///
 /// Generic HTTP failures stay `UnexpectedResponse` so their status remains
 /// available while old servers may still return detail-only bodies. Reading
-/// that response body makes this conversion async. `InvalidResponsePayload`
-/// only represents a declared body that could not be decoded.
-pub(crate) async fn to_ct_error(err: ApiError<()>) -> CtError {
+/// that response body makes this conversion async. `origin` names the server
+/// when the error itself carries no URL.
+pub(crate) async fn to_ct_error_at(err: ApiError<()>, origin: &str) -> CtError {
     match err {
-        ApiError::ErrorResponse(rv) => {
-            let status = rv.status().as_u16();
-            CtError::Api {
-                status,
-                detail: None,
-            }
-        }
+        ApiError::ErrorResponse(rv) => status_error(rv.status().as_u16(), rv.headers(), None),
         ApiError::UnexpectedResponse(resp) => {
             let status = resp.status().as_u16();
-            let detail = resp
-                .text()
-                .await
+            let host = host_of(Some(resp.url()), origin);
+            let headers = resp.headers().clone();
+            let body = resp.bytes().await.unwrap_or_default();
+            let is_page = net_error::is_web_page(&headers) || net_error::body_is_web_page(&body);
+            if status != 407 && status < 500 && is_page {
+                return CtError::Transport(NetFailure::web_page(&host).to_string());
+            }
+            let detail = std::str::from_utf8(&body)
                 .ok()
-                .as_deref()
                 .and_then(parse_error_message);
-            CtError::Api { status, detail }
+            status_error(status, &headers, detail)
         }
-        ApiError::InvalidResponsePayload(_, parse_err) => {
+        ApiError::InvalidResponsePayload(body, parse_err) => {
+            if net_error::body_is_web_page(&body) {
+                return CtError::Transport(
+                    NetFailure::web_page(&host_of(None, origin)).to_string(),
+                );
+            }
             CtError::Protocol(format!("unreadable response body: {parse_err}"))
         }
-        ApiError::CommunicationError(e) => CtError::Transport(e.to_string()),
-        ApiError::ResponseBodyError(e) => CtError::Transport(e.to_string()),
-        ApiError::InvalidUpgrade(e) => CtError::Transport(e.to_string()),
-        ApiError::InvalidRequest(s) => CtError::Transport(s),
-        ApiError::Custom(s) => CtError::Transport(s),
+        ApiError::CommunicationError(e)
+        | ApiError::ResponseBodyError(e)
+        | ApiError::InvalidUpgrade(e) => transport_error(&e),
+        ApiError::InvalidRequest(s) | ApiError::Custom(s) => CtError::Transport(s),
     }
+}
+
+pub(crate) async fn to_ct_error(err: ApiError<()>) -> CtError {
+    to_ct_error_at(err, "").await
+}
+
+/// Word a failed request as one line saying what happened and what to do.
+pub(crate) fn transport_error(error: &reqwest::Error) -> CtError {
+    CtError::Transport(NetFailure::classify(error).to_string())
 }

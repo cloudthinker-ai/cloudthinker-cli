@@ -1,0 +1,159 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Run read-only Terraform checks in your AWS account.
+Parameters:
+  Cluster:
+    Type: String
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  Subnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  EgressPrefixList:
+    Type: String
+    AllowedPattern: '^pl-[0-9a-f]+$'
+  Image:
+    Type: String
+    AllowedPattern: '^.+@sha256:[0-9a-f]{64}$'
+  ExecutionRoleArn:
+    Type: String
+  CredentialSecretArn:
+    Type: String
+  GitDeployKeySecretArn:
+    Type: String
+    Default: ''
+  CloudThinkerUrl:
+    Type: String
+    AllowedPattern: '^https://[^/]+/?$'
+  RunnerId:
+    Type: String
+    AllowedPattern: '^[0-9a-f-]{36}$'
+  StateBucketArn:
+    Type: String
+  StateObjectArns:
+    Type: CommaDelimitedList
+  StateKeyArn:
+    Type: String
+Conditions:
+  UseGitDeployKey: !Not [!Equals [!Ref GitDeployKeySecretArn, '']]
+Resources:
+  RunnerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: ReadStack
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation]
+                Resource: !Ref StateBucketArn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Ref StateObjectArns
+              - Effect: Allow
+                Action: [kms:Decrypt, kms:DescribeKey]
+                Resource: !Ref StateKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub s3.${AWS::Region}.${AWS::URLSuffix}
+              - Effect: Allow
+                Action:
+                  - sts:GetCallerIdentity
+                  - ec2:Describe*
+                  - ecs:Describe*
+                  - ecs:List*
+                  - eks:Describe*
+                  - eks:List*
+                  - elasticloadbalancing:Describe*
+                  - rds:Describe*
+                  - rds:ListTagsForResource
+                  - iam:GetRole
+                  - iam:ListRoleTags
+                  - s3:GetBucket*
+                  - s3:ListAllMyBuckets
+                Resource: '*'
+              - Effect: Deny
+                Action: [secretsmanager:GetSecretValue, secretsmanager:BatchGetSecretValue, 'ssm:GetParameter*', sts:AssumeRole]
+                Resource: '*'
+              - Effect: Deny
+                Action: 'kms:*'
+                NotResource: !Ref StateKeyArn
+  RunnerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow outbound HTTPS to the approved destinations.
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          DestinationPrefixListId: !Ref EgressPrefixList
+        - !If
+          - UseGitDeployKey
+          - IpProtocol: tcp
+            FromPort: 22
+            ToPort: 22
+            DestinationPrefixListId: !Ref EgressPrefixList
+          - !Ref AWS::NoValue
+  RunnerTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      Cpu: '512'
+      Memory: '1024'
+      ExecutionRoleArn: !Ref ExecutionRoleArn
+      TaskRoleArn: !GetAtt RunnerRole.Arn
+      ContainerDefinitions:
+        - Name: drift-runner
+          Image: !Ref Image
+          Essential: true
+          User: '10001'
+          Command: [worker, start, --workdir, /home/cloudthinker, --concurrency, '1']
+          Environment:
+            - Name: CLOUDTHINKER_URL
+              Value: !Ref CloudThinkerUrl
+            - Name: CLOUDTHINKER_OUTPOST_ID
+              Value: !Ref RunnerId
+            - Name: CLOUDTHINKER_DRIFT_PROFILE
+              Value: /etc/cloudthinker/drift-runner.json
+          Secrets:
+            - Name: CLOUDTHINKER_WORKER_TOKEN
+              ValueFrom: !Ref CredentialSecretArn
+            - !If
+              - UseGitDeployKey
+              - Name: CLOUDTHINKER_DRIFT_GIT_DEPLOY_KEY
+                ValueFrom: !Ref GitDeployKeySecretArn
+              - !Ref AWS::NoValue
+          LinuxParameters:
+            Capabilities:
+              Drop: [ALL]
+  RunnerService:
+    Type: AWS::ECS::Service
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref RunnerTask
+      LaunchType: FARGATE
+      DesiredCount: 1
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups: [!Ref RunnerSecurityGroup]
+          Subnets: !Ref Subnets
+Outputs:
+  TaskRoleArn:
+    Value: !GetAtt RunnerRole.Arn
+  ServiceName:
+    Value: !GetAtt RunnerService.Name

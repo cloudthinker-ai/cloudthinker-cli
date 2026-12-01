@@ -1,4 +1,5 @@
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -36,11 +37,59 @@ fn roots() -> &'static [Vec<u8>] {
     TRUSTED_ROOTS.get_or_init(|| trusted_roots(rustls_native_certs::load_native_certs()))
 }
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) fn roots_loaded() -> usize {
+    roots().len()
+}
+
+pub(crate) fn ca_source() -> String {
+    ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+        .iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(|value| format!("{name}={value}"))
+        })
+        .unwrap_or_else(|| "the system certificate store".into())
+}
+
+pub(crate) fn ca_paths_tried() -> String {
+    let env_hint = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok().map(|v| format!("{name}={v}")))
+        .next()
+        .unwrap_or_else(|| "SSL_CERT_FILE and SSL_CERT_DIR (unset)".into());
+    let system_store = if cfg!(target_os = "macos") {
+        "macOS Keychain (System Roots)"
+    } else if cfg!(target_os = "windows") {
+        "Windows Certificate Store (ROOT)"
+    } else {
+        "/etc/ssl/certs, /etc/pki/tls/certs/ca-bundle.crt, /etc/ssl/certs/ca-certificates.crt"
+    };
+    format!("{env_hint}, {system_store}")
+}
+
+pub fn install_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+    }
+}
+
 pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
+    install_crypto_provider();
     let certificates = roots()
         .iter()
         .filter_map(|der| reqwest::Certificate::from_der(der).ok());
-    reqwest::Client::builder().tls_certs_only(certificates)
+    // A firewall that drops SYNs must fail in seconds, not after the request
+    // timeout. Proxies come from HTTPS_PROXY / HTTP_PROXY / NO_PROXY (reqwest's
+    // default); happy-eyeballs stays on in the default connector.
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .tls_certs_only(certificates)
 }
 
 pub fn https_client() -> CtResult<reqwest::Client> {

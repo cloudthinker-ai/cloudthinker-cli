@@ -19,7 +19,7 @@ use crate::auth::store::{
     CredentialProvenance, CredentialSource, EnvTokenStore, FileStore, StoredToken, TOKEN_ENV_VAR,
     TokenStore, WorkspaceSelector, acquire_credential_lock,
 };
-use crate::error::{CtError, CtResult, to_ct_error};
+use crate::error::{CtError, CtResult, to_ct_error_at};
 use crate::retry::classify;
 
 mod agents;
@@ -645,7 +645,7 @@ impl CtClient {
                 }
                 Ok(token)
             }
-            Err(e) => Err(match to_ct_error(e).await {
+            Err(e) => Err(match to_ct_error_at(e, &self.base_url).await {
                 CtError::Api { status: 400, .. } => CtError::Auth(format!(
                     "could not complete login; run `{}` again",
                     login_command(&self.base_url)
@@ -659,7 +659,7 @@ impl CtClient {
         let api = self.api_client(access, Duration::from_secs(REQUEST_TIMEOUT_SECS))?;
         let response = match api.login_cli_whoami().await {
             Ok(response) => response,
-            Err(error) => return Err(to_ct_error(error).await),
+            Err(error) => return Err(to_ct_error_at(error, &self.base_url).await),
         };
         Ok(self.identity_from_api(response.into_inner()))
     }
@@ -679,7 +679,7 @@ impl CtClient {
         let api = cloudthinker_api::Client::new_with_client(&self.base_url, self.anon_http.clone());
         let response = match api.login_start_cli_device_authorization().await {
             Ok(response) => response.into_inner(),
-            Err(error) => return Err(to_ct_error(error).await),
+            Err(error) => return Err(to_ct_error_at(error, &self.base_url).await),
         };
         let expires_in = positive_duration(response.expires_in, "expires_in")?;
         let interval = positive_duration(response.interval, "interval")?;
@@ -748,9 +748,9 @@ impl CtClient {
             Err(ApiError::InvalidResponsePayload(_, error)) => Err(CtError::Protocol(format!(
                 "unreadable device response: {error}"
             ))),
-            Err(ApiError::CommunicationError(error)) => Err(CtError::Transport(error.to_string())),
-            Err(ApiError::ResponseBodyError(error)) => Err(CtError::Transport(error.to_string())),
-            Err(ApiError::InvalidUpgrade(error)) => Err(CtError::Transport(error.to_string())),
+            Err(ApiError::CommunicationError(error))
+            | Err(ApiError::ResponseBodyError(error))
+            | Err(ApiError::InvalidUpgrade(error)) => Err(crate::error::transport_error(&error)),
             Err(ApiError::InvalidRequest(message)) | Err(ApiError::Custom(message)) => {
                 Err(CtError::Transport(message))
             }
@@ -847,7 +847,7 @@ impl CtClient {
             .await
         {
             Ok(_) => Ok(()),
-            Err(error) => Err(to_ct_error(error).await.to_string()),
+            Err(error) => Err(to_ct_error_at(error, &self.base_url).await.to_string()),
         }
     }
 
@@ -874,7 +874,7 @@ impl CtClient {
             -> Result<cloudthinker_api::ResponseValue<T>, cloudthinker_api::Error<()>>,
     {
         let (access, client) = self.authorized_client(timeout).await?;
-        let error = match call(client).await {
+        let error = match crate::retry::once_after_429(|| call(client.clone())).await {
             Ok(rv) => {
                 self.accept_credential(&access);
                 return Ok(rv.into_inner());
@@ -882,7 +882,7 @@ impl CtClient {
             Err(error) => error,
         };
         let (rotated, client) = self.retry_client(&access, error, timeout).await?;
-        match call(client).await {
+        match crate::retry::once_after_429(|| call(client.clone())).await {
             Ok(rv) => {
                 self.accept_credential(&rotated);
                 Ok(rv.into_inner())
@@ -919,8 +919,49 @@ impl CtClient {
         Ok((rotated.access_token, client))
     }
 
+    /// A 401 surfacing here (rather than being cured by refresh) means the user
+    /// must log in again; a 403 names the workspace and the way out.
+    pub(crate) fn reclassify(&self, err: CtError) -> CtError {
+        match err {
+            CtError::Api {
+                status: 401,
+                detail,
+            } => CtError::Auth(format!(
+                "Your login expired or was revoked. Run `{}`.{}",
+                login_command(&self.base_url),
+                detail.map(|note| format!(" {note}")).unwrap_or_default()
+            )),
+            CtError::Api {
+                status: 403,
+                detail,
+            } => {
+                let workspace = self
+                    .store
+                    .load()
+                    .ok()
+                    .flatten()
+                    .and_then(|token| token.workspace_id)
+                    .map(|id| format!(" ({id})"))
+                    .unwrap_or_default();
+                CtError::Api {
+                    status: 403,
+                    detail: Some(format!(
+                        "You do not have access to this workspace{workspace}. Ask a workspace admin or pick another with --workspace.{}",
+                        detail
+                            .map(|d| format!(" Server said: {d}."))
+                            .unwrap_or_default()
+                    )),
+                }
+            }
+            other => other,
+        }
+    }
+
     async fn authed_failure(&self, access: &str, error: cloudthinker_api::Error<()>) -> CtError {
-        self.record_auth_failure(access, reclassify(to_ct_error(error).await, &self.base_url))
+        self.record_auth_failure(
+            access,
+            self.reclassify(to_ct_error_at(error, &self.base_url).await),
+        )
     }
 
     /// Build (or reuse) an API client whose bearer header is `access`.
@@ -1036,31 +1077,9 @@ async fn session_run_reply<T: DeserializeOwned>(
     }
 }
 
-/// A 401 surfacing here (rather than being cured by refresh) means the user
-/// must log in again.
-fn reclassify(err: CtError, base_url: &str) -> CtError {
-    match err {
-        CtError::Api { status: 401, .. } => {
-            CtError::Auth(format!("run `{}`", login_command(base_url)))
-        }
-        CtError::Api {
-            status: 403,
-            detail,
-        } => CtError::Api {
-            status: 403,
-            detail: Some(format!(
-                "{}; ask a workspace admin for access, or run `{}` to authorize another workspace",
-                detail.unwrap_or_else(|| "permission denied".into()),
-                login_command(base_url)
-            )),
-        },
-        other => other,
-    }
-}
-
 pub(crate) fn device_code_expired(base_url: &str) -> CtError {
     CtError::Timeout(format!(
-        "device code expired; run `{} --device-auth` again",
+        "The login code expired before it was approved. Run `{}` again.",
         login_command(base_url)
     ))
 }
@@ -1133,7 +1152,7 @@ pub fn other_origin(url: &str, reference: &str) -> Option<String> {
     (origin != origin_of(reference).ok()?).then_some(origin)
 }
 
-fn normalize_base_url(raw: &str) -> CtResult<String> {
+pub(crate) fn normalize_base_url(raw: &str) -> CtResult<String> {
     origin_of(raw)?;
     Ok(raw.trim_end_matches('/').to_string())
 }
@@ -1572,6 +1591,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_api_error_line_ends_with_the_request_id_the_server_sent() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/cli/whoami"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .insert_header("x-request-id", "req-abc123")
+                    .set_body_json(serde_json::json!({"detail": "Workspace not found"})),
+            )
+            .mount(&server)
+            .await;
+        let store = Arc::new(MockTokenStore::new(Some(stored("live", "refresh"))));
+        let client = CtClient::new(server.uri(), store).unwrap();
+
+        let error = client.whoami().await.unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "API error 404: Workspace not found (request id: req-abc123)"
+        );
+    }
+
+    #[tokio::test]
     async fn a_403_keeps_the_server_reason_and_leaves_the_login_usable() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1588,7 +1630,8 @@ mod tests {
 
         assert!(
             matches!(&error, CtError::Api { status: 403, detail: Some(detail) }
-                if detail.starts_with("Unauthorized workspace access; ask a workspace admin")),
+                if detail.starts_with("You do not have access to this workspace (")
+                    && detail.contains("Server said: Unauthorized workspace access.")),
             "{error:?}"
         );
         assert_eq!(

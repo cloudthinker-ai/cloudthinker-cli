@@ -71,6 +71,8 @@ review into a clean result. A timeout stops the local agent; rerun the review to
 
 Read this module when checking review progress or findings for a merge request or pull request. Establish the intended identity using the auth module before the first authenticated command.
 
+Run `cloudthinker review status <MR_URL> --json` to see up to 20 attempts, their phase times, and recorded retry bookings.
+
 ## Read status and findings
 
 ```bash

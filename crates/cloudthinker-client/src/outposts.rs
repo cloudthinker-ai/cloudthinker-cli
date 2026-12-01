@@ -22,6 +22,7 @@ impl CtClient {
     ) -> CtResult<api::OutpostCreatedPublic> {
         let identity = self.whoami().await?;
         let body = api::CreateOutpostRequest {
+            infra_stack_ids: None,
             name: name.parse().map_err(|_| {
                 CtError::Usage("outpost name must contain 1–255 printable characters".into())
             })?,

@@ -14,6 +14,13 @@ use crate::engine::output;
 
 /// Opt out of the start-up release check entirely.
 const UPDATE_CHECK_OPT_OUT: &str = "CLOUDTHINKER_NO_UPDATE_CHECK";
+const UPDATE_DISABLE_ALIAS: &str = "CLOUDTHINKER_CLI_DISABLE_UPDATE";
+
+fn update_checks_disabled() -> bool {
+    [UPDATE_CHECK_OPT_OUT, UPDATE_DISABLE_ALIAS]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
 
 /// The version the start-up offer prints as "you have" and compares against.
 const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -255,7 +262,7 @@ fn warn_on_env_overrides() {
 }
 
 pub async fn offer_on_start(base_url: &str) -> PendingCheck {
-    if std::env::var_os(UPDATE_CHECK_OPT_OUT).is_some() {
+    if update_checks_disabled() {
         return PendingCheck(None);
     }
     if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
@@ -315,7 +322,7 @@ pub struct UpdateNotice {
 }
 
 pub fn start_notice(base_url: &str) -> Option<UpdateNotice> {
-    if std::env::var_os(UPDATE_CHECK_OPT_OUT).is_some() || !std::io::stderr().is_terminal() {
+    if update_checks_disabled() || !std::io::stderr().is_terminal() {
         return None;
     }
     let cache_path = cloudthinker_client::update_cache_path().ok()?;
@@ -408,6 +415,7 @@ fn restart_into_installed_binary() {
         output::progress(RESTART_HINT);
         return;
     };
+    crate::engine::crash::stop_tracking();
     let error = std::process::Command::new(&binary)
         .args(std::env::args_os().skip(1))
         .env(UPDATE_CHECK_OPT_OUT, "1")

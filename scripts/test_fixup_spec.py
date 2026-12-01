@@ -4,6 +4,17 @@ from fixup_spec import fixup
 
 
 class FixupSpecTests(unittest.TestCase):
+    def test_nullable_integer_or_number_keeps_one_number_type(self):
+        schema = {
+            "title": "Timeout",
+            "anyOf": [{"type": "integer"}, {"type": "number"}, {"type": "null"}],
+        }
+        self.assertEqual(fixup(schema), {
+            "title": "Timeout",
+            "type": "number",
+            "nullable": True,
+        })
+
     def test_distinct_inline_bounds_do_not_share_generated_type(self):
         schemas = {
             "Large": {"type": "object", "properties": {"content": {"type": "string", "title": "Content", "maxLength": 200}}},

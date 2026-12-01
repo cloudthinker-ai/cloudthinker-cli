@@ -73,6 +73,13 @@ def _fix_nullable(node: object) -> object:
         has_null = len(non_null) != len(members)
         if not has_null:
             continue
+        if (
+            combinator == "anyOf"
+            and len(non_null) == 2
+            and {"type": "integer"} in non_null
+            and {"type": "number"} in non_null
+        ):
+            non_null = [{"type": "number"}]
         if len(non_null) == 1:
             # Single real subschema: merge it up and mark nullable. Sibling
             # keys (title, description, default) on `node` win over the member.

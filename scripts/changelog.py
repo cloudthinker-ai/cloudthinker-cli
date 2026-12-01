@@ -80,7 +80,12 @@ def fold(root, version):
             if not lines:
                 print(f"warning: keeping empty fragment {fragment}", file=sys.stderr)
                 continue
-            timestamp = git(root, "log", "--diff-filter=A", "--format=%ct", "-1", "--", str(fragment.relative_to(root)))
+            path = str(fragment.relative_to(root))
+            introduced = ("--diff-filter=A", "--format=%ct", "-1", "--", path)
+            timestamp = git(root, "log", *introduced)
+            if not timestamp:
+                # A merge resolution can add a fragment with no ordinary add commit.
+                timestamp = git(root, "log", "--first-parent", *introduced)
             if not timestamp:
                 raise ValueError(f"commit {fragment} before folding release notes")
             entries.append((int(timestamp), fragment.name, lines))

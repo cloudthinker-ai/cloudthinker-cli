@@ -2,6 +2,7 @@ pub mod artifacts;
 pub mod background;
 pub mod config;
 pub mod container;
+pub(crate) mod drift_runner;
 pub mod egress_proxy;
 pub mod executor;
 pub mod files;

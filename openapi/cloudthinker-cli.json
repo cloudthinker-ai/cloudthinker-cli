@@ -519,7 +519,7 @@
         "type": "string"
       },
       "AgentPublic": {
-        "description": "Same JSONB projection rule as ``AgentPublicConfig``: expose typed soul, never raw JSONB.",
+        "description": "Typed public projection of an agent.",
         "properties": {
           "agent_type": {
             "$ref": "#/components/schemas/AgentType"
@@ -1573,14 +1573,6 @@
             "title": "Updated At",
             "type": "string"
           },
-          "used_in": {
-            "description": "Products that use this saved Connection in this workspace now, in Resolve, Review, Optimize, Cyber order. Empty for a catalog row.",
-            "items": {
-              "$ref": "#/components/schemas/ConnectionProduct"
-            },
-            "title": "Used In",
-            "type": "array"
-          },
           "write_enabled": {
             "description": "Whether this saved Connection's write tool is on",
             "title": "Write Enabled",
@@ -1798,14 +1790,6 @@
             "title": "Updated At",
             "type": "string"
           },
-          "used_in": {
-            "description": "Products that use this saved Connection in this workspace now, in Resolve, Review, Optimize, Cyber order. Empty for a catalog row.",
-            "items": {
-              "$ref": "#/components/schemas/ConnectionProduct"
-            },
-            "title": "Used In",
-            "type": "array"
-          },
           "write_enabled": {
             "description": "Whether this saved Connection's write tool is on",
             "title": "Write Enabled",
@@ -1926,6 +1910,181 @@
           "worker_id"
         ],
         "title": "ClaimAssignmentRequest",
+        "type": "object"
+      },
+      "CliBreadcrumb": {
+        "additionalProperties": false,
+        "properties": {
+          "cmd": {
+            "maxLength": 120,
+            "nullable": true,
+            "pattern": "^[a-z0-9][a-z0-9 _.-]*$",
+            "title": "CliBreadcrumb_cmd",
+            "type": "string"
+          },
+          "ms": {
+            "minimum": 0,
+            "nullable": true,
+            "title": "Ms",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "step": {
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9 _/{}.:-]+$",
+            "title": "CliBreadcrumb_step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "ok"
+        ],
+        "title": "CliBreadcrumb",
+        "type": "object"
+      },
+      "CliBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "commit": {
+            "maxLength": 40,
+            "nullable": true,
+            "pattern": "^[0-9a-f]+$",
+            "title": "CliBuild_commit",
+            "type": "string"
+          },
+          "install": {
+            "enum": [
+              "installer",
+              "brew",
+              "zip",
+              "cargo",
+              "unknown"
+            ],
+            "title": "CliBuild_install",
+            "type": "string"
+          },
+          "target": {
+            "maxLength": 64,
+            "pattern": "^[0-9A-Za-z._+-]+$",
+            "title": "CliBuild_target",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 64,
+            "pattern": "^[0-9A-Za-z._+-]+$",
+            "title": "CliBuild_version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "install",
+          "target"
+        ],
+        "title": "CliBuild",
+        "type": "object"
+      },
+      "CliCall": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE",
+              "HEAD",
+              "OPTIONS"
+            ],
+            "title": "CliCall_method",
+            "type": "string"
+          },
+          "ms": {
+            "minimum": 0,
+            "title": "Ms",
+            "type": "integer"
+          },
+          "net_error": {
+            "enum": [
+              "dns",
+              "tls",
+              "cert",
+              "timeout",
+              "refused",
+              "unreachable",
+              "proxy",
+              "other"
+            ],
+            "nullable": true,
+            "title": "CliCall_net_error",
+            "type": "string"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "nullable": true,
+            "title": "CliCall_request_id",
+            "type": "string"
+          },
+          "retries": {
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Retries",
+            "type": "integer"
+          },
+          "route": {
+            "maxLength": 200,
+            "pattern": "^/[A-Za-z0-9_{}/.-]*$",
+            "title": "CliCall_route",
+            "type": "string"
+          },
+          "status": {
+            "maximum": 599,
+            "minimum": 100,
+            "nullable": true,
+            "title": "Status",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "route",
+          "ms",
+          "retries"
+        ],
+        "title": "CliCall",
+        "type": "object"
+      },
+      "CliCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 40,
+            "pattern": "^[a-z0-9_.-]+$",
+            "title": "CliCheck_id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "healthy",
+              "warn",
+              "error",
+              "skipped",
+              "unknown"
+            ],
+            "title": "CliCheck_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "CliCheck",
         "type": "object"
       },
       "CliConversationSearchCoverage": {
@@ -2377,6 +2536,247 @@
         "title": "CliDeviceTokenRequest",
         "type": "object"
       },
+      "CliMachine": {
+        "additionalProperties": false,
+        "properties": {
+          "arch": {
+            "maxLength": 32,
+            "nullable": true,
+            "pattern": "^[0-9A-Za-z._+-]+$",
+            "title": "CliMachine_arch",
+            "type": "string"
+          },
+          "cpus": {
+            "maximum": 65536,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Cpus",
+            "type": "integer"
+          },
+          "disk_free": {
+            "enum": [
+              "<1 GB",
+              "1-5 GB",
+              "5-20 GB",
+              "20-100 GB",
+              "100+ GB"
+            ],
+            "nullable": true,
+            "title": "CliMachine_disk_free",
+            "type": "string"
+          },
+          "kernel": {
+            "maxLength": 120,
+            "nullable": true,
+            "title": "CliMachine_kernel",
+            "type": "string"
+          },
+          "libc": {
+            "maxLength": 64,
+            "nullable": true,
+            "title": "CliMachine_libc",
+            "type": "string"
+          },
+          "memory": {
+            "enum": [
+              "<2 GB",
+              "2-4 GB",
+              "4-8 GB",
+              "8-16 GB",
+              "16-32 GB",
+              "32-64 GB",
+              "64+ GB"
+            ],
+            "nullable": true,
+            "title": "CliMachine_memory",
+            "type": "string"
+          },
+          "os": {
+            "maxLength": 120,
+            "nullable": true,
+            "title": "CliMachine_os",
+            "type": "string"
+          }
+        },
+        "title": "CliMachine",
+        "type": "object"
+      },
+      "CliReport": {
+        "additionalProperties": false,
+        "description": "A CLI failure or issue report: only what helps diagnose the problem.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "breadcrumbs": {
+            "items": {
+              "$ref": "#/components/schemas/CliBreadcrumb"
+            },
+            "maxItems": 20,
+            "title": "Breadcrumbs",
+            "type": "array"
+          },
+          "call": {
+            "$ref": "#/components/schemas/CliCall",
+            "nullable": true
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CliCheck"
+            },
+            "maxItems": 60,
+            "title": "Checks",
+            "type": "array"
+          },
+          "cli": {
+            "$ref": "#/components/schemas/CliBuild"
+          },
+          "error": {
+            "items": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Error",
+            "type": "array"
+          },
+          "frames": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Frames",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "crash",
+              "issue",
+              "install",
+              "interrupted"
+            ],
+            "title": "CliReport_kind",
+            "type": "string"
+          },
+          "log": {
+            "maxLength": 2000,
+            "nullable": true,
+            "title": "CliReport_log",
+            "type": "string"
+          },
+          "machine": {
+            "$ref": "#/components/schemas/CliMachine"
+          },
+          "message": {
+            "maxLength": 1000,
+            "nullable": true,
+            "title": "CliReport_message",
+            "type": "string"
+          },
+          "ref": {
+            "pattern": "^cr_[0-9a-f]{16}$",
+            "title": "CliReport_ref",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/CliRun"
+          },
+          "server": {
+            "enum": [
+              "cloud",
+              "custom"
+            ],
+            "title": "CliReport_server",
+            "type": "string"
+          },
+          "set": {
+            "$ref": "#/components/schemas/CliSet"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/CliSetup"
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "at",
+          "cli",
+          "machine",
+          "setup",
+          "run",
+          "server",
+          "set"
+        ],
+        "title": "CliReport",
+        "type": "object"
+      },
+      "CliReportReceipt": {
+        "properties": {
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "CliReportReceipt",
+        "type": "object"
+      },
+      "CliRun": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "maxLength": 120,
+            "nullable": true,
+            "pattern": "^[a-z0-9][a-z0-9 _.-]*$",
+            "title": "CliRun_command",
+            "type": "string"
+          },
+          "exit_code": {
+            "maximum": 255,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Exit Code",
+            "type": "integer"
+          },
+          "first_run_after_update": {
+            "title": "First Run After Update",
+            "type": "boolean"
+          },
+          "flags": {
+            "items": {
+              "maxLength": 40,
+              "pattern": "^-{1,2}[a-z0-9][a-z0-9-]*$",
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Flags",
+            "type": "array"
+          },
+          "ms_to_crash": {
+            "minimum": 0,
+            "title": "Ms To Crash",
+            "type": "integer"
+          },
+          "step": {
+            "maxLength": 120,
+            "nullable": true,
+            "pattern": "^[A-Za-z0-9 _/{}.:-]+$",
+            "title": "CliRun_step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ms_to_crash",
+          "first_run_after_update"
+        ],
+        "title": "CliRun",
+        "type": "object"
+      },
       "CliSearchMatchMode": {
         "enum": [
           "literal",
@@ -2385,6 +2785,88 @@
         ],
         "title": "CliSearchMatchMode",
         "type": "string"
+      },
+      "CliSet": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "items": {
+              "maxLength": 40,
+              "pattern": "^[a-z0-9][a-z0-9 _.-]*$",
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Config",
+            "type": "array"
+          },
+          "env": {
+            "items": {
+              "maxLength": 64,
+              "pattern": "^[A-Z][A-Z0-9_]*$",
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Env",
+            "type": "array"
+          }
+        },
+        "title": "CliSet",
+        "type": "object"
+      },
+      "CliSetup": {
+        "additionalProperties": false,
+        "properties": {
+          "ci": {
+            "maxLength": 40,
+            "nullable": true,
+            "pattern": "^[a-z0-9][a-z0-9 _.-]*$",
+            "title": "CliSetup_ci",
+            "type": "string"
+          },
+          "custom_ca": {
+            "title": "Custom Ca",
+            "type": "boolean"
+          },
+          "docker": {
+            "title": "Docker",
+            "type": "boolean"
+          },
+          "locale": {
+            "maxLength": 40,
+            "nullable": true,
+            "pattern": "^[A-Za-z0-9_.@-]+$",
+            "title": "CliSetup_locale",
+            "type": "string"
+          },
+          "proxy_set": {
+            "title": "Proxy Set",
+            "type": "boolean"
+          },
+          "shell": {
+            "maxLength": 40,
+            "nullable": true,
+            "pattern": "^[a-z0-9.]+( [0-9][0-9.]*)?$",
+            "title": "CliSetup_shell",
+            "type": "string"
+          },
+          "tty": {
+            "title": "Tty",
+            "type": "boolean"
+          },
+          "wsl": {
+            "title": "Wsl",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tty",
+          "docker",
+          "wsl",
+          "proxy_set",
+          "custom_ca"
+        ],
+        "title": "CliSetup",
+        "type": "object"
       },
       "CliTokenRequest": {
         "description": "Token-exchange request: the one-time code plus the PKCE verifier.",
@@ -2915,6 +3397,10 @@
             "nullable": true,
             "title": "Ask Conversation Id",
             "type": "string"
+          },
+          "attempt_history": {
+            "$ref": "#/components/schemas/ReviewAttemptHistory",
+            "nullable": true
           },
           "author_avatar_url": {
             "nullable": true,
@@ -3510,16 +3996,6 @@
         "title": "ConnectionLocation",
         "type": "object"
       },
-      "ConnectionProduct": {
-        "enum": [
-          "Resolve",
-          "Review",
-          "Optimize",
-          "Cyber"
-        ],
-        "title": "ConnectionProduct",
-        "type": "string"
-      },
       "ConnectionProviderState": {
         "properties": {
           "account_count": {
@@ -3588,13 +4064,6 @@
             "$ref": "#/components/schemas/SavedConnectionSection",
             "description": "Saved section of this provider, or None when no account is saved",
             "nullable": true
-          },
-          "used_in": {
-            "items": {
-              "$ref": "#/components/schemas/ConnectionProduct"
-            },
-            "title": "Used In",
-            "type": "array"
           },
           "write_enabled": {
             "default": false,
@@ -3717,6 +4186,9 @@
             "default": false,
             "title": "May Have Applied",
             "type": "boolean"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/VerdictOrigin"
           },
           "provider_detail_redacted": {
             "default": "",
@@ -4369,6 +4841,16 @@
       "CreateOutpostRequest": {
         "additionalProperties": false,
         "properties": {
+          "infra_stack_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 250,
+            "title": "Infra Stack Ids",
+            "type": "array",
+            "uniqueItems": true
+          },
           "name": {
             "maxLength": 255,
             "minLength": 1,
@@ -4833,7 +5315,8 @@
           "background_shell",
           "worktree",
           "sandbox",
-          "container_isolation"
+          "container_isolation",
+          "infra"
         ],
         "title": "ExecutorCapability",
         "type": "string"
@@ -5971,6 +6454,10 @@
             "title": "App Short Id",
             "type": "string"
           },
+          "assessed_severity": {
+            "$ref": "#/components/schemas/Severity",
+            "nullable": true
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -6060,6 +6547,10 @@
           },
           "severity": {
             "$ref": "#/components/schemas/Severity"
+          },
+          "severity_correction": {
+            "$ref": "#/components/schemas/StoredFindingSeverityCorrection",
+            "nullable": true
           },
           "status": {
             "$ref": "#/components/schemas/FindingStatus"
@@ -7757,6 +8248,7 @@
                 "files_deliverables": "#/components/schemas/FilesDeliverables",
                 "files_list": "#/components/schemas/FilesList",
                 "flush_output": "#/components/schemas/FlushOutput",
+                "plan_stack": "#/components/schemas/PlanStack",
                 "repository": "#/components/schemas/RepositoryOperation",
                 "run_storage": "#/components/schemas/RunStorageOperation",
                 "script": "#/components/schemas/ScriptRun",
@@ -7800,6 +8292,9 @@
               },
               {
                 "$ref": "#/components/schemas/BackgroundOperation"
+              },
+              {
+                "$ref": "#/components/schemas/PlanStack"
               }
             ],
             "title": "Payload"
@@ -7984,7 +8479,8 @@
       "OwaspFramework": {
         "enum": [
           "owasp_web",
-          "owasp_api"
+          "owasp_api",
+          "network"
         ],
         "title": "OwaspFramework",
         "type": "string"
@@ -8513,6 +9009,74 @@
         "title": "PlanCheckPublic",
         "type": "object"
       },
+      "PlanStack": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "$ref": "#/components/schemas/PlanStackStateLocation"
+          },
+          "kind": {
+            "enum": [
+              "plan_stack"
+            ],
+            "title": "PlanStack_kind",
+            "type": "string"
+          },
+          "op": {
+            "$ref": "#/components/schemas/PlanStackOperation"
+          },
+          "stack_id": {
+            "format": "uuid",
+            "title": "Stack Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stack_id",
+          "op",
+          "backend",
+          "kind"
+        ],
+        "title": "PlanStack",
+        "type": "object"
+      },
+      "PlanStackOperation": {
+        "enum": [
+          "plan",
+          "refresh"
+        ],
+        "title": "PlanStackOperation",
+        "type": "string"
+      },
+      "PlanStackStateLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "workspace": {
+            "nullable": true,
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bucket",
+          "key",
+          "region"
+        ],
+        "title": "PlanStackStateLocation",
+        "type": "object"
+      },
       "PolicyImportBody": {
         "properties": {
           "activate": {
@@ -8877,7 +9441,7 @@
         "type": "object"
       },
       "RefreshTokenRequest": {
-        "description": "Request to refresh access token.\n\nAttributes:\n    refresh_token: The refresh token JWT. Optional \u2014 the cookie-auth flow\n        sends it as an httpOnly cookie and omits the body field.\n    workspace_id: Optional workspace context to include in new access token.\n        The organization_id is derived from the workspace's organization.",
+        "description": "Request to refresh access token.",
         "properties": {
           "refresh_token": {
             "nullable": true,
@@ -9276,6 +9840,157 @@
           "timeout"
         ],
         "title": "RequestAgentCliWriteRequest",
+        "type": "object"
+      },
+      "RetryBookingOperation": {
+        "enum": [
+          "remember",
+          "retire"
+        ],
+        "title": "RetryBookingOperation",
+        "type": "string"
+      },
+      "RetryBookingWake": {
+        "enum": [
+          "next_setup",
+          "soon",
+          "sweep"
+        ],
+        "title": "RetryBookingWake",
+        "type": "string"
+      },
+      "ReviewAttemptHistory": {
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewAttemptRecord"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "attempts",
+          "has_more"
+        ],
+        "title": "ReviewAttemptHistory",
+        "type": "object"
+      },
+      "ReviewAttemptRecord": {
+        "properties": {
+          "cause": {
+            "nullable": true,
+            "title": "Cause",
+            "type": "string"
+          },
+          "checkout_ready_at": {
+            "format": "date-time",
+            "nullable": true,
+            "title": "Checkout Ready At",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "delivered_at": {
+            "format": "date-time",
+            "nullable": true,
+            "title": "Delivered At",
+            "type": "string"
+          },
+          "disposition": {
+            "nullable": true,
+            "title": "Disposition",
+            "type": "string"
+          },
+          "failure_code": {
+            "nullable": true,
+            "title": "Failure Code",
+            "type": "string"
+          },
+          "finish_started_at": {
+            "format": "date-time",
+            "nullable": true,
+            "title": "Finish Started At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "retry": {
+            "$ref": "#/components/schemas/ReviewAttemptRetry",
+            "nullable": true
+          },
+          "review_run_id": {
+            "format": "uuid",
+            "nullable": true,
+            "title": "Review Run Id",
+            "type": "string"
+          },
+          "settled_at": {
+            "format": "date-time",
+            "nullable": true,
+            "title": "Settled At",
+            "type": "string"
+          },
+          "setup_started_at": {
+            "format": "date-time",
+            "nullable": true,
+            "title": "Setup Started At",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "nullable": true,
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "current",
+          "created_at"
+        ],
+        "title": "ReviewAttemptRecord",
+        "type": "object"
+      },
+      "ReviewAttemptRetry": {
+        "properties": {
+          "held": {
+            "nullable": true,
+            "title": "Held",
+            "type": "boolean"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/RetryBookingOperation"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "wake": {
+            "$ref": "#/components/schemas/RetryBookingWake",
+            "nullable": true
+          }
+        },
+        "required": [
+          "operation",
+          "recorded_at"
+        ],
+        "title": "ReviewAttemptRetry",
         "type": "object"
       },
       "ReviewEffort": {
@@ -10338,6 +11053,37 @@
         "title": "StartWorkerConformanceRequest",
         "type": "object"
       },
+      "StoredFindingSeverityCorrection": {
+        "properties": {
+          "actor_id": {
+            "format": "uuid",
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "StoredFindingSeverityCorrection_reason",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "reason",
+          "actor_id",
+          "updated_at"
+        ],
+        "title": "StoredFindingSeverityCorrection",
+        "type": "object"
+      },
       "SurfaceAssetTypeCount": {
         "description": "Active surface-item count for one asset type, for the summary chips.",
         "properties": {
@@ -10965,7 +11711,7 @@
         "type": "object"
       },
       "UserOrganizationMinimal": {
-        "description": "Minimal organization info for user's organization list",
+        "description": "Minimal organization info for user's organization list.",
         "properties": {
           "id": {
             "format": "uuid",
@@ -10995,6 +11741,15 @@
           "potentially_affected"
         ],
         "title": "Verdict",
+        "type": "string"
+      },
+      "VerdictOrigin": {
+        "enum": [
+          "provider",
+          "ours",
+          "unknown"
+        ],
+        "title": "VerdictOrigin",
         "type": "string"
       },
       "WorkPlanPublic": {
@@ -11299,6 +12054,7 @@
       "WorkersDisabledLevel": {
         "enum": [
           "instance",
+          "organization",
           "workspace"
         ],
         "title": "WorkersDisabledLevel",
@@ -11992,7 +12748,7 @@
     },
     "/api/v1/agents/": {
       "get": {
-        "description": "Retrieve Agents for the current workspace.\nReturns default agents when unauthenticated.",
+        "description": "Retrieve Agents for the current workspace.",
         "operationId": "agents-read_agents",
         "parameters": [
           {
@@ -14169,6 +14925,38 @@
         ]
       }
     },
+    "/api/v1/client-events/cli-report": {
+      "post": {
+        "description": "Record the CLI report on this request's wide event and answer with its reference.",
+        "operationId": "client-events-report_cli_problem",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CliReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliReportReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Send a CLI crash or issue report",
+        "tags": [
+          "client-events"
+        ]
+      }
+    },
     "/api/v1/code-review/merge-requests/lookup": {
       "get": {
         "description": "Resolve a CLI-pasted MR URL's coordinates to its tracked review detail.\n\nDeclared BEFORE /merge-requests/{merge_request_id} - FastAPI matches path\nsegments in registration order, so a route below that one would swallow\n\"lookup\" as a UUID path param and 422 instead of matching here.",
@@ -14205,6 +14993,16 @@
               "minimum": 1,
               "title": "Mr Iid",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_attempt_history",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Attempt History",
+              "type": "boolean"
             }
           },
           {
@@ -15795,7 +16593,7 @@
     },
     "/api/v1/workspaces/": {
       "get": {
-        "description": "Get workspaces - both owned and invited (non-deleted only).\nFiltered by current organization context from token.\nSupports search by workspace name.",
+        "description": "Get workspaces - both owned and invited (non-deleted only).",
         "operationId": "workspaces-get_workspaces",
         "parameters": [
           {

@@ -801,8 +801,8 @@ pub mod types {
     ///200 for `GET /agent-cli/executions/{task_id}`.
     ///
     ///`next_cursor` is the `since` for the next poll. An id that names no task
-    /// of this conversation answers `unknown` with empty output rather than
-    /// a 404, so the endpoint is not an existence oracle for another
+    /// of this conversation answers `unknown` with empty output rather than a
+    /// 404, so the endpoint is not an existence oracle for another
     /// conversation's tasks.
     ///
     /// <details><summary>JSON schema</summary>
@@ -1491,16 +1491,14 @@ pub mod types {
         }
     }
 
-    ///Same JSONB projection rule as ``AgentPublicConfig``: expose typed soul,
-    /// never raw JSONB.
+    ///Typed public projection of an agent.
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "AgentPublic",
-    ///  "description": "Same JSONB projection rule as ``AgentPublicConfig``:
-    /// expose typed soul, never raw JSONB.",
+    ///  "description": "Typed public projection of an agent.",
     ///  "type": "object",
     ///  "required": [
     ///    "alias",
@@ -3862,9 +3860,9 @@ pub mod types {
     ///Durability class for an Cyber gray-box credential.
     ///
     ///session — pasted browser session material from cURL; useful for
-    /// immediate          run-now only because it may expire or logout
-    /// before a schedule fires. durable — long-lived token/header material
-    /// that may be reused by scheduled runs.
+    /// immediate          run-now only because it may expire or logout before a
+    /// schedule fires. durable — long-lived token/header material that may be
+    /// reused by scheduled runs.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -3963,10 +3961,10 @@ pub mod types {
     ///not_required — run launched in a mode that never attempts auth
     /// (black-box). unverified   — gray/white-box run launched but auth was
     /// never confirmed               (default until the agent proves login
-    /// succeeded). authenticated — the agent confirmed the credential
-    /// logged in successfully. degraded     — auth was attempted but
-    /// failed/expired mid-run; the run               continued
-    /// unauthenticated rather than aborting.
+    /// succeeded). authenticated — the agent confirmed the credential logged in
+    /// successfully. degraded     — auth was attempted but failed/expired
+    /// mid-run; the run               continued unauthenticated rather than
+    /// aborting.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -4773,9 +4771,8 @@ pub mod types {
     ///Detail response for a single connection — adds SSH-specific fields.
     ///
     ///Fingerprints and the endpoint triple are server-computed from the
-    /// decrypted env (backend-kit/conventions.md); never exposed on the
-    /// list tier because they are only needed on the single-connection
-    /// view.
+    /// decrypted env (backend-kit/conventions.md); never exposed on the list
+    /// tier because they are only needed on the single-connection view.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -4974,16 +4971,6 @@ pub mod types {
     ///      "type": "string",
     ///      "format": "date-time"
     ///    },
-    ///    "used_in": {
-    ///      "title": "Used In",
-    ///      "description": "Products that use this saved Connection in this
-    /// workspace now, in Resolve, Review, Optimize, Cyber order. Empty for a
-    /// catalog row.",
-    ///      "type": "array",
-    ///      "items": {
-    ///        "$ref": "#/components/schemas/ConnectionProduct"
-    ///      }
-    ///    },
     ///    "write_enabled": {
     ///      "title": "Write Enabled",
     ///      "description": "Whether this saved Connection's write tool is on",
@@ -5067,10 +5054,6 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub tool_count: ::std::option::Option<i64>,
         pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
-        ///Products that use this saved Connection in this workspace now, in
-        /// Resolve, Review, Optimize, Cyber order. Empty for a catalog row.
-        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-        pub used_in: ::std::vec::Vec<ConnectionProduct>,
         ///Whether this saved Connection's write tool is on
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub write_enabled: ::std::option::Option<bool>,
@@ -5435,16 +5418,6 @@ pub mod types {
     ///      "type": "string",
     ///      "format": "date-time"
     ///    },
-    ///    "used_in": {
-    ///      "title": "Used In",
-    ///      "description": "Products that use this saved Connection in this
-    /// workspace now, in Resolve, Review, Optimize, Cyber order. Empty for a
-    /// catalog row.",
-    ///      "type": "array",
-    ///      "items": {
-    ///        "$ref": "#/components/schemas/ConnectionProduct"
-    ///      }
-    ///    },
     ///    "write_enabled": {
     ///      "title": "Write Enabled",
     ///      "description": "Whether this saved Connection's write tool is on",
@@ -5524,10 +5497,6 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub tool_count: ::std::option::Option<i64>,
         pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
-        ///Products that use this saved Connection in this workspace now, in
-        /// Resolve, Review, Optimize, Cyber order. Empty for a catalog row.
-        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-        pub used_in: ::std::vec::Vec<ConnectionProduct>,
         ///Whether this saved Connection's write tool is on
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub write_enabled: ::std::option::Option<bool>,
@@ -5806,14 +5775,13 @@ pub mod types {
     ///several). `head_ref` is the commit SHA this run scanned (the durable
     ///per-repo cursor the next run reads); `base_ref` is the prior successful
     ///run's `head_ref`, or "" on a first/unchanged run. `base_state`
-    /// co-carries WHY `base_ref` is empty (or not) — `first_run`,
-    /// `unchanged`, or `provider_unsupported` all render as `base_ref==""`,
-    /// but only `base_state` distinguishes them (Gap #3); it defaults to
-    /// `"incremental"` so rows stored before this field existed still
-    /// validate. The run clones a real git worktree per repo, so the agent
-    /// diffs these refs (`git diff base...head`) — the backend only
-    /// resolves them. NOT a scope fence: it steers, it never narrows
-    /// targets.
+    /// co-carries WHY `base_ref` is empty (or not) — `first_run`, `unchanged`,
+    /// or `provider_unsupported` all render as `base_ref==""`, but only
+    /// `base_state` distinguishes them (Gap #3); it defaults to `"incremental"`
+    /// so rows stored before this field existed still validate. The run clones
+    /// a real git worktree per repo, so the agent diffs these refs (`git diff
+    ///base...head`) — the backend only resolves them. NOT a scope fence: it
+    ///steers, it never narrows targets.
     ///
     ///`worktree_name` is the directory name the run's git worktree clones to
     ///(the repo config entry's `checkout_dir_name()`, the same folder
@@ -5924,6 +5892,1321 @@ pub mod types {
     #[serde(deny_unknown_fields)]
     pub struct ClaimAssignmentRequest {
         pub worker_id: ::uuid::Uuid,
+    }
+
+    ///`CliBreadcrumb`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBreadcrumb",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "ok",
+    ///    "step"
+    ///  ],
+    ///  "properties": {
+    ///    "cmd": {
+    ///      "title": "CliBreadcrumb_cmd",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 120,
+    ///      "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///    },
+    ///    "ms": {
+    ///      "title": "Ms",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ],
+    ///      "minimum": 0.0
+    ///    },
+    ///    "ok": {
+    ///      "title": "Ok",
+    ///      "type": "boolean"
+    ///    },
+    ///    "step": {
+    ///      "title": "CliBreadcrumb_step",
+    ///      "type": "string",
+    ///      "maxLength": 120,
+    ///      "pattern": "^[A-Za-z0-9 _/{}.:-]+$"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliBreadcrumb {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cmd: ::std::option::Option<CliBreadcrumbCmd>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub ms: ::std::option::Option<u64>,
+        pub ok: bool,
+        pub step: CliBreadcrumbStep,
+    }
+
+    ///`CliBreadcrumbCmd`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBreadcrumb_cmd",
+    ///  "type": "string",
+    ///  "maxLength": 120,
+    ///  "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliBreadcrumbCmd(::std::string::String);
+    impl ::std::ops::Deref for CliBreadcrumbCmd {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliBreadcrumbCmd> for ::std::string::String {
+        fn from(value: CliBreadcrumbCmd) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliBreadcrumbCmd {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 120usize {
+                return Err("longer than 120 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z0-9][a-z0-9 _.-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9][a-z0-9 _.-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliBreadcrumbCmd {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliBreadcrumbCmd {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliBreadcrumbCmd {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliBreadcrumbCmd {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliBreadcrumbStep`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBreadcrumb_step",
+    ///  "type": "string",
+    ///  "maxLength": 120,
+    ///  "pattern": "^[A-Za-z0-9 _/{}.:-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliBreadcrumbStep(::std::string::String);
+    impl ::std::ops::Deref for CliBreadcrumbStep {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliBreadcrumbStep> for ::std::string::String {
+        fn from(value: CliBreadcrumbStep) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliBreadcrumbStep {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 120usize {
+                return Err("longer than 120 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z0-9 _/{}.:-]+$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9 _/{}.:-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliBreadcrumbStep {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliBreadcrumbStep {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliBreadcrumbStep {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliBreadcrumbStep {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliBuild`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBuild",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "install",
+    ///    "target",
+    ///    "version"
+    ///  ],
+    ///  "properties": {
+    ///    "commit": {
+    ///      "title": "CliBuild_commit",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 40,
+    ///      "pattern": "^[0-9a-f]+$"
+    ///    },
+    ///    "install": {
+    ///      "title": "CliBuild_install",
+    ///      "type": "string",
+    ///      "enum": [
+    ///        "installer",
+    ///        "brew",
+    ///        "zip",
+    ///        "cargo",
+    ///        "unknown"
+    ///      ]
+    ///    },
+    ///    "target": {
+    ///      "title": "CliBuild_target",
+    ///      "type": "string",
+    ///      "maxLength": 64,
+    ///      "pattern": "^[0-9A-Za-z._+-]+$"
+    ///    },
+    ///    "version": {
+    ///      "title": "CliBuild_version",
+    ///      "type": "string",
+    ///      "maxLength": 64,
+    ///      "pattern": "^[0-9A-Za-z._+-]+$"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliBuild {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub commit: ::std::option::Option<CliBuildCommit>,
+        pub install: CliBuildInstall,
+        pub target: CliBuildTarget,
+        pub version: CliBuildVersion,
+    }
+
+    ///`CliBuildCommit`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBuild_commit",
+    ///  "type": "string",
+    ///  "maxLength": 40,
+    ///  "pattern": "^[0-9a-f]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliBuildCommit(::std::string::String);
+    impl ::std::ops::Deref for CliBuildCommit {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliBuildCommit> for ::std::string::String {
+        fn from(value: CliBuildCommit) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliBuildCommit {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 40usize {
+                return Err("longer than 40 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9a-f]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[0-9a-f]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliBuildCommit {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliBuildCommit {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliBuildCommit {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliBuildCommit {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliBuildInstall`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBuild_install",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "installer",
+    ///    "brew",
+    ///    "zip",
+    ///    "cargo",
+    ///    "unknown"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliBuildInstall {
+        #[serde(rename = "installer")]
+        Installer,
+        #[serde(rename = "brew")]
+        Brew,
+        #[serde(rename = "zip")]
+        Zip,
+        #[serde(rename = "cargo")]
+        Cargo,
+        #[serde(rename = "unknown")]
+        Unknown,
+    }
+
+    impl ::std::fmt::Display for CliBuildInstall {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Installer => f.write_str("installer"),
+                Self::Brew => f.write_str("brew"),
+                Self::Zip => f.write_str("zip"),
+                Self::Cargo => f.write_str("cargo"),
+                Self::Unknown => f.write_str("unknown"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliBuildInstall {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "installer" => Ok(Self::Installer),
+                "brew" => Ok(Self::Brew),
+                "zip" => Ok(Self::Zip),
+                "cargo" => Ok(Self::Cargo),
+                "unknown" => Ok(Self::Unknown),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliBuildInstall {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliBuildInstall {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliBuildInstall {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`CliBuildTarget`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBuild_target",
+    ///  "type": "string",
+    ///  "maxLength": 64,
+    ///  "pattern": "^[0-9A-Za-z._+-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliBuildTarget(::std::string::String);
+    impl ::std::ops::Deref for CliBuildTarget {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliBuildTarget> for ::std::string::String {
+        fn from(value: CliBuildTarget) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliBuildTarget {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9A-Za-z._+-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[0-9A-Za-z._+-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliBuildTarget {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliBuildTarget {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliBuildTarget {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliBuildTarget {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliBuildVersion`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliBuild_version",
+    ///  "type": "string",
+    ///  "maxLength": 64,
+    ///  "pattern": "^[0-9A-Za-z._+-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliBuildVersion(::std::string::String);
+    impl ::std::ops::Deref for CliBuildVersion {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliBuildVersion> for ::std::string::String {
+        fn from(value: CliBuildVersion) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliBuildVersion {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9A-Za-z._+-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[0-9A-Za-z._+-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliBuildVersion {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliBuildVersion {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliBuildVersion {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliBuildVersion {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliCall`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCall",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "method",
+    ///    "ms",
+    ///    "retries",
+    ///    "route"
+    ///  ],
+    ///  "properties": {
+    ///    "method": {
+    ///      "title": "CliCall_method",
+    ///      "type": "string",
+    ///      "enum": [
+    ///        "GET",
+    ///        "POST",
+    ///        "PUT",
+    ///        "PATCH",
+    ///        "DELETE",
+    ///        "HEAD",
+    ///        "OPTIONS"
+    ///      ]
+    ///    },
+    ///    "ms": {
+    ///      "title": "Ms",
+    ///      "type": "integer",
+    ///      "minimum": 0.0
+    ///    },
+    ///    "net_error": {
+    ///      "title": "CliCall_net_error",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "enum": [
+    ///        "dns",
+    ///        "tls",
+    ///        "cert",
+    ///        "timeout",
+    ///        "refused",
+    ///        "unreachable",
+    ///        "proxy",
+    ///        "other"
+    ///      ]
+    ///    },
+    ///    "request_id": {
+    ///      "title": "CliCall_request_id",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 128
+    ///    },
+    ///    "retries": {
+    ///      "title": "Retries",
+    ///      "type": "integer",
+    ///      "maximum": 100.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "route": {
+    ///      "title": "CliCall_route",
+    ///      "type": "string",
+    ///      "maxLength": 200,
+    ///      "pattern": "^/[A-Za-z0-9_{}/.-]*$"
+    ///    },
+    ///    "status": {
+    ///      "title": "Status",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ],
+    ///      "maximum": 599.0,
+    ///      "minimum": 100.0
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliCall {
+        pub method: CliCallMethod,
+        pub ms: u64,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub net_error: ::std::option::Option<CliCallNetError>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub request_id: ::std::option::Option<CliCallRequestId>,
+        pub retries: i64,
+        pub route: CliCallRoute,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub status: ::std::option::Option<i64>,
+    }
+
+    ///`CliCallMethod`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCall_method",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "GET",
+    ///    "POST",
+    ///    "PUT",
+    ///    "PATCH",
+    ///    "DELETE",
+    ///    "HEAD",
+    ///    "OPTIONS"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliCallMethod {
+        #[serde(rename = "GET")]
+        Get,
+        #[serde(rename = "POST")]
+        Post,
+        #[serde(rename = "PUT")]
+        Put,
+        #[serde(rename = "PATCH")]
+        Patch,
+        #[serde(rename = "DELETE")]
+        Delete,
+        #[serde(rename = "HEAD")]
+        Head,
+        #[serde(rename = "OPTIONS")]
+        Options,
+    }
+
+    impl ::std::fmt::Display for CliCallMethod {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Get => f.write_str("GET"),
+                Self::Post => f.write_str("POST"),
+                Self::Put => f.write_str("PUT"),
+                Self::Patch => f.write_str("PATCH"),
+                Self::Delete => f.write_str("DELETE"),
+                Self::Head => f.write_str("HEAD"),
+                Self::Options => f.write_str("OPTIONS"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliCallMethod {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "GET" => Ok(Self::Get),
+                "POST" => Ok(Self::Post),
+                "PUT" => Ok(Self::Put),
+                "PATCH" => Ok(Self::Patch),
+                "DELETE" => Ok(Self::Delete),
+                "HEAD" => Ok(Self::Head),
+                "OPTIONS" => Ok(Self::Options),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliCallMethod {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliCallMethod {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliCallMethod {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`CliCallNetError`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCall_net_error",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "dns",
+    ///    "tls",
+    ///    "cert",
+    ///    "timeout",
+    ///    "refused",
+    ///    "unreachable",
+    ///    "proxy",
+    ///    "other"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliCallNetError {
+        #[serde(rename = "dns")]
+        Dns,
+        #[serde(rename = "tls")]
+        Tls,
+        #[serde(rename = "cert")]
+        Cert,
+        #[serde(rename = "timeout")]
+        Timeout,
+        #[serde(rename = "refused")]
+        Refused,
+        #[serde(rename = "unreachable")]
+        Unreachable,
+        #[serde(rename = "proxy")]
+        Proxy,
+        #[serde(rename = "other")]
+        Other,
+    }
+
+    impl ::std::fmt::Display for CliCallNetError {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Dns => f.write_str("dns"),
+                Self::Tls => f.write_str("tls"),
+                Self::Cert => f.write_str("cert"),
+                Self::Timeout => f.write_str("timeout"),
+                Self::Refused => f.write_str("refused"),
+                Self::Unreachable => f.write_str("unreachable"),
+                Self::Proxy => f.write_str("proxy"),
+                Self::Other => f.write_str("other"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliCallNetError {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "dns" => Ok(Self::Dns),
+                "tls" => Ok(Self::Tls),
+                "cert" => Ok(Self::Cert),
+                "timeout" => Ok(Self::Timeout),
+                "refused" => Ok(Self::Refused),
+                "unreachable" => Ok(Self::Unreachable),
+                "proxy" => Ok(Self::Proxy),
+                "other" => Ok(Self::Other),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliCallNetError {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliCallNetError {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliCallNetError {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`CliCallRequestId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCall_request_id",
+    ///  "type": "string",
+    ///  "maxLength": 128
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliCallRequestId(::std::string::String);
+    impl ::std::ops::Deref for CliCallRequestId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliCallRequestId> for ::std::string::String {
+        fn from(value: CliCallRequestId) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliCallRequestId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliCallRequestId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliCallRequestId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliCallRequestId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliCallRequestId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliCallRoute`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCall_route",
+    ///  "type": "string",
+    ///  "maxLength": 200,
+    ///  "pattern": "^/[A-Za-z0-9_{}/.-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliCallRoute(::std::string::String);
+    impl ::std::ops::Deref for CliCallRoute {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliCallRoute> for ::std::string::String {
+        fn from(value: CliCallRoute) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliCallRoute {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 200usize {
+                return Err("longer than 200 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^/[A-Za-z0-9_{}/.-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^/[A-Za-z0-9_{}/.-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliCallRoute {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliCallRoute {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliCallRoute {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliCallRoute {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliCheck`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCheck",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "id",
+    ///    "status"
+    ///  ],
+    ///  "properties": {
+    ///    "id": {
+    ///      "title": "CliCheck_id",
+    ///      "type": "string",
+    ///      "maxLength": 40,
+    ///      "pattern": "^[a-z0-9_.-]+$"
+    ///    },
+    ///    "status": {
+    ///      "title": "CliCheck_status",
+    ///      "type": "string",
+    ///      "enum": [
+    ///        "healthy",
+    ///        "warn",
+    ///        "error",
+    ///        "skipped",
+    ///        "unknown"
+    ///      ]
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliCheck {
+        pub id: CliCheckId,
+        pub status: CliCheckStatus,
+    }
+
+    ///`CliCheckId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCheck_id",
+    ///  "type": "string",
+    ///  "maxLength": 40,
+    ///  "pattern": "^[a-z0-9_.-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliCheckId(::std::string::String);
+    impl ::std::ops::Deref for CliCheckId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliCheckId> for ::std::string::String {
+        fn from(value: CliCheckId) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliCheckId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 40usize {
+                return Err("longer than 40 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[a-z0-9_.-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9_.-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliCheckId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliCheckId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliCheckId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliCheckId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliCheckStatus`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliCheck_status",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "healthy",
+    ///    "warn",
+    ///    "error",
+    ///    "skipped",
+    ///    "unknown"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliCheckStatus {
+        #[serde(rename = "healthy")]
+        Healthy,
+        #[serde(rename = "warn")]
+        Warn,
+        #[serde(rename = "error")]
+        Error,
+        #[serde(rename = "skipped")]
+        Skipped,
+        #[serde(rename = "unknown")]
+        Unknown,
+    }
+
+    impl ::std::fmt::Display for CliCheckStatus {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Healthy => f.write_str("healthy"),
+                Self::Warn => f.write_str("warn"),
+                Self::Error => f.write_str("error"),
+                Self::Skipped => f.write_str("skipped"),
+                Self::Unknown => f.write_str("unknown"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliCheckStatus {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "healthy" => Ok(Self::Healthy),
+                "warn" => Ok(Self::Warn),
+                "error" => Ok(Self::Error),
+                "skipped" => Ok(Self::Skipped),
+                "unknown" => Ok(Self::Unknown),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliCheckStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliCheckStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliCheckStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
     }
 
     ///`CliConversationSearchCoverage`
@@ -7545,6 +8828,1455 @@ pub mod types {
         }
     }
 
+    ///`CliMachine`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliMachine",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "arch": {
+    ///      "title": "CliMachine_arch",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 32,
+    ///      "pattern": "^[0-9A-Za-z._+-]+$"
+    ///    },
+    ///    "cpus": {
+    ///      "title": "Cpus",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ],
+    ///      "maximum": 65536.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "disk_free": {
+    ///      "title": "CliMachine_disk_free",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "enum": [
+    ///        "<1 GB",
+    ///        "1-5 GB",
+    ///        "5-20 GB",
+    ///        "20-100 GB",
+    ///        "100+ GB"
+    ///      ]
+    ///    },
+    ///    "kernel": {
+    ///      "title": "CliMachine_kernel",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 120
+    ///    },
+    ///    "libc": {
+    ///      "title": "CliMachine_libc",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 64
+    ///    },
+    ///    "memory": {
+    ///      "title": "CliMachine_memory",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "enum": [
+    ///        "<2 GB",
+    ///        "2-4 GB",
+    ///        "4-8 GB",
+    ///        "8-16 GB",
+    ///        "16-32 GB",
+    ///        "32-64 GB",
+    ///        "64+ GB"
+    ///      ]
+    ///    },
+    ///    "os": {
+    ///      "title": "CliMachine_os",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 120
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliMachine {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub arch: ::std::option::Option<CliMachineArch>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cpus: ::std::option::Option<i64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub disk_free: ::std::option::Option<CliMachineDiskFree>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub kernel: ::std::option::Option<CliMachineKernel>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub libc: ::std::option::Option<CliMachineLibc>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub memory: ::std::option::Option<CliMachineMemory>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub os: ::std::option::Option<CliMachineOs>,
+    }
+
+    impl ::std::default::Default for CliMachine {
+        fn default() -> Self {
+            Self {
+                arch: Default::default(),
+                cpus: Default::default(),
+                disk_free: Default::default(),
+                kernel: Default::default(),
+                libc: Default::default(),
+                memory: Default::default(),
+                os: Default::default(),
+            }
+        }
+    }
+
+    ///`CliMachineArch`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliMachine_arch",
+    ///  "type": "string",
+    ///  "maxLength": 32,
+    ///  "pattern": "^[0-9A-Za-z._+-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliMachineArch(::std::string::String);
+    impl ::std::ops::Deref for CliMachineArch {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliMachineArch> for ::std::string::String {
+        fn from(value: CliMachineArch) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliMachineArch {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 32usize {
+                return Err("longer than 32 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[0-9A-Za-z._+-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[0-9A-Za-z._+-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliMachineArch {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliMachineArch {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliMachineArch {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliMachineArch {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliMachineDiskFree`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliMachine_disk_free",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "<1 GB",
+    ///    "1-5 GB",
+    ///    "5-20 GB",
+    ///    "20-100 GB",
+    ///    "100+ GB"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliMachineDiskFree {
+        #[serde(rename = "<1 GB")]
+        X1Gb,
+        #[serde(rename = "1-5 GB")]
+        X15Gb,
+        #[serde(rename = "5-20 GB")]
+        X520Gb,
+        #[serde(rename = "20-100 GB")]
+        X20100Gb,
+        #[serde(rename = "100+ GB")]
+        X100Gb,
+    }
+
+    impl ::std::fmt::Display for CliMachineDiskFree {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::X1Gb => f.write_str("<1 GB"),
+                Self::X15Gb => f.write_str("1-5 GB"),
+                Self::X520Gb => f.write_str("5-20 GB"),
+                Self::X20100Gb => f.write_str("20-100 GB"),
+                Self::X100Gb => f.write_str("100+ GB"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliMachineDiskFree {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "<1 GB" => Ok(Self::X1Gb),
+                "1-5 GB" => Ok(Self::X15Gb),
+                "5-20 GB" => Ok(Self::X520Gb),
+                "20-100 GB" => Ok(Self::X20100Gb),
+                "100+ GB" => Ok(Self::X100Gb),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliMachineDiskFree {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliMachineDiskFree {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliMachineDiskFree {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`CliMachineKernel`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliMachine_kernel",
+    ///  "type": "string",
+    ///  "maxLength": 120
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliMachineKernel(::std::string::String);
+    impl ::std::ops::Deref for CliMachineKernel {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliMachineKernel> for ::std::string::String {
+        fn from(value: CliMachineKernel) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliMachineKernel {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 120usize {
+                return Err("longer than 120 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliMachineKernel {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliMachineKernel {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliMachineKernel {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliMachineKernel {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliMachineLibc`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliMachine_libc",
+    ///  "type": "string",
+    ///  "maxLength": 64
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliMachineLibc(::std::string::String);
+    impl ::std::ops::Deref for CliMachineLibc {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliMachineLibc> for ::std::string::String {
+        fn from(value: CliMachineLibc) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliMachineLibc {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliMachineLibc {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliMachineLibc {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliMachineLibc {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliMachineLibc {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliMachineMemory`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliMachine_memory",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "<2 GB",
+    ///    "2-4 GB",
+    ///    "4-8 GB",
+    ///    "8-16 GB",
+    ///    "16-32 GB",
+    ///    "32-64 GB",
+    ///    "64+ GB"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliMachineMemory {
+        #[serde(rename = "<2 GB")]
+        X2Gb,
+        #[serde(rename = "2-4 GB")]
+        X24Gb,
+        #[serde(rename = "4-8 GB")]
+        X48Gb,
+        #[serde(rename = "8-16 GB")]
+        X816Gb,
+        #[serde(rename = "16-32 GB")]
+        X1632Gb,
+        #[serde(rename = "32-64 GB")]
+        X3264Gb,
+        #[serde(rename = "64+ GB")]
+        X64Gb,
+    }
+
+    impl ::std::fmt::Display for CliMachineMemory {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::X2Gb => f.write_str("<2 GB"),
+                Self::X24Gb => f.write_str("2-4 GB"),
+                Self::X48Gb => f.write_str("4-8 GB"),
+                Self::X816Gb => f.write_str("8-16 GB"),
+                Self::X1632Gb => f.write_str("16-32 GB"),
+                Self::X3264Gb => f.write_str("32-64 GB"),
+                Self::X64Gb => f.write_str("64+ GB"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliMachineMemory {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "<2 GB" => Ok(Self::X2Gb),
+                "2-4 GB" => Ok(Self::X24Gb),
+                "4-8 GB" => Ok(Self::X48Gb),
+                "8-16 GB" => Ok(Self::X816Gb),
+                "16-32 GB" => Ok(Self::X1632Gb),
+                "32-64 GB" => Ok(Self::X3264Gb),
+                "64+ GB" => Ok(Self::X64Gb),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliMachineMemory {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliMachineMemory {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliMachineMemory {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`CliMachineOs`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliMachine_os",
+    ///  "type": "string",
+    ///  "maxLength": 120
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliMachineOs(::std::string::String);
+    impl ::std::ops::Deref for CliMachineOs {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliMachineOs> for ::std::string::String {
+        fn from(value: CliMachineOs) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliMachineOs {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 120usize {
+                return Err("longer than 120 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliMachineOs {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliMachineOs {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliMachineOs {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliMachineOs {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///A CLI failure or issue report: only what helps diagnose the problem.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliReport",
+    ///  "description": "A CLI failure or issue report: only what helps diagnose
+    /// the problem.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "at",
+    ///    "cli",
+    ///    "kind",
+    ///    "machine",
+    ///    "ref",
+    ///    "run",
+    ///    "server",
+    ///    "set",
+    ///    "setup"
+    ///  ],
+    ///  "properties": {
+    ///    "at": {
+    ///      "title": "At",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    },
+    ///    "breadcrumbs": {
+    ///      "title": "Breadcrumbs",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/CliBreadcrumb"
+    ///      },
+    ///      "maxItems": 20
+    ///    },
+    ///    "call": {
+    ///      "$ref": "#/components/schemas/CliCall"
+    ///    },
+    ///    "checks": {
+    ///      "title": "Checks",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/CliCheck"
+    ///      },
+    ///      "maxItems": 60
+    ///    },
+    ///    "cli": {
+    ///      "$ref": "#/components/schemas/CliBuild"
+    ///    },
+    ///    "error": {
+    ///      "title": "Error",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "maxLength": 500
+    ///      },
+    ///      "maxItems": 20
+    ///    },
+    ///    "frames": {
+    ///      "title": "Frames",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "maxLength": 200
+    ///      },
+    ///      "maxItems": 30
+    ///    },
+    ///    "kind": {
+    ///      "title": "CliReport_kind",
+    ///      "type": "string",
+    ///      "enum": [
+    ///        "crash",
+    ///        "issue",
+    ///        "install",
+    ///        "interrupted"
+    ///      ]
+    ///    },
+    ///    "log": {
+    ///      "title": "CliReport_log",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 2000
+    ///    },
+    ///    "machine": {
+    ///      "$ref": "#/components/schemas/CliMachine"
+    ///    },
+    ///    "message": {
+    ///      "title": "CliReport_message",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 1000
+    ///    },
+    ///    "ref": {
+    ///      "title": "CliReport_ref",
+    ///      "type": "string",
+    ///      "pattern": "^cr_[0-9a-f]{16}$"
+    ///    },
+    ///    "run": {
+    ///      "$ref": "#/components/schemas/CliRun"
+    ///    },
+    ///    "server": {
+    ///      "title": "CliReport_server",
+    ///      "type": "string",
+    ///      "enum": [
+    ///        "cloud",
+    ///        "custom"
+    ///      ]
+    ///    },
+    ///    "set": {
+    ///      "$ref": "#/components/schemas/CliSet"
+    ///    },
+    ///    "setup": {
+    ///      "$ref": "#/components/schemas/CliSetup"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliReport {
+        pub at: ::chrono::DateTime<::chrono::offset::Utc>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub breadcrumbs: ::std::vec::Vec<CliBreadcrumb>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub call: ::std::option::Option<CliCall>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub checks: ::std::vec::Vec<CliCheck>,
+        pub cli: CliBuild,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub error: ::std::vec::Vec<ErrorItem>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub frames: ::std::vec::Vec<FramesItem>,
+        pub kind: CliReportKind,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub log: ::std::option::Option<CliReportLog>,
+        pub machine: CliMachine,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub message: ::std::option::Option<CliReportMessage>,
+        #[serde(rename = "ref")]
+        pub ref_: CliReportRef,
+        pub run: CliRun,
+        pub server: CliReportServer,
+        pub set: CliSet,
+        pub setup: CliSetup,
+    }
+
+    ///`CliReportKind`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliReport_kind",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "crash",
+    ///    "issue",
+    ///    "install",
+    ///    "interrupted"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliReportKind {
+        #[serde(rename = "crash")]
+        Crash,
+        #[serde(rename = "issue")]
+        Issue,
+        #[serde(rename = "install")]
+        Install,
+        #[serde(rename = "interrupted")]
+        Interrupted,
+    }
+
+    impl ::std::fmt::Display for CliReportKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Crash => f.write_str("crash"),
+                Self::Issue => f.write_str("issue"),
+                Self::Install => f.write_str("install"),
+                Self::Interrupted => f.write_str("interrupted"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliReportKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "crash" => Ok(Self::Crash),
+                "issue" => Ok(Self::Issue),
+                "install" => Ok(Self::Install),
+                "interrupted" => Ok(Self::Interrupted),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliReportKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliReportKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliReportKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`CliReportLog`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliReport_log",
+    ///  "type": "string",
+    ///  "maxLength": 2000
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliReportLog(::std::string::String);
+    impl ::std::ops::Deref for CliReportLog {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliReportLog> for ::std::string::String {
+        fn from(value: CliReportLog) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliReportLog {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 2000usize {
+                return Err("longer than 2000 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliReportLog {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliReportLog {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliReportLog {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliReportLog {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliReportMessage`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliReport_message",
+    ///  "type": "string",
+    ///  "maxLength": 1000
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliReportMessage(::std::string::String);
+    impl ::std::ops::Deref for CliReportMessage {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliReportMessage> for ::std::string::String {
+        fn from(value: CliReportMessage) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliReportMessage {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 1000usize {
+                return Err("longer than 1000 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliReportMessage {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliReportMessage {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliReportMessage {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliReportMessage {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliReportReceipt`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliReportReceipt",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "reference"
+    ///  ],
+    ///  "properties": {
+    ///    "reference": {
+    ///      "title": "Reference",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct CliReportReceipt {
+        pub reference: ::std::string::String,
+    }
+
+    ///`CliReportRef`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliReport_ref",
+    ///  "type": "string",
+    ///  "pattern": "^cr_[0-9a-f]{16}$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliReportRef(::std::string::String);
+    impl ::std::ops::Deref for CliReportRef {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliReportRef> for ::std::string::String {
+        fn from(value: CliReportRef) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliReportRef {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^cr_[0-9a-f]{16}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^cr_[0-9a-f]{16}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliReportRef {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliReportRef {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliReportRef {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliReportRef {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliReportServer`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliReport_server",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "cloud",
+    ///    "custom"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CliReportServer {
+        #[serde(rename = "cloud")]
+        Cloud,
+        #[serde(rename = "custom")]
+        Custom,
+    }
+
+    impl ::std::fmt::Display for CliReportServer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Cloud => f.write_str("cloud"),
+                Self::Custom => f.write_str("custom"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CliReportServer {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "cloud" => Ok(Self::Cloud),
+                "custom" => Ok(Self::Custom),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliReportServer {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliReportServer {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliReportServer {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`CliRun`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliRun",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "first_run_after_update",
+    ///    "ms_to_crash"
+    ///  ],
+    ///  "properties": {
+    ///    "command": {
+    ///      "title": "CliRun_command",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 120,
+    ///      "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///    },
+    ///    "exit_code": {
+    ///      "title": "Exit Code",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ],
+    ///      "maximum": 255.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "first_run_after_update": {
+    ///      "title": "First Run After Update",
+    ///      "type": "boolean"
+    ///    },
+    ///    "flags": {
+    ///      "title": "Flags",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "maxLength": 40,
+    ///        "pattern": "^-{1,2}[a-z0-9][a-z0-9-]*$"
+    ///      },
+    ///      "maxItems": 30
+    ///    },
+    ///    "ms_to_crash": {
+    ///      "title": "Ms To Crash",
+    ///      "type": "integer",
+    ///      "minimum": 0.0
+    ///    },
+    ///    "step": {
+    ///      "title": "CliRun_step",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 120,
+    ///      "pattern": "^[A-Za-z0-9 _/{}.:-]+$"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliRun {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub command: ::std::option::Option<CliRunCommand>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub exit_code: ::std::option::Option<u8>,
+        pub first_run_after_update: bool,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub flags: ::std::vec::Vec<FlagsItem>,
+        pub ms_to_crash: u64,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub step: ::std::option::Option<CliRunStep>,
+    }
+
+    ///`CliRunCommand`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliRun_command",
+    ///  "type": "string",
+    ///  "maxLength": 120,
+    ///  "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliRunCommand(::std::string::String);
+    impl ::std::ops::Deref for CliRunCommand {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliRunCommand> for ::std::string::String {
+        fn from(value: CliRunCommand) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliRunCommand {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 120usize {
+                return Err("longer than 120 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z0-9][a-z0-9 _.-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9][a-z0-9 _.-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliRunCommand {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliRunCommand {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliRunCommand {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliRunCommand {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliRunStep`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliRun_step",
+    ///  "type": "string",
+    ///  "maxLength": 120,
+    ///  "pattern": "^[A-Za-z0-9 _/{}.:-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliRunStep(::std::string::String);
+    impl ::std::ops::Deref for CliRunStep {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliRunStep> for ::std::string::String {
+        fn from(value: CliRunStep) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliRunStep {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 120usize {
+                return Err("longer than 120 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z0-9 _/{}.:-]+$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9 _/{}.:-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliRunStep {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliRunStep {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliRunStep {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliRunStep {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
     ///`CliSearchMatchMode`
     ///
     /// <details><summary>JSON schema</summary>
@@ -7626,6 +10358,392 @@ pub mod types {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
+        }
+    }
+
+    ///`CliSet`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliSet",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "config": {
+    ///      "title": "Config",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "maxLength": 40,
+    ///        "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///      },
+    ///      "maxItems": 30
+    ///    },
+    ///    "env": {
+    ///      "title": "Env",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "maxLength": 64,
+    ///        "pattern": "^[A-Z][A-Z0-9_]*$"
+    ///      },
+    ///      "maxItems": 40
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliSet {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub config: ::std::vec::Vec<ConfigItem>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub env: ::std::vec::Vec<EnvItem>,
+    }
+
+    impl ::std::default::Default for CliSet {
+        fn default() -> Self {
+            Self {
+                config: Default::default(),
+                env: Default::default(),
+            }
+        }
+    }
+
+    ///`CliSetup`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliSetup",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "custom_ca",
+    ///    "docker",
+    ///    "proxy_set",
+    ///    "tty",
+    ///    "wsl"
+    ///  ],
+    ///  "properties": {
+    ///    "ci": {
+    ///      "title": "CliSetup_ci",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 40,
+    ///      "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///    },
+    ///    "custom_ca": {
+    ///      "title": "Custom Ca",
+    ///      "type": "boolean"
+    ///    },
+    ///    "docker": {
+    ///      "title": "Docker",
+    ///      "type": "boolean"
+    ///    },
+    ///    "locale": {
+    ///      "title": "CliSetup_locale",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 40,
+    ///      "pattern": "^[A-Za-z0-9_.@-]+$"
+    ///    },
+    ///    "proxy_set": {
+    ///      "title": "Proxy Set",
+    ///      "type": "boolean"
+    ///    },
+    ///    "shell": {
+    ///      "title": "CliSetup_shell",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 40,
+    ///      "pattern": "^[a-z0-9.]+( [0-9][0-9.]*)?$"
+    ///    },
+    ///    "tty": {
+    ///      "title": "Tty",
+    ///      "type": "boolean"
+    ///    },
+    ///    "wsl": {
+    ///      "title": "Wsl",
+    ///      "type": "boolean"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct CliSetup {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub ci: ::std::option::Option<CliSetupCi>,
+        pub custom_ca: bool,
+        pub docker: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub locale: ::std::option::Option<CliSetupLocale>,
+        pub proxy_set: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub shell: ::std::option::Option<CliSetupShell>,
+        pub tty: bool,
+        pub wsl: bool,
+    }
+
+    ///`CliSetupCi`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliSetup_ci",
+    ///  "type": "string",
+    ///  "maxLength": 40,
+    ///  "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliSetupCi(::std::string::String);
+    impl ::std::ops::Deref for CliSetupCi {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliSetupCi> for ::std::string::String {
+        fn from(value: CliSetupCi) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliSetupCi {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 40usize {
+                return Err("longer than 40 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z0-9][a-z0-9 _.-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9][a-z0-9 _.-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliSetupCi {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliSetupCi {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliSetupCi {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliSetupCi {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliSetupLocale`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliSetup_locale",
+    ///  "type": "string",
+    ///  "maxLength": 40,
+    ///  "pattern": "^[A-Za-z0-9_.@-]+$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliSetupLocale(::std::string::String);
+    impl ::std::ops::Deref for CliSetupLocale {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliSetupLocale> for ::std::string::String {
+        fn from(value: CliSetupLocale) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliSetupLocale {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 40usize {
+                return Err("longer than 40 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[A-Za-z0-9_.@-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_.@-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliSetupLocale {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliSetupLocale {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliSetupLocale {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliSetupLocale {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`CliSetupShell`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliSetup_shell",
+    ///  "type": "string",
+    ///  "maxLength": 40,
+    ///  "pattern": "^[a-z0-9.]+( [0-9][0-9.]*)?$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CliSetupShell(::std::string::String);
+    impl ::std::ops::Deref for CliSetupShell {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<CliSetupShell> for ::std::string::String {
+        fn from(value: CliSetupShell) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for CliSetupShell {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 40usize {
+                return Err("longer than 40 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z0-9.]+( [0-9][0-9.]*)?$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9.]+( [0-9][0-9.]*)?$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CliSetupShell {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CliSetupShell {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CliSetupShell {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for CliSetupShell {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
 
@@ -8258,8 +11376,8 @@ pub mod types {
     ///Unresolved findings per cited-Learning category in the review summary.
     ///
     ///A finding joins a category by citing a Learning of that category, so
-    /// only Learning-citing findings count here (mirrors the "Learnings
-    /// cited" row, not "Findings"). Counts are UNRESOLVED only, matching
+    /// only Learning-citing findings count here (mirrors the "Learnings cited"
+    /// row, not "Findings"). Counts are UNRESOLVED only, matching
     /// `severity_counts` — a fixed finding is not work left to do.
     ///
     /// <details><summary>JSON schema</summary>
@@ -8359,9 +11477,8 @@ pub mod types {
     ///
     ///Extends rather than widening `CodeReviewFindingPublic`: that schema also
     ///serves pipeline findings, which are not anchored to an `old_string` and
-    /// so can never carry a snapshot. Adding the fields there would hand
-    /// every consumer three columns that are permanently null on half the
-    /// rows.
+    /// so can never carry a snapshot. Adding the fields there would hand every
+    ///consumer three columns that are permanently null on half the rows.
     ///
     ///All three are absent together or present together — a finding anchored
     /// by `posting_range` has no snapshot row, and the card falls back to
@@ -8686,9 +11803,8 @@ pub mod types {
         ///The developer accepted this finding and kept the code as it is.
         ///
         ///Distinct from `withdrawn`: the finding was correct. A client that
-        /// showed both as one "closed without a fix" state would be
-        /// telling the reader the review made a mistake it did not
-        /// make.
+        /// showed both as one "closed without a fix" state would be telling the
+        /// reader the review made a mistake it did not make.
         pub acknowledged: bool,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub acknowledged_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
@@ -8887,6 +12003,9 @@ pub mod types {
     ///        "null"
     ///      ],
     ///      "format": "uuid"
+    ///    },
+    ///    "attempt_history": {
+    ///      "$ref": "#/components/schemas/ReviewAttemptHistory"
     ///    },
     ///    "author_avatar_url": {
     ///      "title": "Author Avatar Url",
@@ -9235,6 +12354,8 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub ask_conversation_id: ::std::option::Option<::uuid::Uuid>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub attempt_history: ::std::option::Option<ReviewAttemptHistory>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub author_avatar_url: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub author_name: ::std::option::Option<::std::string::String>,
@@ -9558,8 +12679,8 @@ pub mod types {
     ///
     ///Severity is chosen over specialist deliberately: FAST reviews write
     ///`specialist='main_agent'` for every finding, so a specialist breakdown
-    /// reads 100% "other" on them. Severity is set on every finding in
-    /// every review mode.
+    /// reads 100% "other" on them. Severity is set on every finding in every
+    /// review mode.
     ///
     ///Counts are UNRESOLVED only, matching `unresolved_findings_count` and the
     ///verdict rules — a fixed finding is not work left to do.
@@ -9899,6 +13020,89 @@ pub mod types {
     impl ::std::default::Default for CompletionStopRuleKind {
         fn default() -> Self {
             CompletionStopRuleKind::Completion
+        }
+    }
+
+    ///`ConfigItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 40,
+    ///  "pattern": "^[a-z0-9][a-z0-9 _.-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ConfigItem(::std::string::String);
+    impl ::std::ops::Deref for ConfigItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<ConfigItem> for ::std::string::String {
+        fn from(value: ConfigItem) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for ConfigItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 40usize {
+                return Err("longer than 40 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z0-9][a-z0-9 _.-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9][a-z0-9 _.-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for ConfigItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for ConfigItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for ConfigItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for ConfigItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
 
@@ -10537,9 +13741,9 @@ pub mod types {
     ///Phase report for an in-flight or recently-finished disconnect job.
     ///
     ///Connection id IS the job id. Backed by Redis (key
-    /// `conn:disconnect:{id}`) with 1h TTL. A 404 on the status endpoint
-    /// after the connection row is deleted = terminal `succeeded` from the
-    /// FE's perspective.
+    /// `conn:disconnect:{id}`) with 1h TTL. A 404 on the status endpoint after
+    /// the connection row is deleted = terminal `succeeded` from the FE's
+    /// perspective.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -10631,91 +13835,6 @@ pub mod types {
         pub value: ::std::string::String,
     }
 
-    ///`ConnectionProduct`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "ConnectionProduct",
-    ///  "type": "string",
-    ///  "enum": [
-    ///    "Resolve",
-    ///    "Review",
-    ///    "Optimize",
-    ///    "Cyber"
-    ///  ]
-    ///}
-    /// ```
-    /// </details>
-    #[derive(
-        :: serde :: Deserialize,
-        :: serde :: Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum ConnectionProduct {
-        Resolve,
-        Review,
-        Optimize,
-        Cyber,
-    }
-
-    impl ::std::fmt::Display for ConnectionProduct {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::Resolve => f.write_str("Resolve"),
-                Self::Review => f.write_str("Review"),
-                Self::Optimize => f.write_str("Optimize"),
-                Self::Cyber => f.write_str("Cyber"),
-            }
-        }
-    }
-
-    impl ::std::str::FromStr for ConnectionProduct {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "Resolve" => Ok(Self::Resolve),
-                "Review" => Ok(Self::Review),
-                "Optimize" => Ok(Self::Optimize),
-                "Cyber" => Ok(Self::Cyber),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-
-    impl ::std::convert::TryFrom<&str> for ConnectionProduct {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-
-    impl ::std::convert::TryFrom<&::std::string::String> for ConnectionProduct {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: &::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-
-    impl ::std::convert::TryFrom<::std::string::String> for ConnectionProduct {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-
     ///`ConnectionProviderState`
     ///
     /// <details><summary>JSON schema</summary>
@@ -10796,13 +13915,6 @@ pub mod types {
     ///    "section": {
     ///      "$ref": "#/components/schemas/SavedConnectionSection"
     ///    },
-    ///    "used_in": {
-    ///      "title": "Used In",
-    ///      "type": "array",
-    ///      "items": {
-    ///        "$ref": "#/components/schemas/ConnectionProduct"
-    ///      }
-    ///    },
     ///    "write_enabled": {
     ///      "title": "Write Enabled",
     ///      "description": "Whether any installed account has its write tool
@@ -10849,8 +13961,6 @@ pub mod types {
         pub provider_prefix: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub section: ::std::option::Option<SavedConnectionSection>,
-        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-        pub used_in: ::std::vec::Vec<ConnectionProduct>,
         ///Whether any installed account has its write tool on
         #[serde(default)]
         pub write_enabled: bool,
@@ -11297,6 +14407,9 @@ pub mod types {
     ///      "default": false,
     ///      "type": "boolean"
     ///    },
+    ///    "origin": {
+    ///      "$ref": "#/components/schemas/VerdictOrigin"
+    ///    },
     ///    "provider_detail_redacted": {
     ///      "title": "Provider Detail Redacted",
     ///      "default": "",
@@ -11316,6 +14429,8 @@ pub mod types {
         pub kind: ConnectFailureReason,
         #[serde(default)]
         pub may_have_applied: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub origin: ::std::option::Option<VerdictOrigin>,
         #[serde(default)]
         pub provider_detail_redacted: ::std::string::String,
         pub step: ConnectionStep,
@@ -11325,9 +14440,8 @@ pub mod types {
     /// as.
     ///
     ///``content_type`` is derived from the filename, NOT read from storage —
-    /// every context object is stored as ``application/octet-stream``, so
-    /// the stored value tells the client nothing about how to preview the
-    /// file.
+    /// every context object is stored as ``application/octet-stream``, so the
+    /// stored value tells the client nothing about how to preview the file.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -12916,6 +16030,16 @@ pub mod types {
     ///    "name"
     ///  ],
     ///  "properties": {
+    ///    "infra_stack_ids": {
+    ///      "title": "Infra Stack Ids",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string",
+    ///        "format": "uuid"
+    ///      },
+    ///      "maxItems": 250,
+    ///      "uniqueItems": true
+    ///    },
     ///    "name": {
     ///      "title": "CreateOutpostRequest_name",
     ///      "type": "string",
@@ -12936,6 +16060,8 @@ pub mod types {
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct CreateOutpostRequest {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub infra_stack_ids: ::std::option::Option<Vec<::uuid::Uuid>>,
         pub name: CreateOutpostRequestName,
         #[serde(default)]
         pub shared: bool,
@@ -13829,6 +16955,162 @@ pub mod types {
     impl ::std::default::Default for DurationStopRuleKind {
         fn default() -> Self {
             DurationStopRuleKind::Duration
+        }
+    }
+
+    ///`EnvItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 64,
+    ///  "pattern": "^[A-Z][A-Z0-9_]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct EnvItem(::std::string::String);
+    impl ::std::ops::Deref for EnvItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<EnvItem> for ::std::string::String {
+        fn from(value: EnvItem) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for EnvItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[A-Z][A-Z0-9_]*$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Z][A-Z0-9_]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for EnvItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for EnvItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for EnvItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for EnvItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`ErrorItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 500
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ErrorItem(::std::string::String);
+    impl ::std::ops::Deref for ErrorItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<ErrorItem> for ::std::string::String {
+        fn from(value: ErrorItem) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for ErrorItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 500usize {
+                return Err("longer than 500 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for ErrorItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for ErrorItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for ErrorItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for ErrorItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
 
@@ -14867,7 +18149,8 @@ pub mod types {
     ///    "background_shell",
     ///    "worktree",
     ///    "sandbox",
-    ///    "container_isolation"
+    ///    "container_isolation",
+    ///    "infra"
     ///  ]
     ///}
     /// ```
@@ -14905,6 +18188,8 @@ pub mod types {
         Sandbox,
         #[serde(rename = "container_isolation")]
         ContainerIsolation,
+        #[serde(rename = "infra")]
+        Infra,
     }
 
     impl ::std::fmt::Display for ExecutorCapability {
@@ -14920,6 +18205,7 @@ pub mod types {
                 Self::Worktree => f.write_str("worktree"),
                 Self::Sandbox => f.write_str("sandbox"),
                 Self::ContainerIsolation => f.write_str("container_isolation"),
+                Self::Infra => f.write_str("infra"),
             }
         }
     }
@@ -14938,6 +18224,7 @@ pub mod types {
                 "worktree" => Ok(Self::Worktree),
                 "sandbox" => Ok(Self::Sandbox),
                 "container_isolation" => Ok(Self::ContainerIsolation),
+                "infra" => Ok(Self::Infra),
                 _ => Err("invalid value".into()),
             }
         }
@@ -17061,9 +20348,8 @@ pub mod types {
     /// capture is bounded text the backend already redacted at sync. It
     /// therefore needs no ``url`` and no second request, and it renders
     /// identically in the UI and in every PDF export.
-    /// ``request_truncated``/``response_truncated`` tell the renderer to
-    /// mark an excerpt so a bounded field never reads as the whole
-    /// exchange.
+    /// ``request_truncated``/``response_truncated`` tell the renderer to mark
+    /// an excerpt so a bounded field never reads as the whole exchange.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -18140,10 +21426,9 @@ pub mod types {
     ///
     ///A screenshot the agent saved via the `evidence` browser verb and
     /// referenced in the finding markdown; sync uploaded the .png to S3.
-    /// ``url`` is a short-lived presigned GET the FE renders inline — the
-    /// raw S3 key is never exposed. ``url`` is None only if the presign
-    /// could not be minted (the FE hides that entry rather than
-    /// showing a broken image).
+    /// ``url`` is a short-lived presigned GET the FE renders inline — the raw
+    /// S3 key is never exposed. ``url`` is None only if the presign could not
+    /// be minted (the FE hides that entry rather than showing a broken image).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -18275,9 +21560,9 @@ pub mod types {
     ///`manually_resolved` splits the one status the two axes share. A RESOLVED
     ///finding is either a scan's PoC-replay proof or a human's own verdict,
     /// and only the second one a human may undo — so the FE cannot decide
-    /// whether to offer Reopen without it. It is a derived bool, not the
-    /// raw `manually_resolved_by` UUID, because the FE renders the choice,
-    /// not the actor.
+    /// whether to offer Reopen without it. It is a derived bool, not the raw
+    ///`manually_resolved_by` UUID, because the FE renders the choice, not the
+    ///actor.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -18376,6 +21661,9 @@ pub mod types {
     ///    "app_short_id": {
     ///      "title": "App Short Id",
     ///      "type": "string"
+    ///    },
+    ///    "assessed_severity": {
+    ///      "$ref": "#/components/schemas/Severity"
     ///    },
     ///    "created_at": {
     ///      "title": "Created At",
@@ -18479,6 +21767,9 @@ pub mod types {
     ///    "severity": {
     ///      "$ref": "#/components/schemas/Severity"
     ///    },
+    ///    "severity_correction": {
+    ///      "$ref": "#/components/schemas/StoredFindingSeverityCorrection"
+    ///    },
     ///    "status": {
     ///      "$ref": "#/components/schemas/FindingStatus"
     ///    },
@@ -18514,6 +21805,8 @@ pub mod types {
         pub api_captures: ::std::vec::Vec<FindingApiCapturePublic>,
         pub app_id: ::uuid::Uuid,
         pub app_short_id: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub assessed_severity: ::std::option::Option<Severity>,
         pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub cve: ::std::option::Option<::std::string::String>,
@@ -18542,6 +21835,8 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub run_change: ::std::option::Option<ItemRunChange>,
         pub severity: Severity,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub severity_correction: ::std::option::Option<StoredFindingSeverityCorrection>,
         pub status: FindingStatus,
         pub title: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -18731,13 +22026,13 @@ pub mod types {
     ///Mirrored 1:1 from the finding's folder in app-memory/ at sync()
     ///(open/ or confirmed/ → confirmed, resolved/ or fixed/ → fixed,
     /// dismissed/ → dismissed, needs-verification/ → needs_verification). A
-    /// confirmed finding is a reproduced, proven vulnerability — there is
-    /// no verified/regressed/stale nuance. NEEDS_VERIFICATION is a lead the
-    /// agent could not confirm (it needs a second tenant's session, an
-    /// admin console with no signup, or an unreachable state), so instead
-    /// of silently dropping it he parks it here for a human to reconfirm.
-    /// It is NOT proven (never counted as a confirmed finding)
-    /// and NOT closed (never counted as fixed/dismissed).
+    /// confirmed finding is a reproduced, proven vulnerability — there is no
+    /// verified/regressed/stale nuance. NEEDS_VERIFICATION is a lead the agent
+    /// could not confirm (it needs a second tenant's session, an admin console
+    /// with no signup, or an unreachable state), so instead of silently
+    /// dropping it he parks it here for a human to reconfirm. It is NOT proven
+    /// (never counted as a confirmed finding) and NOT closed (never counted as
+    /// fixed/dismissed).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -19189,6 +22484,89 @@ pub mod types {
         }
     }
 
+    ///`FlagsItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 40,
+    ///  "pattern": "^-{1,2}[a-z0-9][a-z0-9-]*$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct FlagsItem(::std::string::String);
+    impl ::std::ops::Deref for FlagsItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<FlagsItem> for ::std::string::String {
+        fn from(value: FlagsItem) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for FlagsItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 40usize {
+                return Err("longer than 40 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^-{1,2}[a-z0-9][a-z0-9-]*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^-{1,2}[a-z0-9][a-z0-9-]*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for FlagsItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for FlagsItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for FlagsItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for FlagsItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
     ///`FlushOutput`
     ///
     /// <details><summary>JSON schema</summary>
@@ -19376,6 +22754,81 @@ pub mod types {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
+        }
+    }
+
+    ///`FramesItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "maxLength": 200
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct FramesItem(::std::string::String);
+    impl ::std::ops::Deref for FramesItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<FramesItem> for ::std::string::String {
+        fn from(value: FramesItem) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for FramesItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 200usize {
+                return Err("longer than 200 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for FramesItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for FramesItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for FramesItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for FramesItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
 
@@ -20011,10 +23464,10 @@ pub mod types {
     ///intensity survives a later change to the App's default).
     ///
     ///``ultra`` has the same destructive-probing allowance as ``full`` but
-    /// also turns on the saturation loop: the agent keeps hunting new
-    /// attack surface in further passes until one complete pass adds no new
-    /// finding or surface record (the `cyber-scan-modes-ultra` depth leaf).
-    /// It is the highest blast radius.
+    /// also turns on the saturation loop: the agent keeps hunting new attack
+    /// surface in further passes until one complete pass adds no new finding or
+    /// surface record (the `cyber-scan-modes-ultra` depth leaf). It is the
+    /// highest blast radius.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -24357,6 +27810,9 @@ pub mod types {
     ///        },
     ///        {
     ///          "$ref": "#/components/schemas/BackgroundOperation"
+    ///        },
+    ///        {
+    ///          "$ref": "#/components/schemas/PlanStack"
     ///        }
     ///      ]
     ///    },
@@ -24927,7 +28383,8 @@ pub mod types {
     ///  "type": "string",
     ///  "enum": [
     ///    "owasp_web",
-    ///    "owasp_api"
+    ///    "owasp_api",
+    ///    "network"
     ///  ]
     ///}
     /// ```
@@ -24949,6 +28406,8 @@ pub mod types {
         OwaspWeb,
         #[serde(rename = "owasp_api")]
         OwaspApi,
+        #[serde(rename = "network")]
+        Network,
     }
 
     impl ::std::fmt::Display for OwaspFramework {
@@ -24956,6 +28415,7 @@ pub mod types {
             match *self {
                 Self::OwaspWeb => f.write_str("owasp_web"),
                 Self::OwaspApi => f.write_str("owasp_api"),
+                Self::Network => f.write_str("network"),
             }
         }
     }
@@ -24966,6 +28426,7 @@ pub mod types {
             match value {
                 "owasp_web" => Ok(Self::OwaspWeb),
                 "owasp_api" => Ok(Self::OwaspApi),
+                "network" => Ok(Self::Network),
                 _ => Err("invalid value".into()),
             }
         }
@@ -25259,6 +28720,9 @@ pub mod types {
     ///    },
     ///    {
     ///      "$ref": "#/components/schemas/BackgroundOperation"
+    ///    },
+    ///    {
+    ///      "$ref": "#/components/schemas/PlanStack"
     ///    }
     ///  ]
     ///}
@@ -25279,6 +28743,7 @@ pub mod types {
         ConvertOfficePdf(ConvertOfficePdf),
         RepositoryOperation(RepositoryOperation),
         BackgroundOperation(BackgroundOperation),
+        PlanStack(PlanStack),
     }
 
     impl ::std::convert::From<SkillBundleChunk> for Payload {
@@ -25350,6 +28815,12 @@ pub mod types {
     impl ::std::convert::From<BackgroundOperation> for Payload {
         fn from(value: BackgroundOperation) -> Self {
             Self::BackgroundOperation(value)
+        }
+    }
+
+    impl ::std::convert::From<PlanStack> for Payload {
+        fn from(value: PlanStack) -> Self {
+            Self::PlanStack(value)
         }
     }
 
@@ -27710,6 +31181,254 @@ pub mod types {
         pub url: ::std::string::String,
     }
 
+    ///`PlanStack`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PlanStack",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "backend",
+    ///    "kind",
+    ///    "op",
+    ///    "stack_id"
+    ///  ],
+    ///  "properties": {
+    ///    "backend": {
+    ///      "$ref": "#/components/schemas/PlanStackStateLocation"
+    ///    },
+    ///    "kind": {
+    ///      "title": "PlanStack_kind",
+    ///      "type": "string",
+    ///      "enum": [
+    ///        "plan_stack"
+    ///      ]
+    ///    },
+    ///    "op": {
+    ///      "$ref": "#/components/schemas/PlanStackOperation"
+    ///    },
+    ///    "stack_id": {
+    ///      "title": "Stack Id",
+    ///      "type": "string",
+    ///      "format": "uuid"
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct PlanStack {
+        pub backend: PlanStackStateLocation,
+        pub kind: PlanStackKind,
+        pub op: PlanStackOperation,
+        pub stack_id: ::uuid::Uuid,
+    }
+
+    ///`PlanStackKind`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PlanStack_kind",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "plan_stack"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum PlanStackKind {
+        #[serde(rename = "plan_stack")]
+        PlanStack,
+    }
+
+    impl ::std::fmt::Display for PlanStackKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::PlanStack => f.write_str("plan_stack"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for PlanStackKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "plan_stack" => Ok(Self::PlanStack),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for PlanStackKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for PlanStackKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for PlanStackKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`PlanStackOperation`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PlanStackOperation",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "plan",
+    ///    "refresh"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum PlanStackOperation {
+        #[serde(rename = "plan")]
+        Plan,
+        #[serde(rename = "refresh")]
+        Refresh,
+    }
+
+    impl ::std::fmt::Display for PlanStackOperation {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Plan => f.write_str("plan"),
+                Self::Refresh => f.write_str("refresh"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for PlanStackOperation {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "plan" => Ok(Self::Plan),
+                "refresh" => Ok(Self::Refresh),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for PlanStackOperation {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for PlanStackOperation {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for PlanStackOperation {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`PlanStackStateLocation`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PlanStackStateLocation",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "bucket",
+    ///    "key",
+    ///    "region"
+    ///  ],
+    ///  "properties": {
+    ///    "bucket": {
+    ///      "title": "Bucket",
+    ///      "type": "string"
+    ///    },
+    ///    "key": {
+    ///      "title": "Key",
+    ///      "type": "string"
+    ///    },
+    ///    "region": {
+    ///      "title": "Region",
+    ///      "type": "string"
+    ///    },
+    ///    "workspace": {
+    ///      "title": "Workspace",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(deny_unknown_fields)]
+    pub struct PlanStackStateLocation {
+        pub bucket: ::std::string::String,
+        pub key: ::std::string::String,
+        pub region: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub workspace: ::std::option::Option<::std::string::String>,
+    }
+
     ///`PolicyImportBody`
     ///
     /// <details><summary>JSON schema</summary>
@@ -28955,24 +32674,12 @@ pub mod types {
 
     ///Request to refresh access token.
     ///
-    ///Attributes:
-    ///    refresh_token: The refresh token JWT. Optional — the cookie-auth flow
-    ///        sends it as an httpOnly cookie and omits the body field.
-    ///    workspace_id: Optional workspace context to include in new access
-    /// token.        The organization_id is derived from the workspace's
-    /// organization.
-    ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "RefreshTokenRequest",
-    ///  "description": "Request to refresh access token.\n\nAttributes:\n
-    /// refresh_token: The refresh token JWT. Optional — the cookie-auth flow\n
-    /// sends it as an httpOnly cookie and omits the body field.\n
-    /// workspace_id: Optional workspace context to include in new access
-    /// token.\n        The organization_id is derived from the workspace's
-    /// organization.",
+    ///  "description": "Request to refresh access token.",
     ///  "type": "object",
     ///  "properties": {
     ///    "refresh_token": {
@@ -30802,13 +34509,396 @@ pub mod types {
         }
     }
 
+    ///`RetryBookingOperation`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RetryBookingOperation",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "remember",
+    ///    "retire"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum RetryBookingOperation {
+        #[serde(rename = "remember")]
+        Remember,
+        #[serde(rename = "retire")]
+        Retire,
+    }
+
+    impl ::std::fmt::Display for RetryBookingOperation {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Remember => f.write_str("remember"),
+                Self::Retire => f.write_str("retire"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for RetryBookingOperation {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "remember" => Ok(Self::Remember),
+                "retire" => Ok(Self::Retire),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for RetryBookingOperation {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for RetryBookingOperation {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for RetryBookingOperation {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`RetryBookingWake`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RetryBookingWake",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "next_setup",
+    ///    "soon",
+    ///    "sweep"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum RetryBookingWake {
+        #[serde(rename = "next_setup")]
+        NextSetup,
+        #[serde(rename = "soon")]
+        Soon,
+        #[serde(rename = "sweep")]
+        Sweep,
+    }
+
+    impl ::std::fmt::Display for RetryBookingWake {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::NextSetup => f.write_str("next_setup"),
+                Self::Soon => f.write_str("soon"),
+                Self::Sweep => f.write_str("sweep"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for RetryBookingWake {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "next_setup" => Ok(Self::NextSetup),
+                "soon" => Ok(Self::Soon),
+                "sweep" => Ok(Self::Sweep),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for RetryBookingWake {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for RetryBookingWake {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for RetryBookingWake {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`ReviewAttemptHistory`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ReviewAttemptHistory",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "attempts",
+    ///    "has_more"
+    ///  ],
+    ///  "properties": {
+    ///    "attempts": {
+    ///      "title": "Attempts",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/ReviewAttemptRecord"
+    ///      }
+    ///    },
+    ///    "has_more": {
+    ///      "title": "Has More",
+    ///      "type": "boolean"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct ReviewAttemptHistory {
+        pub attempts: ::std::vec::Vec<ReviewAttemptRecord>,
+        pub has_more: bool,
+    }
+
+    ///`ReviewAttemptRecord`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ReviewAttemptRecord",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "created_at",
+    ///    "current",
+    ///    "id"
+    ///  ],
+    ///  "properties": {
+    ///    "cause": {
+    ///      "title": "Cause",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "checkout_ready_at": {
+    ///      "title": "Checkout Ready At",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "created_at": {
+    ///      "title": "Created At",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    },
+    ///    "current": {
+    ///      "title": "Current",
+    ///      "type": "boolean"
+    ///    },
+    ///    "delivered_at": {
+    ///      "title": "Delivered At",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "disposition": {
+    ///      "title": "Disposition",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "failure_code": {
+    ///      "title": "Failure Code",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "finish_started_at": {
+    ///      "title": "Finish Started At",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "id": {
+    ///      "title": "Id",
+    ///      "type": "string",
+    ///      "format": "uuid"
+    ///    },
+    ///    "retry": {
+    ///      "$ref": "#/components/schemas/ReviewAttemptRetry"
+    ///    },
+    ///    "review_run_id": {
+    ///      "title": "Review Run Id",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "uuid"
+    ///    },
+    ///    "settled_at": {
+    ///      "title": "Settled At",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "setup_started_at": {
+    ///      "title": "Setup Started At",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "started_at": {
+    ///      "title": "Started At",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct ReviewAttemptRecord {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cause: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub checkout_ready_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+        pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
+        pub current: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub delivered_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub disposition: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub failure_code: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub finish_started_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+        pub id: ::uuid::Uuid,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub retry: ::std::option::Option<ReviewAttemptRetry>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub review_run_id: ::std::option::Option<::uuid::Uuid>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub settled_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub setup_started_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub started_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+    }
+
+    ///`ReviewAttemptRetry`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ReviewAttemptRetry",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "operation",
+    ///    "recorded_at"
+    ///  ],
+    ///  "properties": {
+    ///    "held": {
+    ///      "title": "Held",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "operation": {
+    ///      "$ref": "#/components/schemas/RetryBookingOperation"
+    ///    },
+    ///    "recorded_at": {
+    ///      "title": "Recorded At",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    },
+    ///    "wake": {
+    ///      "$ref": "#/components/schemas/RetryBookingWake"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct ReviewAttemptRetry {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub held: ::std::option::Option<bool>,
+        pub operation: RetryBookingOperation,
+        pub recorded_at: ::chrono::DateTime<::chrono::offset::Utc>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub wake: ::std::option::Option<RetryBookingWake>,
+    }
+
     ///How much reviewer attention a change likely demands, as a triage badge.
     ///
     ///A single glance signal next to the verdict: LIGHT changes can be
     /// skimmed, HEAVY ones deserve a careful pass. Derived from diff size
-    /// (files + lines) in `domain/review_effort.py`, NOT the AI quality
-    /// `score` — a small change can be low-quality and a huge one clean, so
-    /// effort and score are orthogonal axes.
+    /// (files + lines) in `domain/review_effort.py`, NOT the AI quality `score`
+    /// — a small change can be low-quality and a huge one clean, so effort and
+    /// score are orthogonal axes.
     ///
     ///Absent (NULL on the detail) when no diff-stats were ever recorded, so
     /// the badge stays hidden rather than mislabelling an unmeasured MR as
@@ -31502,14 +35592,13 @@ pub mod types {
     /// FE renders only the kinds each stream can emit). FIXED and DISMISSED
     ///(false-positive) are kept distinct — folding dismissed into fixed would
     ///report a false-positive dismissal as a real fix in the run badge and
-    /// stats. NEEDS_VERIFICATION is its OWN kind — never ADDED (which reads
-    /// as a confirmed finding in the "N discovered" count) and never
-    /// MODIFIED (which would hide the unconfirmed lead) — so a lead Oliver
-    /// parked for human reconfirm surfaces truthfully. Surface items only
-    /// ever appear (added) or change provenance/properties (modified) —
-    /// there is no stale/removed transition, because a black-box probe can
-    /// never prove an endpoint is gone (freshness
-    /// lives in `last_seen_run`).
+    /// stats. NEEDS_VERIFICATION is its OWN kind — never ADDED (which reads as
+    /// a confirmed finding in the "N discovered" count) and never MODIFIED
+    /// (which would hide the unconfirmed lead) — so a lead Oliver parked for
+    /// human reconfirm surfaces truthfully. Surface items only ever appear
+    /// (added) or change provenance/properties (modified) — there is no
+    /// stale/removed transition, because a black-box probe can never prove an
+    /// endpoint is gone (freshness lives in `last_seen_run`).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -31617,11 +35706,11 @@ pub mod types {
     ///The machine where the run executes.
     ///
     ///``cloud`` — the worker + OpenSandbox pipeline
-    /// (``run_pentest_scan_task``). ``local`` — the developer's Mac through
-    /// a bound ``cloudthinker agent`` session; the backend never enqueues a
-    /// scan task for a local row, and the local session settles it through
-    /// the same ``finalize_run`` CAS. Exactly one host is live per run;
-    /// there is no failover between them.
+    /// (``run_pentest_scan_task``). ``local`` — the developer's Mac through a
+    /// bound ``cloudthinker agent`` session; the backend never enqueues a scan
+    /// task for a local row, and the local session settles it through the same
+    /// ``finalize_run`` CAS. Exactly one host is live per run; there is no
+    /// failover between them.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -32417,9 +36506,9 @@ pub mod types {
     ///Lifecycle only — NOT a verdict. A finished run is SUCCESS whether or not
     /// it found vulnerabilities; the "found something" signal lives in the
     /// run's finding counts (FE colors the count), never a distinct result
-    /// value. FAILED means the run could not complete honestly (sync
-    /// failure, missing owner, unexpected error) — its findings may be
-    /// unwritten, so it must not read SUCCESS.
+    /// value. FAILED means the run could not complete honestly (sync failure,
+    /// missing owner, unexpected error) — its findings may be unwritten, so it
+    /// must not read SUCCESS.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -33109,27 +37198,26 @@ pub mod types {
     ///Per-run change-focus policy: incremental|full.
     ///
     ///incremental — focus on the git diff between the prior SUCCESSFUL run's
-    /// HEAD              and this run's HEAD (the historic always-on
-    /// white-box              behaviour). `_derive_diff_focus` keeps each
-    /// repo's `base_ref`              so the agent diffs `base...head`.
+    /// HEAD              and this run's HEAD (the historic always-on white-box
+    ///              behaviour). `_derive_diff_focus` keeps each repo's
+    /// `base_ref`              so the agent diffs `base...head`.
     ///full        — a deep sweep: `_derive_diff_focus` FORCES `base_ref=""` on
     ///              every target so no diff is rendered and the whole worktree
-    /// is              scanned. The cursor `head_ref` is still recorded so
-    /// the NEXT              incremental run has a base to diff from.
+    /// is              scanned. The cursor `head_ref` is still recorded so the
+    /// NEXT              incremental run has a base to diff from.
     ///
     ///DEFAULT for both manual and scheduled runs is INCREMENTAL (the use case,
-    /// not the column, is the source of that default). MOOT for
-    /// gray/black-box runs: they clone no worktree, so there is nothing to
-    /// diff and scan_mode is inert.
+    /// not the column, is the source of that default). MOOT for gray/black-box
+    /// runs: they clone no worktree, so there is nothing to diff and scan_mode
+    /// is inert.
     ///
     ///INVARIANT (first run): on an App with NO prior SUCCESS run,
     ///`launch_run_with_outcome` COERCES this column to FULL regardless of what
-    /// the caller asked for — interactive or scheduled. INCREMENTAL means
-    /// "diff since the last successful run"; with no prior success there is
-    /// no base, so the value would lie to both the user and the agent. A
-    /// schedule's frozen INCREMENTAL is therefore honoured only from its
-    /// first post-success fire onward; the schedule row itself is never
-    /// rewritten.
+    /// the caller asked for — interactive or scheduled. INCREMENTAL means "diff
+    /// since the last successful run"; with no prior success there is no base,
+    /// so the value would lie to both the user and the agent. A schedule's
+    /// frozen INCREMENTAL is therefore honoured only from its first
+    /// post-success fire onward; the schedule row itself is never rewritten.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -34016,8 +38104,8 @@ pub mod types {
     ///Five-value ladder ordered from most to least urgent. Used by Pulse
     /// signals, Incidents, notifications, analytics, and the frontend.
     /// Collectors without ground-truth severity (for example, external
-    /// messaging channels) emit ``None`` and let the LLM classifier
-    /// populate this field asynchronously.
+    /// messaging channels) emit ``None`` and let the LLM classifier populate
+    /// this field asynchronously.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -34728,14 +38816,13 @@ pub mod types {
     ///
     ///Drives how the detail page tints the finding's lines: a newly-added file
     ///reads as green (its lines are additions, matching the provider's own
-    /// diff), a modified file reads as a red "current" line the fix
-    /// replaces. Stored as its string value in a VARCHAR column, never a
-    /// native Postgres enum, so UPPER()/LOWER() and enum-type migrations
-    /// (DB-02) never enter the picture.
+    /// diff), a modified file reads as a red "current" line the fix replaces.
+    /// Stored as its string value in a VARCHAR column, never a native Postgres
+    /// enum, so UPPER()/LOWER() and enum-type migrations (DB-02) never enter
+    /// the picture.
     ///
     ///Absent (NULL) when the file's status could not be determined at review
-    /// time, or for a `posting_range` finding that has no snapshot row at
-    /// all.
+    /// time, or for a `posting_range` finding that has no snapshot row at all.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -34930,6 +39017,132 @@ pub mod types {
         pub worker_id: ::uuid::Uuid,
     }
 
+    ///`StoredFindingSeverityCorrection`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "StoredFindingSeverityCorrection",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "actor_id",
+    ///    "reason",
+    ///    "severity",
+    ///    "updated_at"
+    ///  ],
+    ///  "properties": {
+    ///    "actor_id": {
+    ///      "title": "Actor Id",
+    ///      "type": "string",
+    ///      "format": "uuid"
+    ///    },
+    ///    "reason": {
+    ///      "title": "StoredFindingSeverityCorrection_reason",
+    ///      "type": "string",
+    ///      "maxLength": 2000,
+    ///      "minLength": 1
+    ///    },
+    ///    "severity": {
+    ///      "$ref": "#/components/schemas/Severity"
+    ///    },
+    ///    "updated_at": {
+    ///      "title": "Updated At",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct StoredFindingSeverityCorrection {
+        pub actor_id: ::uuid::Uuid,
+        pub reason: StoredFindingSeverityCorrectionReason,
+        pub severity: Severity,
+        pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    }
+
+    ///`StoredFindingSeverityCorrectionReason`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "StoredFindingSeverityCorrection_reason",
+    ///  "type": "string",
+    ///  "maxLength": 2000,
+    ///  "minLength": 1
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct StoredFindingSeverityCorrectionReason(::std::string::String);
+    impl ::std::ops::Deref for StoredFindingSeverityCorrectionReason {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<StoredFindingSeverityCorrectionReason> for ::std::string::String {
+        fn from(value: StoredFindingSeverityCorrectionReason) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for StoredFindingSeverityCorrectionReason {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 2000usize {
+                return Err("longer than 2000 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for StoredFindingSeverityCorrectionReason {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for StoredFindingSeverityCorrectionReason {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for StoredFindingSeverityCorrectionReason {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for StoredFindingSeverityCorrectionReason {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
     ///Active surface-item count for one asset type, for the summary chips.
     ///
     /// <details><summary>JSON schema</summary>
@@ -34966,8 +39179,8 @@ pub mod types {
     ///Response shape for GET /appsec/apps/{app_id}/surface.
     ///
     ///`data`/`meta` describe the current page of ACTIVE surface items;
-    /// `counts` carries the full per-asset-type active totals (independent
-    /// of pagination) so the summary chips stay accurate across pages.
+    /// `counts` carries the full per-asset-type active totals (independent of
+    /// pagination) so the summary chips stay accurate across pages.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -36940,20 +41153,20 @@ pub mod types {
     ///How well the MR satisfies its linked ticket's acceptance criteria.
     ///
     ///Only meaningful when the review found a linked Jira/Linear ticket and
-    /// read its acceptance criteria (the reviewer already fetches these via
-    /// the reviewing-jira / reviewing-linear skill). Absent (NULL) when no
-    /// ticket was linked — the detail's compliance card then hides rather
-    /// than claiming coverage it never assessed.
+    /// read its acceptance criteria (the reviewer already fetches these via the
+    ///reviewing-jira / reviewing-linear skill). Absent (NULL) when no ticket
+    /// was linked — the detail's compliance card then hides rather than
+    /// claiming coverage it never assessed.
     ///
     ///Stored as its string value in a VARCHAR column, never a native Postgres
     ///enum, so UPPER()/LOWER() and enum-type migrations (DB-02) never enter
     /// the picture — same treatment as the sibling SnapshotFileChangeType.
-    /// Lives here (data/models) rather than in api/schemas so the column
-    /// can be typed with it and the write path stops passing bare strings;
-    /// api/schemas re-exports it for the response model. The agent-facing
-    /// tool declares the same value set as an inline Literal (the repo
-    /// prefers inline Literals in model-visible schemas over $ref/$defs); a
-    /// parity test pins the two equal.
+    /// Lives here (data/models) rather than in api/schemas so the column can be
+    /// typed with it and the write path stops passing bare strings; api/schemas
+    /// re-exports it for the response model. The agent-facing tool declares the
+    /// same value set as an inline Literal (the repo prefers inline Literals in
+    /// model-visible schemas over $ref/$defs); a parity test pins the two
+    /// equal.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -37467,18 +41680,17 @@ pub mod types {
     ///
     ///Answers "is a person working this?", which `FindingStatus` cannot: a
     /// finding is equally CONFIRMED whether nobody has looked at it or an
-    /// engineer has been fixing it all week. The two axes compose into the
-    /// UI's triage rail (open+NONE = "needs triage", open+IN_PROGRESS,
-    /// open+AWAITING_RETEST, resolved = "verified fixed"). A human
-    /// reconfirming a NEEDS_VERIFICATION lead reuses AWAITING_RETEST — it
-    /// flags the finding for the next scan, no new TriageState value is
-    /// minted for it.
+    /// engineer has been fixing it all week. The two axes compose into the UI's
+    /// triage rail (open+NONE = "needs triage", open+IN_PROGRESS,
+    /// open+AWAITING_RETEST, resolved = "verified fixed"). A human reconfirming
+    /// a NEEDS_VERIFICATION lead reuses AWAITING_RETEST — it flags the finding
+    /// for the next scan, no new TriageState value is minted for it.
     ///
     ///Ownership is strictly split: the agent owns `status` (mirrored from the
     ///app-memory folder at sync()), a human owns this. A human value can never
-    /// sit in `status` — sync() rewrites that column from the tree every
-    /// run and would destroy it. AWAITING_RETEST is a LABEL, not a trigger:
-    /// it flags the finding for the next scan, it does not launch one.
+    /// sit in `status` — sync() rewrites that column from the tree every run
+    /// and would destroy it. AWAITING_RETEST is a LABEL, not a trigger: it
+    /// flags the finding for the next scan, it does not launch one.
     ///
     ///Cleared to NONE by sync() when the agent resolves the finding — the
     /// question this was tracking is settled.
@@ -37714,7 +41926,7 @@ pub mod types {
         }
     }
 
-    ///Minimal organization info for user's organization list
+    ///Minimal organization info for user's organization list.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -37722,7 +41934,7 @@ pub mod types {
     ///{
     ///  "title": "UserOrganizationMinimal",
     ///  "description": "Minimal organization info for user's organization
-    /// list",
+    /// list.",
     ///  "type": "object",
     ///  "required": [
     ///    "id",
@@ -37825,6 +42037,90 @@ pub mod types {
     }
 
     impl ::std::convert::TryFrom<::std::string::String> for Verdict {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`VerdictOrigin`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "VerdictOrigin",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "provider",
+    ///    "ours",
+    ///    "unknown"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum VerdictOrigin {
+        #[serde(rename = "provider")]
+        Provider,
+        #[serde(rename = "ours")]
+        Ours,
+        #[serde(rename = "unknown")]
+        Unknown,
+    }
+
+    impl ::std::fmt::Display for VerdictOrigin {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Provider => f.write_str("provider"),
+                Self::Ours => f.write_str("ours"),
+                Self::Unknown => f.write_str("unknown"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for VerdictOrigin {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "provider" => Ok(Self::Provider),
+                "ours" => Ok(Self::Ours),
+                "unknown" => Ok(Self::Unknown),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for VerdictOrigin {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for VerdictOrigin {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for VerdictOrigin {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,
@@ -38886,6 +43182,7 @@ pub mod types {
     ///  "type": "string",
     ///  "enum": [
     ///    "instance",
+    ///    "organization",
     ///    "workspace"
     ///  ]
     ///}
@@ -38906,6 +43203,8 @@ pub mod types {
     pub enum WorkersDisabledLevel {
         #[serde(rename = "instance")]
         Instance,
+        #[serde(rename = "organization")]
+        Organization,
         #[serde(rename = "workspace")]
         Workspace,
     }
@@ -38914,6 +43213,7 @@ pub mod types {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             match *self {
                 Self::Instance => f.write_str("instance"),
+                Self::Organization => f.write_str("organization"),
                 Self::Workspace => f.write_str("workspace"),
             }
         }
@@ -38924,6 +43224,7 @@ pub mod types {
         fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
             match value {
                 "instance" => Ok(Self::Instance),
+                "organization" => Ok(Self::Organization),
                 "workspace" => Ok(Self::Workspace),
                 _ => Err("invalid value".into()),
             }
@@ -40038,7 +44339,6 @@ impl Client {
     ///Read Agents
     ///
     ///Retrieve Agents for the current workspace.
-    ///Returns default agents when unauthenticated.
     ///
     ///Sends a `GET` request to `/api/v1/agents/`
     pub async fn agents_read_agents<'a>(
@@ -40517,8 +44817,8 @@ impl Client {
     ///
     ///`status` is repeatable (`?status=confirmed&status=needs_verification`).
     /// The table sends one value; the triage board's `In progress` and
-    /// `Awaiting retest` columns send two, because a human may work a
-    /// parked lead on the triage axis while its agent-owned `status` stays
+    /// `Awaiting retest` columns send two, because a human may work a parked
+    /// lead on the triage axis while its agent-owned `status` stays
     /// `needs_verification`.
     ///
     ///Sends a `GET` request to `/api/v1/appsec/apps/{app_id}/findings`
@@ -40596,18 +44896,18 @@ impl Client {
     ///Export matching findings, or an exact selected subset, as one PDF.
     ///
     ///Deliberately takes no `page`/`take`: the export covers the whole
-    /// filtered set, not the page the client happens to have loaded. Board
-    /// view omits `status` (each board column IS a status set), which reads
-    /// here as "all".
+    /// filtered set, not the page the client happens to have loaded. Board view
+    /// omits `status` (each board column IS a status set), which reads here as
+    /// "all".
     ///
     ///`status` is repeatable, matching the list endpoint exactly. The table
-    /// sends the one status it is filtered by; keeping the two endpoints on
-    /// the same shape is what lets the workspace hand its list filters
-    /// straight to the export without translating them.
+    /// sends the one status it is filtered by; keeping the two endpoints on the
+    /// same shape is what lets the workspace hand its list filters straight to
+    /// the export without translating them.
     ///
     ///Optional finding_ids intersect those filters before paging. Every
-    /// selected ID must belong to this App and match the filters, or the
-    /// export is refused.
+    /// selected ID must belong to this App and match the filters, or the export
+    /// is refused.
     ///
     ///Sends a `POST` request to
     /// `/api/v1/appsec/apps/{app_id}/findings/export-pdf`
@@ -41968,24 +46268,65 @@ impl Client {
         }
     }
 
+    ///Send a CLI crash or issue report
+    ///
+    ///Record the CLI report on this request's wide event and answer with its
+    /// reference.
+    ///
+    ///Sends a `POST` request to `/api/v1/client-events/cli-report`
+    pub async fn client_events_report_cli_problem<'a>(
+        &'a self,
+        body: &'a types::CliReport,
+    ) -> Result<ResponseValue<types::CliReportReceipt>, Error<()>> {
+        let url = format!("{}/api/v1/client-events/cli-report", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "client_events_report_cli_problem",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
     ///Lookup Code Review Merge Request
     ///
     ///Resolve a CLI-pasted MR URL's coordinates to its tracked review detail.
     ///
     ///Declared BEFORE /merge-requests/{merge_request_id} - FastAPI matches
     /// path segments in registration order, so a route below that one would
-    /// swallow "lookup" as a UUID path param and 422 instead of matching
-    /// here.
+    /// swallow "lookup" as a UUID path param and 422 instead of matching here.
     ///
     ///Sends a `GET` request to `/api/v1/code-review/merge-requests/lookup`
     ///
     ///Arguments:
+    /// - `include_attempt_history`
     /// - `mr_iid`: MR/PR number parsed from the MR URL
     /// - `project_path`: Provider project path parsed from the MR URL
     /// - `provider`: Code review provider parsed from the MR URL
     /// - `workspace_id`
     pub async fn code_review_lookup_code_review_merge_request<'a>(
         &'a self,
+        include_attempt_history: Option<bool>,
         mr_iid: ::std::num::NonZeroU64,
         project_path: &'a str,
         provider: types::CodeReviewProvider,
@@ -42005,6 +46346,10 @@ impl Client {
                 ::reqwest::header::ACCEPT,
                 ::reqwest::header::HeaderValue::from_static("application/json"),
             )
+            .query(&progenitor_client::QueryParam::new(
+                "include_attempt_history",
+                &include_attempt_history,
+            ))
             .query(&progenitor_client::QueryParam::new("mr_iid", &mr_iid))
             .query(&progenitor_client::QueryParam::new(
                 "project_path",
@@ -43049,8 +47394,8 @@ impl Client {
     ///
     ///This is a best-effort operation that always succeeds. The refresh token
     /// is read from the httpOnly cookie first, falling back to the body for
-    /// legacy clients. Auth cookies are always cleared. If the refresh
-    /// token is invalid or already revoked, we still return success.
+    /// legacy clients. Auth cookies are always cleared. If the refresh token is
+    /// invalid or already revoked, we still return success.
     ///
     ///Sends a `POST` request to `/api/v1/login/logout`
     pub async fn login_logout<'a>(
@@ -43094,8 +47439,8 @@ impl Client {
     ///
     ///The refresh token is read from the httpOnly cookie first, falling back
     /// to the request body for legacy header-based clients during the
-    /// migration. The organization_id is derived from the workspace_id. If
-    /// no workspace is provided, falls back to the user's oldest active
+    /// migration. The organization_id is derived from the workspace_id. If no
+    /// workspace is provided, falls back to the user's oldest active
     /// organization membership.
     ///
     ///Sends a `POST` request to `/api/v1/login/refresh`
@@ -43179,8 +47524,8 @@ impl Client {
     ///
     ///Returns 202 immediately after flipping the row to
     /// ``status=DISCONNECTING`` and enqueueing the Celery disconnect job.
-    /// Frontend polls ``GET /mcp-connection/{id}/disconnect-status`` until
-    /// the row 404s (terminal succeeded) or the phase reaches ``failed``.
+    /// Frontend polls ``GET /mcp-connection/{id}/disconnect-status`` until the
+    /// row 404s (terminal succeeded) or the phase reaches ``failed``.
     ///
     ///Sends a `DELETE` request to `/api/v1/mcp-connection/{mcp_conn_id}`
     pub async fn mcp_connection_delete_mcp_connection<'a>(
@@ -43230,9 +47575,9 @@ impl Client {
     ///Return the current phase of an MCP connection's async test job.
     ///
     ///Reads from Redis (``conn:test:{id}`` key, 1h TTL); falls back to
-    /// deriving phase from the row's persisted status when Redis is empty.
-    /// See ``resolve_connection_phase_status`` for the workspace-scoping
-    /// and cache-warming contract.
+    /// deriving phase from the row's persisted status when Redis is empty. See
+    ///``resolve_connection_phase_status`` for the workspace-scoping and
+    ///cache-warming contract.
     ///
     ///Sends a `GET` request to
     /// `/api/v1/mcp-connection/{mcp_conn_id}/test-status`
@@ -43491,8 +47836,6 @@ impl Client {
     ///Get Workspaces
     ///
     ///Get workspaces - both owned and invited (non-deleted only).
-    ///Filtered by current organization context from token.
-    ///Supports search by workspace name.
     ///
     ///Sends a `GET` request to `/api/v1/workspaces/`
     pub async fn workspaces_get_workspaces<'a>(
@@ -43625,13 +47968,44 @@ pub mod prelude {
     #[allow(unused_imports)]
     pub use super::Client;
 }
-
 const CYBER_VOCABULARY_PARAM: &str = "cyber_vocabulary";
 const CYBER_VOCABULARY: &str = "2";
+const CLI_VERSION_HEADER: &str = "x-cloudthinker-cli-version";
+const CLI_COMMAND_HEADER: &str = "x-cloudthinker-cli-command";
 
 fn speaks_cyber_vocabulary(path: &str) -> bool {
     path.split_once("/api/v1/")
         .is_some_and(|(_, rest)| matches!(rest.split('/').next(), Some("cyber" | "appsec")))
+}
+
+pub mod cli_trace {
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    pub struct Call<'a> {
+        pub method: &'a str,
+        pub route: &'static str,
+        pub status: Option<u16>,
+        pub elapsed: Duration,
+        pub request_id: Option<&'a str>,
+        pub error: Option<&'a reqwest::Error>,
+    }
+
+    pub struct Context {
+        pub version: reqwest::header::HeaderValue,
+        pub command: Option<reqwest::header::HeaderValue>,
+        pub observe: fn(&Call<'_>),
+    }
+
+    static CONTEXT: OnceLock<Context> = OnceLock::new();
+
+    pub fn install(context: Context) {
+        CONTEXT.set(context).ok();
+    }
+
+    pub(crate) fn context() -> Option<&'static Context> {
+        CONTEXT.get()
+    }
 }
 
 impl ClientHooks<()> for Client {
@@ -43646,6 +48020,142 @@ impl ClientHooks<()> for Client {
                 .query_pairs_mut()
                 .append_pair(CYBER_VOCABULARY_PARAM, CYBER_VOCABULARY);
         }
+        if let Some(context) = cli_trace::context() {
+            let headers = request.headers_mut();
+            headers.insert(CLI_VERSION_HEADER, context.version.clone());
+            if let Some(command) = &context.command {
+                headers.insert(CLI_COMMAND_HEADER, command.clone());
+            }
+        }
         Ok(())
     }
+
+    async fn exec(
+        &self,
+        request: reqwest::Request,
+        info: &OperationInfo,
+    ) -> reqwest::Result<reqwest::Response> {
+        let Some(context) = cli_trace::context() else {
+            return self.client.execute(request).await;
+        };
+        let method = request.method().clone();
+        let route = ROUTES
+            .binary_search_by(|(name, _)| name.cmp(&info.operation_id))
+            .ok()
+            .and_then(|index| ROUTES.get(index))
+            .map_or("/unknown", |(_, route)| *route);
+        let started = std::time::Instant::now();
+        let result = self.client.execute(request).await;
+        let (status, request_id, error) = match &result {
+            Ok(response) => (
+                Some(response.status().as_u16()),
+                response
+                    .headers()
+                    .get("x-request-id")
+                    .and_then(|value| value.to_str().ok()),
+                None,
+            ),
+            Err(error) => (error.status().map(|status| status.as_u16()), None, Some(error)),
+        };
+        (context.observe)(&cli_trace::Call {
+            method: method.as_str(),
+            route,
+            status,
+            elapsed: started.elapsed(),
+            request_id,
+            error,
+        });
+        result
+    }
 }
+
+const ROUTES: &[(&str, &str)] = &[
+    ("agent_cli_append_agent_cli_session_entries", "/api/v1/agent-cli/sessions/{conversation_id}/entries"),
+    ("agent_cli_create_agent_cli_session", "/api/v1/agent-cli/sessions"),
+    ("agent_cli_execute_agent_cli_read", "/api/v1/agent-cli/executions"),
+    ("agent_cli_list_agent_cli_session_entries", "/api/v1/agent-cli/sessions/{conversation_id}/entries"),
+    ("agent_cli_list_agent_cli_session_writes", "/api/v1/agent-cli/sessions/{conversation_id}/writes"),
+    ("agent_cli_load_agent_cli_skill", "/api/v1/agent-cli/skills/load"),
+    ("agent_cli_read_agent_cli_connections", "/api/v1/agent-cli/connections"),
+    ("agent_cli_read_agent_cli_execution", "/api/v1/agent-cli/executions/{task_id}"),
+    ("agent_cli_read_agent_cli_write", "/api/v1/agent-cli/writes/{write_id}"),
+    ("agent_cli_request_agent_cli_write", "/api/v1/agent-cli/writes"),
+    ("agent_cli_run_agent_cli_write", "/api/v1/agent-cli/writes/{write_id}/run"),
+    ("agent_cli_search_agent_cli_tools", "/api/v1/agent-cli/tools/search"),
+    ("agents_read_agents", "/api/v1/agents/"),
+    ("appsec_archive_app", "/api/v1/appsec/apps/{app_id}"),
+    ("appsec_bind_local_run", "/api/v1/appsec/runs/{run_id}/bind"),
+    ("appsec_cancel_run", "/api/v1/appsec/runs/{run_id}/cancel"),
+    ("appsec_check_domain", "/api/v1/appsec/domains/{domain_id}/check"),
+    ("appsec_checkpoint_local_run_api", "/api/v1/appsec/runs/{run_id}/checkpoint"),
+    ("appsec_create_app", "/api/v1/appsec/apps/"),
+    ("appsec_create_domain", "/api/v1/appsec/domains"),
+    ("appsec_download_finding_pdf", "/api/v1/appsec/findings/{finding_id}/download-pdf"),
+    ("appsec_export_findings_pdf", "/api/v1/appsec/apps/{app_id}/findings/export-pdf"),
+    ("appsec_get_app", "/api/v1/appsec/apps/{app_id}"),
+    ("appsec_get_context_content_url", "/api/v1/appsec/apps/{app_id}/context/{source_id}/content-url"),
+    ("appsec_get_domain_verification", "/api/v1/appsec/apps/{app_id}/domain-verification"),
+    ("appsec_get_finding", "/api/v1/appsec/findings/{finding_id}"),
+    ("appsec_get_run", "/api/v1/appsec/runs/{run_id}"),
+    ("appsec_get_run_coverage", "/api/v1/appsec/runs/{run_id}/coverage"),
+    ("appsec_get_run_surface", "/api/v1/appsec/runs/{run_id}/surface"),
+    ("appsec_ingest_observations", "/api/v1/appsec/runs/{run_id}/plan/{plan_id}/observations"),
+    ("appsec_issue_work_plan", "/api/v1/appsec/runs/{run_id}/plan"),
+    ("appsec_launch_run", "/api/v1/appsec/apps/{app_id}/runs"),
+    ("appsec_list_apps", "/api/v1/appsec/apps/"),
+    ("appsec_list_context", "/api/v1/appsec/apps/{app_id}/context"),
+    ("appsec_list_domains", "/api/v1/appsec/domains"),
+    ("appsec_list_findings", "/api/v1/appsec/apps/{app_id}/findings"),
+    ("appsec_list_runs", "/api/v1/appsec/apps/{app_id}/runs"),
+    ("appsec_list_surface", "/api/v1/appsec/apps/{app_id}/surface"),
+    ("appsec_partition_work_plan", "/api/v1/appsec/runs/{run_id}/partition"),
+    ("appsec_settle_local_run", "/api/v1/appsec/runs/{run_id}/settle"),
+    ("appsec_submit_local_evidence", "/api/v1/appsec/runs/{run_id}/evidence"),
+    ("appsec_update_app", "/api/v1/appsec/apps/{app_id}"),
+    ("builtin_connection_delete_builtin_connection", "/api/v1/builtin-connection/{builtin_id}"),
+    ("builtin_connection_get_builtin_connection", "/api/v1/builtin-connection/{builtin_id}"),
+    ("builtin_connection_get_builtin_connections", "/api/v1/builtin-connection"),
+    ("builtin_connection_get_connection_test_status", "/api/v1/builtin-connection/{builtin_id}/test-status"),
+    ("builtin_connection_retry_builtin_connection", "/api/v1/builtin-connection/{builtin_id}/retry"),
+    ("cli_get_conversation_trace", "/api/v1/cli/conversations/{conversation_id}/trace"),
+    ("cli_search_conversations", "/api/v1/cli/conversations/search"),
+    ("client_events_report_cli_problem", "/api/v1/client-events/cli-report"),
+    ("code_review_check_loupe_target", "/api/v1/code-review/setup/loupe-target/check"),
+    ("code_review_lookup_code_review_merge_request", "/api/v1/code-review/merge-requests/lookup"),
+    ("code_review_start_loupe_setup_conversation", "/api/v1/code-review/setup/loupe-conversation"),
+    ("custom_agents_get_custom_agent", "/api/v1/agents/custom/{agent_id}"),
+    ("executor_targets_announce_connection", "/api/v1/executor-workers/connections/announce"),
+    ("executor_targets_archive_outpost", "/api/v1/executor-targets/{target_id}"),
+    ("executor_targets_assignment_operations", "/api/v1/executor-workers/assignments/{assignment_id}/operations"),
+    ("executor_targets_claim_assignment", "/api/v1/executor-workers/assignments/{assignment_id}/claim"),
+    ("executor_targets_complete_operation", "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/result"),
+    ("executor_targets_create_outpost", "/api/v1/workspaces/{workspace_id}/executor-targets"),
+    ("executor_targets_exchange_registration", "/api/v1/executor-workers/exchange"),
+    ("executor_targets_get_executor_target", "/api/v1/executor-targets/{target_id}"),
+    ("executor_targets_heartbeat_assignment", "/api/v1/executor-workers/assignments/{assignment_id}/heartbeat"),
+    ("executor_targets_issue_artifact_grant", "/api/v1/executor-workers/assignments/{assignment_id}/artifact-grants"),
+    ("executor_targets_issue_registration", "/api/v1/executor-targets/{target_id}/worker-registrations"),
+    ("executor_targets_list_executor_targets", "/api/v1/workspaces/{workspace_id}/executor-targets"),
+    ("executor_targets_pending_assignments", "/api/v1/executor-workers/assignments"),
+    ("executor_targets_read_receipt", "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/result"),
+    ("executor_targets_register_worker", "/api/v1/executor-workers/register"),
+    ("executor_targets_release_assignment", "/api/v1/executor-workers/assignments/{assignment_id}/release"),
+    ("executor_targets_report_connection_health", "/api/v1/executor-workers/connections/{alias}/health"),
+    ("executor_targets_start_operation", "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/start"),
+    ("executor_targets_upload_worker_artifact", "/api/v1/executor-workers/assignments/{assignment_id}/artifact-grants/{grant_id}"),
+    ("executor_targets_worker_conformance", "/api/v1/executor-workers/conformance"),
+    ("executor_targets_worker_heartbeat", "/api/v1/executor-workers/heartbeat"),
+    ("login_cli_whoami", "/api/v1/cli/whoami"),
+    ("login_exchange_cli_token", "/api/v1/login/cli/token"),
+    ("login_logout", "/api/v1/login/logout"),
+    ("login_poll_cli_device_token", "/api/v1/login/cli/device/token"),
+    ("login_refresh_token", "/api/v1/login/refresh"),
+    ("login_start_cli_device_authorization", "/api/v1/login/cli/device/start"),
+    ("mcp_connection_delete_mcp_connection", "/api/v1/mcp-connection/{mcp_conn_id}"),
+    ("mcp_connection_get_mcp_connection_test_status", "/api/v1/mcp-connection/{mcp_conn_id}/test-status"),
+    ("mcp_connection_get_mcp_connections", "/api/v1/mcp-connection"),
+    ("policy_export_policy", "/api/v1/policy/export"),
+    ("policy_import_policy", "/api/v1/policy/import"),
+    ("recommendations_read_recommendations", "/api/v1/recommendations/"),
+    ("workspaces_get_workspaces", "/api/v1/workspaces/"),
+];

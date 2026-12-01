@@ -4,11 +4,11 @@ use std::future::Future;
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
 
-use cloudthinker_client::CtResult;
 use cloudthinker_client::{
     CliConfig, CtClient, Loopback, PkceChallenge, StoredToken, TokenStore, check_personal_token,
     cli_config_path, consent_url, persistent_store, wait_for_device_token,
 };
+use cloudthinker_client::{CtError, CtResult};
 use cloudthinker_client::{URL_ENV_VAR, display_origin, origin_of, other_origin};
 
 use crate::engine::exit::{self, ExitCode};
@@ -64,19 +64,22 @@ async fn log_in_token(base_url: &str) -> ExitCode {
     }
     let token = input.trim();
     if let Err(err) = check_personal_token(token) {
-        return exit::report(&err);
+        return report_login(&err, base_url);
     }
     let store = match persistent_store(base_url, None) {
         Ok(store) => store,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, base_url),
     };
+    if let Err(err) = store.acquire_lock() {
+        return report_login(&err, base_url);
+    }
     let client = match CtClient::new(base_url, store.clone()) {
         Ok(client) => client,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, base_url),
     };
     let found = match client.token_view(token).await {
         Ok(found) => found,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, base_url),
     };
     for workspace_id in found.workspace_ids.iter().rev() {
         let stored = StoredToken {
@@ -87,7 +90,7 @@ async fn log_in_token(base_url: &str) -> ExitCode {
             workspace_name: None,
         };
         if let Err(err) = store.save(&stored) {
-            return exit::report(&err);
+            return report_login(&err, base_url);
         }
     }
     let active = found
@@ -120,11 +123,14 @@ async fn log_in_token(base_url: &str) -> ExitCode {
 async fn log_in(base_url: &str, options: LoginOptions) -> ExitCode {
     let store = match persistent_store(base_url, None) {
         Ok(store) => store,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, base_url),
     };
+    if let Err(err) = store.acquire_lock() {
+        return report_login(&err, base_url);
+    }
     let client = match CtClient::new(base_url, store.clone()) {
         Ok(client) => client,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, base_url),
     };
 
     let no_browser = options.no_browser;
@@ -157,7 +163,7 @@ async fn log_in(base_url: &str, options: LoginOptions) -> ExitCode {
     };
     let url = match consent_url(base_url, &pkce.challenge, loopback.port(), &pkce.state) {
         Ok(url) => url,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, base_url),
     };
 
     // Always print the URL so a headless environment (or a failed browser open)
@@ -176,18 +182,38 @@ async fn log_in(base_url: &str, options: LoginOptions) -> ExitCode {
         None => return ExitCode::Interrupted,
         Some(Ok(code)) => code,
         Some(Err(err)) => {
-            return exit::report(&callback_wait_error(
-                err,
-                &cloudthinker_client::login_command(base_url),
-            ));
+            return report_login(
+                &callback_wait_error(err, &cloudthinker_client::login_command(base_url)),
+                base_url,
+            );
         }
     };
     let token = match client.exchange_code(&code, &pkce.verifier).await {
         Ok(token) => token,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, base_url),
     };
 
     finish_login(store.as_ref(), &token)
+}
+
+/// Login failures print one plain line; the exit code stays `exit::code_for`.
+fn report_login(err: &CtError, base_url: &str) -> ExitCode {
+    let login = cloudthinker_client::login_command(base_url);
+    match err {
+        CtError::LoginDenied => output::eprintln_error(&format!(
+            "Login was denied in the browser, so nothing was saved. Run `{login}` again and approve it with the account you want to use."
+        )),
+        CtError::Store(_) => output::eprintln_error(&plain(err)),
+        _ => return exit::report(err),
+    }
+    exit::code_for(err)
+}
+
+fn plain(err: &CtError) -> String {
+    match err {
+        CtError::Store(message) | CtError::Timeout(message) => message.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn ask_flow(environment: &LoginEnvironment, detected: LoginFlow) -> Option<LoginFlow> {
@@ -293,7 +319,7 @@ async fn offering_copy<T>(_offered: bool, _url: &str, wait: impl Future<Output =
 async fn run_device_login(client: &CtClient, store: &dyn TokenStore, no_browser: bool) -> ExitCode {
     let authorization = match client.start_device_authorization().await {
         Ok(authorization) => authorization,
-        Err(err) => return exit::report(&err),
+        Err(err) => return report_login(&err, client.base_url()),
     };
 
     let offer_copy = copy_offered();
@@ -321,7 +347,7 @@ async fn run_device_login(client: &CtClient, store: &dyn TokenStore, no_browser:
     let token = match waited {
         None => return ExitCode::Interrupted,
         Some(Ok(token)) => token,
-        Some(Err(err)) => return exit::report(&err),
+        Some(Err(err)) => return report_login(&err, client.base_url()),
     };
     finish_login(store, &token)
 }
@@ -400,7 +426,8 @@ fn remember_url(base_url: &str) {
         Ok(path) => path,
         Err(err) => {
             output::warn(&format!(
-                "could not remember {base_url} as the default: {err}"
+                "Could not remember {base_url} as the default. {}",
+                plain(&err)
             ));
             return;
         }
@@ -415,14 +442,17 @@ fn remember_url(base_url: &str) {
             }
             Err(err) => {
                 output::warn(&format!(
-                    "could not remember {base_url} as the default: {err}"
+                    "Could not remember {base_url} as the default ({}). Make {} writable or set HOME to a folder you can write to.",
+                    plain(&err),
+                    path.parent().unwrap_or(&path).display()
                 ));
                 false
             }
         },
         Err(err) => {
             output::warn(&format!(
-                "could not remember {base_url} as the default: {err}"
+                "Could not remember {base_url} as the default. {}",
+                plain(&err)
             ));
             false
         }
@@ -479,7 +509,7 @@ fn remembered_line(saved: Option<&str>) -> String {
 /// without a browser/loopback/network round-trip.
 fn finish_login(store: &dyn TokenStore, token: &StoredToken) -> ExitCode {
     if let Err(err) = store.save(token) {
-        return exit::report(&err);
+        return report_login(&err, "cloudthinker login");
     }
     if let Some(unreadable) = store.recovered_file() {
         output::warn(&format!(

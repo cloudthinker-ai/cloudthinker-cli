@@ -69,6 +69,7 @@ pub fn code_for(err: &CtError) -> ExitCode {
 /// Print `err` to stderr (colored when appropriate) and return its exit code.
 pub fn report(err: &CtError) -> ExitCode {
     crate::engine::output::eprintln_error(&err.to_string());
+    crate::engine::crash::fatal(err, code_for(err));
     code_for(err)
 }
 

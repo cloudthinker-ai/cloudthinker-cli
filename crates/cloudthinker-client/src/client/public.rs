@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::CtClient;
+use super::{CtClient, login_command};
 use crate::auth::store::EnvTokenStore;
 use crate::error::{CtError, CtResult, parse_error_message};
 use crate::update_cache::{cloudthinker_home, write_file, write_json_file};
@@ -257,7 +257,7 @@ impl CtClient {
         let reply = self
             .public_send(&call, query, body, key.as_deref())
             .await
-            .map_err(|error| super::reclassify(error, &self.base_url))?;
+            .map_err(|error| self.reclassify(error))?;
         match reply.status {
             200..=299 => serde_json::from_slice(&reply.body).map_err(|_| {
                 CtError::Protocol(format!(
@@ -265,13 +265,10 @@ impl CtClient {
                     call.path
                 ))
             }),
-            status => Err(super::reclassify(
-                CtError::Api {
-                    status,
-                    detail: parse_error_message(&String::from_utf8_lossy(&reply.body)),
-                },
-                &self.base_url,
-            )),
+            status => Err(self.reclassify(CtError::Api {
+                status,
+                detail: parse_error_message(&String::from_utf8_lossy(&reply.body)),
+            })),
         }
     }
 
@@ -419,13 +416,15 @@ impl CtClient {
 
     fn public_accept(&self, access: &str, reply: Reply) -> CtResult<Reply> {
         if reply.status == 401 {
-            let detail = parse_error_message(&String::from_utf8_lossy(&reply.body));
+            // The same wording `review status` gives for a rejected sign-in. A
+            // session that signed in before API access was bound refreshes fine
+            // but keeps getting 401 here, so the only next step is a new sign-in.
             return Err(self.record_auth_failure(
                 access,
-                CtError::Api {
-                    status: 401,
-                    detail,
-                },
+                CtError::Auth(format!(
+                    "the API did not accept this sign-in; run `{}` to sign in again",
+                    login_command(&self.base_url)
+                )),
             ));
         }
         self.accept_credential(access);
@@ -767,6 +766,40 @@ mod pagination_tests {
         assert_eq!(reply.body.0, json!({"items": [], "next_cursor": cursor(1)}));
         assert_eq!(reply.request_id.as_deref(), Some("pagination-fixture-0"));
         assert_eq!(reply.etag.as_deref(), Some("fixture-etag"));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_sign_in_tells_the_person_to_sign_in_again() {
+        let server = MockServer::builder()
+            .disable_request_recording()
+            .start()
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/public/v1/workspaces/test/items"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                "error": {"code": "token_invalid", "message": "The token is missing, unknown, expired or revoked."}
+            })))
+            .mount(&server)
+            .await;
+        let client = CtClient::new(
+            server.uri(),
+            Arc::new(MockTokenStore::read_only(Some(stored("fixture", "unused")))),
+        )
+        .unwrap();
+        let call = PublicCall {
+            method: Method::Get,
+            path: "/v1/workspaces/test/items".into(),
+            query: Vec::new(),
+            body: BodyInput::default(),
+            idempotency_key: None,
+            if_match: None,
+            all_pages: false,
+        };
+        let error = client.public_call(&call).await.unwrap_err();
+        assert!(
+            matches!(&error, CtError::Auth(message) if message.contains("cloudthinker login")),
+            "got {error:?}"
+        );
     }
 
     #[tokio::test]

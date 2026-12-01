@@ -311,6 +311,7 @@ fn severity_rank(severity: &str) -> u8 {
 /// A resolved review detail (`GET /code-review/merge-requests/lookup`).
 #[derive(Debug, Clone)]
 pub struct ReviewView {
+    pub attempt_history: Option<cloudthinker_api::types::ReviewAttemptHistory>,
     pub mr_iid: i64,
     pub status: ReviewStatus,
     pub verdict: ReviewVerdict,
@@ -331,6 +332,7 @@ impl ReviewView {
         findings.sort_by_key(|f| severity_rank(&f.severity));
         Self {
             mr_iid: api.mr_iid,
+            attempt_history: api.attempt_history,
             status: api.review_status.into(),
             verdict: api.verdict.into(),
             findings_count: api.findings_count,
@@ -502,13 +504,34 @@ impl CtClient {
     /// tracked review detail. Unknown coordinates surface as
     /// `CtError::Api { status: 404, .. }`.
     pub async fn lookup_review(&self, coords: &MrCoordinates) -> CtResult<ReviewView> {
+        self.lookup_review_detail(coords, None).await
+    }
+
+    pub async fn lookup_review_with_attempts(
+        &self,
+        coords: &MrCoordinates,
+    ) -> CtResult<ReviewView> {
+        self.lookup_review_detail(coords, Some(true)).await
+    }
+
+    async fn lookup_review_detail(
+        &self,
+        coords: &MrCoordinates,
+        include_attempt_history: Option<bool>,
+    ) -> CtResult<ReviewView> {
         let provider = to_api_provider(coords.provider);
         let mr_iid = coords.mr_iid;
         let project_path = coords.project_path.as_str();
         let view = self
             .authed(async |c: cloudthinker_api::Client| {
-                c.code_review_lookup_code_review_merge_request(mr_iid, project_path, provider, None)
-                    .await
+                c.code_review_lookup_code_review_merge_request(
+                    include_attempt_history,
+                    mr_iid,
+                    project_path,
+                    provider,
+                    None,
+                )
+                .await
             })
             .await?;
         Ok(ReviewView::from_api(view))

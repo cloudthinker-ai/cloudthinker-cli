@@ -1,3 +1,4 @@
+import json
 import os
 import pty
 import select
@@ -9,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 
-from patch_installer import patch
+from patch_installer import patch, patch_powershell, unpatch
 
 INSTALLER = """set -u
 PRINT_QUIET=0
@@ -95,6 +96,7 @@ class PatchInstallerTests(unittest.TestCase):
                 "HOME": directory,
                 "SHELL": "/bin/bash",
                 "FAKE_BIN_DIR": directory,
+                "CLOUDTHINKER_CLI_SKIP_PREFLIGHT": "1",
                 **env,
                 **(configure_environment(root) if configure_environment else {}),
             }
@@ -281,10 +283,211 @@ class PatchInstallerTests(unittest.TestCase):
             script = root / "installer.sh"
             script.write_text(patch(INSTALLER))
             output = run_in_terminal(
-                script, {"PATH": "/usr/bin:/bin", "FAKE_BIN_DIR": directory, **env}
+                script,
+                {
+                    "PATH": "/usr/bin:/bin",
+                    "FAKE_BIN_DIR": directory,
+                    "CLOUDTHINKER_CLI_SKIP_PREFLIGHT": "1",
+                    **env,
+                },
             )
             calls = root / "calls"
-            return (calls.read_text().split() if calls.exists() else []), output
+            calls = calls.read_text().split() if calls.exists() else []
+            self.assertEqual(calls[:1], ["--version"])
+            return calls[1:], output
+
+    def preflight(
+        self,
+        uname="Linux\n5.15.0\nx86_64",
+        ldd="ldd (GNU libc) 2.17",
+        sw_vers=None,
+        tools=("xz",),
+        cli_exit=0,
+        wget_exit=None,
+        **env,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            system, release, machine = uname.split("\n")
+            fakes = {
+                "uname": f'case "$1" in -s) echo {system};; -r) echo {release};; -m) echo {machine};; esac\n',
+                "ldd": f"echo '{ldd}'\n",
+                "cloudthinker": f"exit {cli_exit}\n",
+                **{tool: "exit 0\n" for tool in tools},
+                **({"wget": f"exit {wget_exit}\n"} if wget_exit is not None else {}),
+                **({"sw_vers": f"echo '{sw_vers}'\n"} if sw_vers is not None else {}),
+            }
+            tools_dir = root / "bin"
+            tools_dir.mkdir()
+            for name, body in fakes.items():
+                fake = (root if name == "cloudthinker" else tools_dir) / name
+                fake.write_text("#!/bin/sh\n" + body)
+                fake.chmod(0o755)
+            host_tools = ("sh", "sed", "head", "tr", "date", "printf", "cat", "mktemp", "rm", "sleep", "cut")
+            for tool in host_tools + (() if wget_exit is not None else ("curl",)):
+                found = shutil.which(tool)
+                if found:
+                    (tools_dir / tool).symlink_to(found)
+            script = root / "installer.sh"
+            script.write_text(patch(INSTALLER))
+            result = subprocess.run(
+                ["/bin/sh", str(script)],
+                env={
+                    "PATH": str(tools_dir),
+                    "FAKE_BIN_DIR": directory,
+                    "CI": "1",
+                    "ARTIFACT_DOWNLOAD_URLS": "http://127.0.0.1:9",
+                    "CLOUDTHINKER_URL": "http://127.0.0.1:9",
+                    **env,
+                },
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            return result.returncode, result.stdout + result.stderr
+
+    def test_preflight_stops_with_one_clear_line(self):
+        cases = (
+            ({"uname": "Linux\n2.6.32-754.el6\nx86_64"}, "older than 3.2"),
+            ({"tools": ()}, "zypper install xz"),
+            ({"uname": "Darwin\n19.6.0\narm64", "sw_vers": "10.15.7"}, "older than macOS 11"),
+            ({"uname": "Darwin\n15.6.0\nx86_64", "sw_vers": "10.11.6"}, "older than macOS 10.12"),
+            ({}, "Cannot connect to 127.0.0.1:9"),
+        )
+        for kwargs, message in cases:
+            code, output = self.preflight(**kwargs)
+            self.assertEqual(code, 1, output)
+            self.assertIn(message, output)
+
+    def test_preflight_reports_macos_and_wsl_cleanly(self):
+        _, mac_out = self.preflight(
+            uname="Darwin\n24.2.0\narm64",
+            sw_vers="15.2",
+            ARTIFACT_DOWNLOAD_URLS="",
+            CLOUDTHINKER_URL="",
+        )
+        self.assertIn("checking this system: macOS 15.2 arm64, kernel 24.2.0", mac_out)
+
+        _, wsl_out = self.preflight(
+            uname="Linux\n5.15.153.1-microsoft-standard-WSL2\nx86_64",
+            ARTIFACT_DOWNLOAD_URLS="",
+            CLOUDTHINKER_URL="",
+        )
+        self.assertIn("checking this system: Linux x86_64 (WSL 2)", wsl_out)
+
+    def test_powershell_patch_enables_tls12_proxy_preflight_and_non_admin_path(self):
+        from patch_installer import (
+            PS_DOWNLOAD_ERR_BLOCK,
+            PS_DOWNLOAD_PROXY_LINE,
+            PS_EXEC_POLICY_BLOCK,
+            PS_INSTALLED_BLOCK,
+            PS_PROXY_BLOCK,
+            PS_TLS_BLOCK,
+        )
+
+        sample = "\n\n".join(
+            [
+                PS_PROXY_BLOCK,
+                PS_DOWNLOAD_ERR_BLOCK,
+                PS_DOWNLOAD_PROXY_LINE,
+                PS_INSTALLED_BLOCK,
+                PS_EXEC_POLICY_BLOCK,
+                PS_TLS_BLOCK,
+            ]
+        )
+        patched = patch_powershell(sample)
+        self.assertIn("ServicePointManager]::SecurityProtocol", patched)
+        self.assertIn("DefaultNetworkCredentials", patched)
+        self.assertIn("CloudThinker-Preflight", patched)
+        self.assertIn("CloudThinker-IsNoProxy", patched)
+        self.assertIn("407", patched)
+        self.assertIn("cloudthinker.exe", patched)
+        self.assertIn('Could not download $asset (HTTP $code)', patched)
+        self.assertIn('-DownloadPath $path', patched)
+        self.assertNotIn("Set-ExecutionPolicy RemoteSigned", patched)
+        with self.assertRaises(ValueError):
+            patch_powershell(patched)
+        with self.assertRaises(ValueError):
+            patch_powershell("not a cargo-dist ps1")
+
+    def test_wget_only_hosts_are_not_stopped_by_an_http_error(self):
+        code, output = self.preflight(wget_exit=8)
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("error:", output)
+        code, output = self.preflight(wget_exit=4)
+        self.assertEqual(code, 0, output)
+        self.assertIn("warning: Could not confirm that 127.0.0.1 is reachable", output)
+
+    def test_preflight_reports_the_system_and_redacts_the_proxy(self):
+        _, output = self.preflight(HTTPS_PROXY="http://user:secret@10.0.0.1:3128")
+        self.assertIn("checking this system: Linux x86_64, kernel 5.15.0", output)
+        self.assertIn("libc: glibc 2.17", output)
+        self.assertIn("proxy: http://***@10.0.0.1:3128", output)
+        self.assertNotIn("secret", output)
+
+    def test_a_noexec_install_dir_or_a_missing_path_says_what_to_do(self):
+        code, output = self.preflight(cli_exit=126, CLOUDTHINKER_CLI_SKIP_PREFLIGHT="1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("does not allow running programs", output)
+        code, output = self.preflight(CLOUDTHINKER_CLI_SKIP_PREFLIGHT="1", NO_MODIFY_PATH="1")
+        self.assertEqual(code, 0, output)
+        self.assertIn("export PATH=", output)
+
+    def test_a_broken_binary_reports_once_and_skips_login(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = root / "cloudthinker"
+            cli.write_text(
+                "#!/bin/sh\n"
+                "[ \"$1\" = --version ] || touch \"$FAKE_BIN_DIR/unexpected\"\n"
+                "echo '/private/install/path: GLIBC_2.34 not found' >&2\n"
+                "exit 127\n"
+            )
+            cli.chmod(0o755)
+            curl = root / "curl"
+            curl.write_text(
+                "#!/bin/sh\n"
+                "while [ \"$#\" -gt 1 ]; do\n"
+                "  if [ \"$1\" = --data-binary ]; then shift; printf '%s' \"$1\" >> \"$FAKE_BIN_DIR/report\"; fi\n"
+                "  shift\n"
+                "done\n"
+                "printf '%s' \"$1\" > \"$FAKE_BIN_DIR/endpoint\"\n"
+            )
+            curl.chmod(0o755)
+            installer = root / "installer.sh"
+            installer.write_text(patch(INSTALLER))
+            env = {
+                "PATH": f"{root}:/usr/bin:/bin",
+                "FAKE_BIN_DIR": directory,
+                "CLOUDTHINKER_CLI_SKIP_PREFLIGHT": "1",
+                "CLOUDTHINKER_URL": "https://dev.cloudthinker.io",
+            }
+            for opted_out in ("0", "1"):
+                result = subprocess.run(
+                    ["/bin/sh", str(installer)],
+                    env={**env, "CLOUDTHINKER_CLI_NO_REPORTS": opted_out},
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                self.assertEqual(result.returncode, 1, result)
+                self.assertNotIn("everything's installed", result.stdout)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                self.assertIn("GLIBC_2.34 not found", result.stderr)
+                self.assertFalse((root / "unexpected").exists())
+                payload = root / "report"
+                if opted_out == "1":
+                    self.assertFalse(payload.exists())
+                    continue
+                self.assertEqual(
+                    (root / "endpoint").read_text(),
+                    "https://dev.cloudthinker.io/api/v1/client-events/cli-report",
+                )
+                body = json.loads(payload.read_text())
+                self.assertEqual(body["kind"], "install")
+                self.assertEqual(body["error"], ["GLIBC_2.34 not found"])
+                self.assertEqual(body["run"]["exit_code"], 127)
+                payload.unlink()
 
     def test_a_fresh_install_opens_the_login(self):
         calls, output = self.install()
@@ -300,6 +503,27 @@ class PatchInstallerTests(unittest.TestCase):
         ):
             self.assertEqual(self.install(**env)[0], [], env)
         self.assertEqual(self.install(FAKE_WHOAMI_EXIT="0")[0], ["whoami"])
+
+    def test_a_failed_install_says_how_to_get_help(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "installer.sh"
+            failing = INSTALLER.replace('install "$FAKE_BIN_DIR"', "return 1")
+            script.write_text(patch(failing))
+            result = subprocess.run(
+                ["/bin/sh", str(script)],
+                env={"PATH": "/usr/bin:/bin", "CLOUDTHINKER_CLI_SKIP_PREFLIGHT": "1"},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("send the output to support@cloudthinker.io", result.stderr)
+
+    def test_unpatch_restores_the_stock_installer(self):
+        stock = unpatch(patch(INSTALLER))
+        self.assertNotIn("cloudthinker_first_run", stock)
+        self.assertEqual(patch(stock), patch(unpatch(patch(stock))))
+        self.assertEqual(unpatch(INSTALLER), INSTALLER)
 
     def test_a_changed_installer_fails_the_patch(self):
         with self.assertRaises(ValueError):

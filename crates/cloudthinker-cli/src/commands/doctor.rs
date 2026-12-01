@@ -1,23 +1,43 @@
 use std::path::{Path, PathBuf};
 
+use clap::Args;
 use cloudthinker_client::doctor::{Area, Cause, Check, Fix, Report, Runner, Status};
+use cloudthinker_client::report::{self, Row};
 use cloudthinker_client::{
     CliConfig, OriginSource, ServerCheck, ServerEvidence, TOKEN_ENV_VAR, agent_bin_root,
     any_agent_installed, cli_config_path, config_dir, diagnose, installed_agent_binary,
 };
 
 use super::update::{self, ReleaseLookup};
+use crate::engine::confirm::{self, Consent};
 use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;
 
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 const AGENT_DIR_ENV_VAR: &str = "CLOUDTHINKER_CODING_AGENT_DIR";
 
+#[derive(Debug, Args)]
+pub struct ReportArgs {
+    /// Show the report CloudThinker support needs (your last crash and these checks), then send it after you say y.
+    #[arg(long, conflicts_with = "json")]
+    report: bool,
+
+    /// Add a note for support to the report.
+    #[arg(long, requires = "report", value_name = "TEXT")]
+    message: Option<String>,
+
+    /// Save the report to this file instead of sending it, for a machine that cannot reach CloudThinker.
+    #[arg(long, requires = "report", value_name = "FILE")]
+    out: Option<PathBuf>,
+}
+
 pub async fn run(
     base_url: &str,
     origin_source: OriginSource,
     workspace: Option<&str>,
     json: bool,
+    yes: bool,
+    args: ReportArgs,
 ) -> ExitCode {
     let config = CliConfig::load_default();
     let runner = Runner::default();
@@ -43,6 +63,15 @@ pub async fn run(
     ];
     diagnosis.report.checks.extend(local);
     drop(step);
+    if args.report {
+        let rows = diagnosis
+            .report
+            .checks
+            .iter()
+            .map(Row::from_check)
+            .collect();
+        return deliver(base_url, rows, &args, yes).await;
+    }
     let code = exit::for_doctor(diagnosis.report.outcome());
     let report = std::mem::replace(&mut diagnosis.report, Report::new("doctor", CLI_VERSION));
     let printed = output::emit_doctor(report, json, |report| {
@@ -54,6 +83,71 @@ pub async fn run(
     match printed {
         Ok(()) => code,
         Err(error) => exit::finish_output(Err(error)),
+    }
+}
+
+fn ask(question: &str) -> bool {
+    confirm::ask(question, "nothing was sent", &mut std::io::stdin().lock())
+}
+
+async fn deliver(base_url: &str, rows: Vec<Row>, args: &ReportArgs, yes: bool) -> ExitCode {
+    let mut problem = match report::issue(args.message.as_deref(), &rows) {
+        Ok(problem) => problem,
+        Err(error) => return exit::report(&error),
+    };
+    let interactive = confirm::interactive();
+    if args.out.is_none() && report::reports_disabled() {
+        output::eprintln_error(&format!(
+            "Reports are turned off by {}. Save the report with --out <FILE> and email it to support@cloudthinker.io.",
+            report::NO_REPORTS_ENV
+        ));
+        return ExitCode::Usage;
+    }
+    let shown = match report::to_pretty_json(&problem) {
+        Ok(json) => json,
+        Err(error) => return exit::report(&error),
+    };
+    if let Err(error) = output::print_lines(&[shown]) {
+        return exit::finish_output(Err(error));
+    }
+    if interactive && ask("Also include the recent CLI log (redacted)? [y/N] ") {
+        report::attach_log(&mut problem);
+    }
+    if let Some(path) = &args.out {
+        if let Err(error) = report::save_to(&problem, path) {
+            return exit::report(&error);
+        }
+        let line = format!(
+            "Saved to {}. Email it to support@cloudthinker.io.",
+            output::terminal_text(&path.display().to_string())
+        );
+        return exit::finish_output(output::print_lines(&[line]));
+    }
+    match confirm::consent_gate(yes, interactive) {
+        Consent::Given => {}
+        Consent::Refuse => {
+            output::eprintln_error(
+                "Sending needs your OK and no terminal can ask. Run it again with --yes, or use --out <FILE> to save the report.",
+            );
+            return ExitCode::Usage;
+        }
+        Consent::Ask => {
+            if !ask("Send this to CloudThinker? [y/N] ") {
+                output::progress("Cancelled. Nothing was sent.");
+                return ExitCode::JobFailed;
+            }
+        }
+    }
+    match report::send(base_url, &problem).await {
+        Ok(reference) => exit::finish_output(output::print_lines(&[format!(
+            "Sent. Reference: {reference}"
+        )])),
+        Err(error) => {
+            output::eprintln_error(&format!(
+                "{error} Save the report with --out <FILE> and email it to support@cloudthinker.io."
+            ));
+            exit::code_for(&error)
+        }
     }
 }
 

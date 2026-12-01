@@ -12,10 +12,11 @@ use crate::engine::local_review::LocalReviewResult;
 use cloudthinker_client::{
     CliIdentity, CoverageReport, CoverageStatus, CyberApp, CyberDomain, CyberExecutionHost,
     CyberExport, CyberFinding, CyberRun, CyberRunBrief, CyberRunResult, CyberSessionEntry,
-    EvidenceReceipt, IncidentView, OutpostStatus, Partition, RecommendationView, ReviewFinding,
-    ReviewSeverityCounts, ReviewStatus, ReviewVerdict, ReviewView, RunApprovalDecision,
-    RunListItem, RunPendingApproval, RunStatus, RunView, SettleResult, StoredWorkspace,
-    SubmittedRun, Surface, WorkPlan, worker_types::ExecutorChoicePublic,
+    EvidenceReceipt, IncidentView, OutpostStatus, Partition, RecommendationView,
+    RetryBookingOperation, ReviewAttemptHistory, ReviewFinding, ReviewSeverityCounts, ReviewStatus,
+    ReviewVerdict, ReviewView, RunApprovalDecision, RunListItem, RunPendingApproval, RunStatus,
+    RunView, SettleResult, StoredWorkspace, SubmittedRun, Surface, WorkPlan,
+    worker_types::ExecutorChoicePublic,
 };
 use owo_colors::{AnsiColors, OwoColorize};
 use serde::Serialize;
@@ -458,6 +459,8 @@ pub struct ReviewEnvelope<'a> {
     pub provider: &'a str,
     pub severity_counts: ReviewSeverityCounts,
     pub findings: &'a [ReviewFinding],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_history: Option<&'a ReviewAttemptHistory>,
 }
 
 impl<'a> ReviewEnvelope<'a> {
@@ -473,6 +476,7 @@ impl<'a> ReviewEnvelope<'a> {
             provider: &view.provider,
             severity_counts: view.severity_counts,
             findings: &view.findings,
+            attempt_history: view.attempt_history.as_ref(),
         }
     }
 }
@@ -504,6 +508,67 @@ pub fn print_review_status_summary(view: &ReviewView) -> Result<(), String> {
     write_line(&mut out, &format!("findings: {}", view.findings_count))?;
     if let Some(url) = &view.url {
         write_line(&mut out, &format!("url:      {}", terminal_text(url)))?;
+    }
+    if let Some(history) = &view.attempt_history {
+        write_review_attempts(&mut out, history)?;
+    }
+    Ok(())
+}
+
+fn write_review_attempts(
+    out: &mut impl Write,
+    history: &ReviewAttemptHistory,
+) -> Result<(), String> {
+    let offset = chrono::FixedOffset::east_opt(7 * 3600)
+        .ok_or_else(|| "Could not format Review timestamps.".to_owned())?;
+    for attempt in history.attempts.iter().take(3) {
+        let label = if attempt.current {
+            "Latest attempt"
+        } else {
+            "Earlier attempt"
+        };
+        let state = attempt.disposition.as_deref().unwrap_or("pending");
+        let mut parts = vec![terminal_text(state)];
+        if let Some(reason) = attempt.failure_code.as_ref().or(attempt.cause.as_ref()) {
+            parts.push(terminal_text(&reason.replace('_', " ")));
+        }
+        if let Some(retry) = &attempt.retry {
+            let label = match retry.operation {
+                RetryBookingOperation::Remember if retry.held == Some(true) => "retry on hold",
+                RetryBookingOperation::Remember => "retry booking recorded",
+                RetryBookingOperation::Retire => "retry cleared",
+            };
+            parts.push(label.to_owned());
+        }
+        let mut phases = [
+            ("created", Some(attempt.created_at)),
+            ("setup started", attempt.setup_started_at),
+            ("checkout ready", attempt.checkout_ready_at),
+            ("run started", attempt.started_at),
+            ("finishing", attempt.finish_started_at),
+            ("ended", attempt.settled_at),
+            ("delivered", attempt.delivered_at),
+        ];
+        phases.sort_by_key(|(_, time)| *time);
+        let phase_times = phases
+            .into_iter()
+            .filter_map(|(phase, time)| {
+                time.map(|time| {
+                    format!(
+                        "{phase} {}",
+                        time.with_timezone(&offset).format("%m-%d %H:%M:%S")
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        write_line(
+            out,
+            &format!("{label}: {}. {phase_times} (UTC+7)", parts.join(", ")),
+        )?;
+    }
+    if history.attempts.len() > 3 {
+        write_line(out, "Add --json to see up to 20 attempts.")?;
     }
     Ok(())
 }
@@ -1504,6 +1569,7 @@ mod tests {
             )
         );
         let review = ReviewView {
+            attempt_history: None,
             mr_iid: 7,
             status: ReviewStatus::ReviewComplete,
             verdict: ReviewVerdict::ChangesRequested,

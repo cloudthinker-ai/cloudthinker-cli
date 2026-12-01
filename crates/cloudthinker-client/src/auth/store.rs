@@ -37,7 +37,31 @@ pub fn config_dir() -> CtResult<PathBuf> {
     }
     dirs::config_dir()
         .map(|base| base.join("cloudthinker"))
-        .ok_or_else(|| CtError::Store("no config dir for this platform".into()))
+        .ok_or_else(|| {
+            let home_var = if cfg!(windows) {
+                "APPDATA, USERPROFILE,"
+            } else {
+                "HOME"
+            };
+            CtError::Store(format!(
+                "Cannot find a home folder to save your login in. Set {home_var} or {CONFIG_DIR_ENV_VAR} to a folder you can write to."
+            ))
+        })
+}
+
+/// A save failure worded for the user when the folder simply cannot be
+/// written; any other cause keeps its technical detail under `fallback`.
+fn save_error(path: &Path, error: &std::io::Error, fallback: &str) -> CtError {
+    use std::io::ErrorKind::{NotADirectory, PermissionDenied, ReadOnlyFilesystem, StorageFull};
+    match error.kind() {
+        kind @ (PermissionDenied | ReadOnlyFilesystem | StorageFull | NotADirectory) => {
+            CtError::Store(format!(
+                "Cannot save your login to {} ({kind}). Make it writable or set {CONFIG_DIR_ENV_VAR} to a folder you can write to.",
+                path.display()
+            ))
+        }
+        _ => CtError::Store(format!("{fallback}: {error}")),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -514,7 +538,7 @@ impl FileStore {
         #[cfg(not(unix))]
         {
             std::fs::write(&self.path, &json)
-                .map_err(|e| CtError::Store(format!("credentials file write: {e}")))?;
+                .map_err(|e| save_error(&self.path, &e, "credentials file write"))?;
         }
         // The renamed-in file is already 0600 (created that way, and POSIX
         // `rename` preserves the source inode's mode) — this re-assertion is
@@ -559,12 +583,12 @@ impl FileStore {
 
         if let Err(e) = write_result {
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(CtError::Store(format!("credentials file write: {e}")));
+            return Err(save_error(&self.path, &e, "credentials file write"));
         }
 
         std::fs::rename(&tmp_path, &self.path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
-            CtError::Store(format!("credentials file rename: {e}"))
+            save_error(&self.path, &e, "credentials file rename")
         })
     }
 }
@@ -675,7 +699,7 @@ fn create_private_dir_all(path: &Path) -> CtResult<()> {
     }
     builder
         .create(path)
-        .map_err(|e| CtError::Store(format!("credentials dir create: {e}")))
+        .map_err(|e| save_error(path, &e, "credentials dir create"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -913,7 +937,7 @@ fn open_lock_file(path: &std::path::Path) -> CtResult<File> {
         .mode(0o600)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
         .open(path)
-        .map_err(|e| CtError::Store(format!("credentials lock open: {e}")))?;
+        .map_err(|e| save_error(path.parent().unwrap_or(path), &e, "credentials lock open"))?;
     let file_type = lock
         .metadata()
         .map_err(|e| CtError::Store(format!("credentials lock metadata: {e}")))?
@@ -936,7 +960,7 @@ fn open_lock_file(path: &std::path::Path) -> CtResult<File> {
         .create(true)
         .truncate(false)
         .open(path)
-        .map_err(|e| CtError::Store(format!("credentials lock open: {e}")))?;
+        .map_err(|e| save_error(path.parent().unwrap_or(path), &e, "credentials lock open"))?;
     if !lock
         .metadata()
         .map_err(|e| CtError::Store(format!("credentials lock metadata: {e}")))?

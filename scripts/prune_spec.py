@@ -154,6 +154,9 @@ _CLOUD_PATHS = frozenset(
     }
 )
 
+# Opt-in crash and issue reports land on the existing client-events beacon.
+_REPORT_PATHS = frozenset({"/api/v1/client-events/cli-report"})
+
 ALLOWED_PATHS = (
     _CLOUD_PATHS
     | _OUTPOST_PATHS
@@ -166,6 +169,7 @@ ALLOWED_PATHS = (
     | _CYBER_PATHS
     | _CONNECTIONS_PATHS
     | _AGENTS_PATHS
+    | _REPORT_PATHS
 )
 
 _HTTP_METHODS = frozenset({"get", "put", "post", "delete", "patch", "options", "head"})

@@ -41,6 +41,28 @@ pub(crate) async fn classify(error: ApiError<()>) -> (CtError, Option<Duration>)
     (to_ct_error(error).await, retry_after)
 }
 
+/// Wait out a short 429 once; a long wait is reported to the user instead.
+#[expect(
+    clippy::result_large_err,
+    reason = "Passes the generated client's response error through unchanged"
+)]
+pub(crate) async fn once_after_429<T, F, Fut>(mut call: F) -> Result<T, ApiError<()>>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, ApiError<()>>>,
+{
+    match call().await {
+        Err(error) => match crate::error::short_rate_limit_wait(&error) {
+            Some(wait) => {
+                tokio::time::sleep(wait).await;
+                call().await
+            }
+            None => Err(error),
+        },
+        ok => ok,
+    }
+}
+
 pub(crate) async fn with_retries<T, F, Fut>(attempts: u32, mut call: F) -> CtResult<T>
 where
     F: FnMut() -> Fut,

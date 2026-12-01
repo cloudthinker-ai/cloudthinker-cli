@@ -1,2 +1,3 @@
 [env]
 CFLAGS_aarch64_unknown_linux_musl = "-mno-outline-atomics"
+CLOUDTHINKER_CLI_NO_REPORTS = "1"

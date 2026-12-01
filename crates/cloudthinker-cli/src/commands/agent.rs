@@ -304,6 +304,7 @@ fn exec_agent(
         Some(workspace_id) => command.env(WORKSPACE_ENV_VAR, workspace_id),
         None => command.env_remove(WORKSPACE_ENV_VAR),
     };
+    crate::engine::crash::stop_tracking();
     let error = command.exec();
     output::eprintln_error(&format!("could not run {}: {error}", binary.display()));
     ExitCode::JobFailed

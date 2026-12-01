@@ -619,6 +619,7 @@ pub async fn run_status(
         workspace,
         url,
         json,
+        true,
         output::print_review_status_summary,
     )
     .await
@@ -637,6 +638,7 @@ pub async fn run_findings(
         workspace,
         url,
         json,
+        false,
         output::print_review_findings,
     )
     .await
@@ -700,6 +702,7 @@ async fn fetch_and_render(
     workspace: Option<&str>,
     url: &str,
     json: bool,
+    include_attempt_history: bool,
     human: fn(&ReviewView) -> Result<(), String>,
 ) -> ExitCode {
     let coords = match parse_mr_url(url) {
@@ -711,7 +714,12 @@ async fn fetch_and_render(
         Err(err) => return exit::report(&err),
     };
 
-    match client.lookup_review(&coords).await {
+    let review = if include_attempt_history {
+        client.lookup_review_with_attempts(&coords).await
+    } else {
+        client.lookup_review(&coords).await
+    };
+    match review {
         Ok(view) => render(&view, json, human),
         Err(err) => report_lookup_error(&err, url),
     }

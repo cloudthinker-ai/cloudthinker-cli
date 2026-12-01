@@ -24,6 +24,12 @@ install-path = "~/.local/bin"
 # GitHub retired the macos-14 image that dist 0.32 picks for Apple Silicon by
 # default ("The configuration 'macos-14-arm64-us-default' is not supported", the
 # v0.12.1 tag run on 2026-11-09), so pin the arm64 build to macos-15.
+# The gnu builds link against glibc 2.17 (scripts/zig_glibc.sh in release.yml), so the
+# installer keeps them for RHEL/CentOS 7-era servers instead of falling back to musl.
+[dist.min-glibc-version]
+x86_64-unknown-linux-gnu = "2.17"
+aarch64-unknown-linux-gnu = "2.17"
+
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15"
 

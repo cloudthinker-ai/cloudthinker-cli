@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# One-command customer pre-release: build the Linux CLI from the committed tree,
+# package it the way cargo-dist does, write a matching installer, smoke-test it,
+# and publish it as a GitHub pre-release.
+#
+#   cli/scripts/hotbuild v0.13.7-dev.3 [target...] [--dry-run]
+#
+# Targets default to the four Linux builds; gnu builds link against glibc 2.17.
+# The agent tarballs and the dist installer come from the latest stable release, so
+# the agent matches that release; the installer gets this checkout's patch. Needs cargo-zigbuild, zig, gh, docker and xz.
+set -euo pipefail
+
+usage() {
+  echo "usage: hotbuild <vX.Y.Z-tag.N> [target...] [--dry-run]" >&2
+  exit 2
+}
+
+REPO="cloudthinker-ai/cloudthinker-cli"
+DRY_RUN=0
+TAG=
+TARGETS=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    v*) [ -z "$TAG" ] && TAG="$arg" || usage ;;
+    *-linux-*) TARGETS+=("$arg") ;;
+    *) usage ;;
+  esac
+done
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+$ ]] || usage
+[ "${#TARGETS[@]}" -gt 0 ] || TARGETS=(
+  x86_64-unknown-linux-gnu x86_64-unknown-linux-musl
+  aarch64-unknown-linux-gnu aarch64-unknown-linux-musl
+)
+VERSION="${TAG#v}"
+for tool in cargo-zigbuild zig gh docker xz git python3; do
+  command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
+done
+
+CLI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(git -C "$CLI_DIR" rev-parse --show-toplevel)"
+if [ -n "$(git -C "$ROOT" status --porcelain -- cli agent-cli)" ]; then
+  echo "error: commit cli/ and agent-cli/ changes first; hotbuild builds the committed tree" >&2
+  exit 1
+fi
+if [ "$DRY_RUN" = 0 ] && [ "$(gh api "/repos/$REPO" --jq .permissions.push 2>/dev/null)" != true ]; then
+  echo "error: the active gh account cannot publish to $REPO; gh auth switch --user <account-with-access>" >&2
+  exit 1
+fi
+if [ "$DRY_RUN" = 0 ] && gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+  echo "error: $TAG already exists on $REPO; pick the next number" >&2
+  exit 1
+fi
+
+WORK="$CLI_DIR/target/hotbuild/$TAG"
+OUT="$WORK/dist"
+rm -rf "$WORK"
+mkdir -p "$WORK/src" "$OUT"
+
+echo ">> source $(git -C "$ROOT" rev-parse --short HEAD) as $VERSION"
+git -C "$ROOT" archive HEAD cli rust-toolchain.toml | tar -x -C "$WORK/src"
+python3 -I - "$WORK/src/cli/crates/cloudthinker-cli/Cargo.toml" "$VERSION" <<'EOF'
+import re
+import sys
+
+path, version = sys.argv[1], sys.argv[2]
+text = open(path).read()
+open(path, "w").write(re.sub(r'^version = ".*"$', f'version = "{version}"', text, count=1, flags=re.M))
+EOF
+grep -q "^version = \"$VERSION\"" "$WORK/src/cli/crates/cloudthinker-cli/Cargo.toml"
+
+for target in "${TARGETS[@]}"; do
+  zig_target="$target"
+  case "$target" in *-linux-gnu) zig_target="$target.2.17" ;; esac
+  echo ">> build $zig_target"
+  (cd "$WORK/src/cli" && CARGO_TARGET_DIR="$CLI_DIR/target" \
+    cargo zigbuild --quiet --profile dist -p cloudthinker-cli --target "$zig_target")
+  name="cloudthinker-cli-$target"
+  mkdir -p "$WORK/pkg/$name"
+  cp "$CLI_DIR/target/$target/dist/cloudthinker" "$WORK/src/cli/LICENSE" \
+    "$WORK/src/cli/README.md" "$WORK/src/cli/CHANGELOG.md" "$WORK/pkg/$name/"
+  mac_flags=()
+  [ "$(uname -s)" = Darwin ] && mac_flags=(--no-mac-metadata --no-xattrs)
+  COPYFILE_DISABLE=1 tar "${mac_flags[@]}" -C "$WORK/pkg" -cJf "$OUT/$name.tar.xz" "$name"
+  (cd "$OUT" && shasum -a 256 -b "$name.tar.xz" > "$name.tar.xz.sha256")
+done
+
+STABLE="$(gh release view -R "$REPO" --json tagName --jq .tagName)"
+echo ">> agent tarballs and installer from $STABLE"
+gh release download "$STABLE" -R "$REPO" -D "$OUT" -p 'cloudthinker-agent-*' -p cloudthinker-cli-installer.sh
+python3 -I - "$OUT" "$STABLE" "$TAG" "$VERSION" "$CLI_DIR/scripts" <<'EOF'
+import re
+import sys
+from pathlib import Path
+
+out, stable, tag, version = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+sys.path.insert(0, sys.argv[5])
+from patch_installer import patch, unpatch
+
+installer = out / "cloudthinker-cli-installer.sh"
+# The stable installer carries that release's patch; swap in today's.
+text = patch(unpatch(installer.read_text()))
+old = stable.removeprefix("v")
+text = text.replace(f"/releases/download/{stable}", f"/releases/download/{tag}")
+text = text.replace(f'APP_VERSION="{old}"', f'APP_VERSION="{version}"')
+text = text.replace(f'"version":"{old}"', f'"version":"{version}"')
+text = text.replace(f"cloudthinker-cli {old}", f"cloudthinker-cli {version}")
+for checksum in out.glob("cloudthinker-cli-*.tar.xz.sha256"):
+    archive = checksum.name.removesuffix(".sha256")
+    value = checksum.read_text().split()[0]
+    block = re.compile(r'("' + re.escape(archive) + r'"\)\n(?:.*\n)*?\s*_checksum_value=")[0-9a-f]+(")')
+    text, count = block.subn(lambda m: m.group(1) + value + m.group(2), text, count=1)
+    if count != 1:
+        sys.exit(f"installer has no checksum for {archive}")
+if any(out.glob("cloudthinker-cli-*-linux-gnu.tar.xz")):
+    text = re.sub(r'check_glibc "2" "[0-9]+"', 'check_glibc "2" "17"', text)
+installer.write_text(text)
+EOF
+
+echo ">> smoke test"
+images=()
+for target in "${TARGETS[@]}"; do
+  case "$target" in "$(uname -m | sed 's/arm64/aarch64/')"-*) ;; *) continue ;; esac
+  case "$target" in
+    *-gnu) images+=(centos:7 ubuntu:14.04) ;;
+    *-musl) images+=(alpine:3.20) ;;
+  esac
+done
+if [ "${#images[@]}" -gt 0 ]; then
+  bash "$CLI_DIR/scripts/smoke_linux.sh" "$OUT" ${SMOKE_IMAGES:-"${images[@]}"}
+else
+  echo "   no target matches this machine's architecture; smoke skipped"
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+  echo ">> dry run: built in $OUT, nothing published"
+  exit 0
+fi
+echo ">> publish $TAG (pre-release)"
+gh release create "$TAG" -R "$REPO" --prerelease --title "$TAG" \
+  --notes "Test build for older Linux servers. Install: curl -fsSL https://github.com/$REPO/releases/download/$TAG/cloudthinker-cli-installer.sh | sh" \
+  "$OUT"/*
+echo "curl -fsSL https://github.com/$REPO/releases/download/$TAG/cloudthinker-cli-installer.sh | sh"

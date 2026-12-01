@@ -298,18 +298,16 @@ esac
         helper.chmod(0o700)
 
         selected = self.backend
-        (selected / "tools/ct/cli").mkdir(parents=True, exist_ok=True)
-        (selected / "tools/ct/cli/Cargo.toml").write_text("[workspace]\n")
         (self.source / ".env").write_text("COMPOSE_PROJECT_NAME=source-project\n")
         (self.source / ".env.local").write_text("")
         (selected / ".env").write_text("COMPOSE_PROJECT_NAME=selected-project\n")
         (selected / ".env.local").write_text("")
         mock_bin = self.root / "mock-bin"
         log_path = self.root / "commands.jsonl"
-        self.executable(mock_bin / "cargo", """#!/usr/bin/env python3
+        ct = """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["COMMAND_LOG"], "a", encoding="utf-8") as log:
-    log.write(json.dumps({"program": "cargo", "argv": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
+    log.write(json.dumps({"program": "ct", "argv": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
 sql = sys.argv[-1]
 if 'select u.id, u.email from "user"' in sql:
     print(json.dumps([{"id": "fixture-user", "email": "fixture@example.test"}]))
@@ -317,7 +315,9 @@ elif "select id from workspace" in sql:
     print(json.dumps([{"id": "fixture-workspace"}]))
 else:
     print("[]")
-""")
+"""
+        for checkout in (self.source, selected):
+            self.executable(checkout / "scripts/ct", ct)
         self.executable(mock_bin / "docker", """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["COMMAND_LOG"], "a", encoding="utf-8") as log:
@@ -352,14 +352,13 @@ print("fixture-token")
                 self.assertEqual(result.stdout, "fixture-token\n")
                 commands = [json.loads(line) for line in log_path.read_text().splitlines()]
                 expected_root = selected if override else self.source
-                cargo_calls = [call for call in commands if call["program"] == "cargo"]
+                ct_calls = [call for call in commands if call["program"] == "ct"]
                 docker_calls = [call for call in commands if call["program"] == "docker"]
-                self.assertEqual(len(cargo_calls), 2)
+                self.assertEqual(len(ct_calls), 2)
                 self.assertEqual(len(docker_calls), 1)
-                for call in cargo_calls:
+                for call in ct_calls:
                     self.assertEqual(call["cwd"], os.path.realpath(expected_root))
-                    manifest = call["argv"][call["argv"].index("--manifest-path") + 1]
-                    self.assertEqual(manifest, str(expected_root / "tools/ct/cli/Cargo.toml"))
+                    self.assertEqual(call["argv"][:3], ["db", "query", "--json"])
                 self.assertEqual(docker_calls[0]["cwd"], os.path.realpath(expected_root))
 
 

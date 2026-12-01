@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::client::{DEFAULT_BASE_URL, origin_of};
-use crate::error::CtResult;
+use crate::error::{CtError, CtResult};
 use crate::update_cache::{cloudthinker_home, write_json_file};
 
 const CONFIG_FILE_NAME: &str = "config.json";
@@ -12,10 +12,17 @@ const CONFIG_FILE_NAME: &str = "config.json";
 #[serde(default)]
 pub struct CliConfig {
     pub default_url: Option<String>,
+    pub reports_auto: Option<bool>,
 }
 
 pub fn cli_config_path() -> CtResult<PathBuf> {
-    Ok(cloudthinker_home()?.join(CONFIG_FILE_NAME))
+    let home = cloudthinker_home().map_err(|_| {
+        let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        CtError::Store(format!(
+            "Cannot find a home folder to keep settings in. Set {var} to a folder you can write to."
+        ))
+    })?;
+    Ok(home.join(CONFIG_FILE_NAME))
 }
 
 impl CliConfig {
@@ -34,6 +41,20 @@ impl CliConfig {
 
     pub fn save(&self, path: &Path) -> CtResult<()> {
         write_json_file(path, self)
+    }
+
+    pub fn set_keys(&self) -> Vec<&'static str> {
+        [
+            ("default_url", self.default_url.is_some()),
+            ("reports.auto", self.reports_auto.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, set)| set.then_some(name))
+        .collect()
+    }
+
+    pub fn reports_on(&self) -> bool {
+        self.reports_auto != Some(false)
     }
 
     pub fn saved_url(&self) -> Option<&str> {
@@ -85,6 +106,7 @@ mod tests {
     fn an_explicit_url_wins_over_the_saved_one_and_the_saved_one_over_the_built_in() {
         let saved = CliConfig {
             default_url: Some(DEV.into()),
+            ..CliConfig::default()
         };
         assert_eq!(
             resolve_base_url(Some("http://localhost:8000".into()), &saved, PROD),
@@ -98,6 +120,7 @@ mod tests {
     fn an_unusable_saved_url_falls_back_to_the_built_in() {
         let saved = CliConfig {
             default_url: Some("http://example.com".into()),
+            ..CliConfig::default()
         };
         assert_eq!(resolve_base_url(None, &saved, PROD), PROD);
     }
@@ -116,6 +139,7 @@ mod tests {
     fn logging_out_of_the_remembered_origin_forgets_it() {
         let mut config = CliConfig {
             default_url: Some(DEV.into()),
+            ..CliConfig::default()
         };
         assert!(!config.forget_url("http://localhost:8000"));
         assert_eq!(config.default_url.as_deref(), Some(DEV));
@@ -130,6 +154,7 @@ mod tests {
         let path = dir.path().join("nested").join(CONFIG_FILE_NAME);
         let config = CliConfig {
             default_url: Some(DEV.into()),
+            ..CliConfig::default()
         };
         config.save(&path).unwrap();
         assert_eq!(CliConfig::load(&path), config);

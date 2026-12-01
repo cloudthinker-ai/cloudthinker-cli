@@ -435,6 +435,9 @@ async fn until_drained<T>(
 }
 
 async fn repository_snapshot(executor: &Arc<WorkdirExecutor>) -> Option<api::RepositorySummary> {
+    if executor.is_drift_runner() {
+        return None;
+    }
     let path = executor.identity.path.clone();
     let state = tokio::task::spawn_blocking(move || worktree::repository_state(&path))
         .await

@@ -13,7 +13,7 @@ use super::{
     background::{self, ShimImage},
     config::WorkdirIdentity,
     container::{self, Containers},
-    files,
+    drift_runner, files,
     sandbox::{self, SandboxContext, SandboxPlan},
     shell,
     skill_bundles::{SKILL_BUNDLES_ENV, SkillBundleChunk, SkillBundleStore},
@@ -33,6 +33,7 @@ pub struct WorkdirExecutor {
     pub containers: Containers,
     pub worktrees: Worktrees,
     running: AtomicUsize,
+    drift_profile: Option<drift_runner::Profile>,
 }
 
 struct Running<'a>(&'a AtomicUsize);
@@ -74,12 +75,22 @@ impl WorkdirExecutor {
             containers: Containers::disabled(),
             worktrees,
             running: AtomicUsize::new(0),
+            drift_profile: None,
         }
     }
 
     pub fn with_containers(mut self, containers: Containers) -> Self {
         self.containers = containers;
         self
+    }
+
+    pub(crate) fn with_drift_profile(mut self, profile: Option<drift_runner::Profile>) -> Self {
+        self.drift_profile = profile;
+        self
+    }
+
+    pub(super) fn is_drift_runner(&self) -> bool {
+        self.drift_profile.is_some()
     }
 
     pub fn add_secret(&self, secret: String) {
@@ -105,6 +116,31 @@ impl WorkdirExecutor {
             Option<&api::WorkerIsolationPolicy>,
         ),
     ) -> CtResult<api::WorkerOperationResult> {
+        match drift_job(self.drift_profile.as_ref(), &envelope.payload) {
+            Ok(Some((profile, job))) => {
+                let _running = Running::enter(&self.running);
+                let remaining = envelope
+                    .deadline_at
+                    .signed_duration_since(chrono::Utc::now())
+                    .to_std()
+                    .unwrap_or_default();
+                let result = tokio::time::timeout(remaining, profile.plan(job, &cancel)).await;
+                return match result {
+                    Ok(Ok(plan)) => plan_result(&plan),
+                    Ok(Err(drift_runner::Failure::Cancelled)) => {
+                        let mut result = infra_failure("CANCELLED")?;
+                        result.state = api::WorkerOperationResultState::Cancelled;
+                        Ok(result)
+                    }
+                    Ok(Err(error)) => infra_failure(error.code()),
+                    Err(_) => infra_failure("INFRA_PLAN_TIMEOUT"),
+                };
+            }
+            Err(code) => {
+                return infra_failure(code);
+            }
+            Ok(None) => {}
+        }
         let (workspace, sandboxed, isolation) = placement;
         let isolation = isolation
             .filter(|policy| matches!(policy.mode, api::WorkerIsolationPolicyMode::Container));
@@ -386,6 +422,48 @@ impl WorkdirExecutor {
     }
 }
 
+fn drift_job<'a>(
+    profile: Option<&'a drift_runner::Profile>,
+    payload: &'a api::Payload,
+) -> Result<Option<(&'a drift_runner::Profile, &'a api::PlanStack)>, &'static str> {
+    match (profile, payload) {
+        (Some(profile), api::Payload::PlanStack(job)) => Ok(Some((profile, job))),
+        (Some(_), _) | (None, api::Payload::PlanStack(_)) => Err("INFRA_OPERATION_REFUSED"),
+        (None, _) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod drift_tests {
+    use super::*;
+
+    #[test]
+    fn drift_only_admits_plan_stack() -> Result<(), serde_json::Error> {
+        let profile: drift_runner::Profile = serde_json::from_str(r#"{"stacks":{}}"#)?;
+        for json in [
+            r#"{"kind":"script","script":"exit 0"}"#,
+            r#"{"kind":"background","action":"cleanup","task_id":"fixture"}"#,
+            r#"{"kind":"file_operation","endpoint":"read","request":{"file_path":"main.tf"}}"#,
+        ] {
+            let payload: api::Payload = serde_json::from_str(json)?;
+            assert!(matches!(
+                drift_job(Some(&profile), &payload),
+                Err("INFRA_OPERATION_REFUSED")
+            ));
+            assert!(matches!(drift_job(None, &payload), Ok(None)));
+        }
+        let plan: api::Payload = serde_json::from_str(
+            r#"{"kind":"plan_stack","stack_id":"e6a11ed3-c1c1-4834-a265-8fca5263b30a","op":"plan","backend":{"bucket":"state","key":"team.tfstate","region":"us-east-1"}}"#,
+        )?;
+        assert!(matches!(drift_job(Some(&profile), &plan), Ok(Some(_))));
+        assert!(matches!(
+            drift_job(None, &plan),
+            Err("INFRA_OPERATION_REFUSED")
+        ));
+        Ok(())
+    }
+}
+
 pub fn payload_kind(payload: &api::Payload) -> &'static str {
     match payload {
         api::Payload::SkillBundleChunk(_) => "skill_bundle_chunk",
@@ -400,6 +478,7 @@ pub fn payload_kind(payload: &api::Payload) -> &'static str {
         api::Payload::RepositoryOperation(_) => "repository",
         api::Payload::BackgroundOperation(_) => "background",
         api::Payload::RunStorageOperation(_) => "run_storage",
+        api::Payload::PlanStack(_) => "plan_stack",
     }
 }
 
@@ -447,6 +526,31 @@ pub fn failure_with(code: &str, message: &str) -> CtResult<api::WorkerOperationR
         &json!({"status":"error","message":message,"error":{"code":code,"message":message}}),
     )
     .map_err(|_| CtError::Protocol("worker failure encoding failed".into()))?;
+    Ok(api::WorkerOperationResult {
+        state: api::WorkerOperationResultState::Failed,
+        status_code: 422,
+        content_type: api::WorkerOperationResultContentType::ApplicationJson,
+        content_base64: encode_content(&bytes)?,
+    })
+}
+
+fn plan_result(plan: &impl serde::Serialize) -> CtResult<api::WorkerOperationResult> {
+    let bytes = serde_json::to_vec(plan)
+        .map_err(|_| CtError::Protocol("worker plan encoding failed".into()))?;
+    if bytes.len() > 2_097_152 {
+        return infra_failure("RESULT_TOO_LARGE");
+    }
+    Ok(api::WorkerOperationResult {
+        state: api::WorkerOperationResultState::Succeeded,
+        status_code: 200,
+        content_type: api::WorkerOperationResultContentType::ApplicationJson,
+        content_base64: encode_content(&bytes)?,
+    })
+}
+
+fn infra_failure(code: &str) -> CtResult<api::WorkerOperationResult> {
+    let bytes = serde_json::to_vec(&std::collections::BTreeMap::from([("code", code)]))
+        .map_err(|_| CtError::Protocol("worker plan failure encoding failed".into()))?;
     Ok(api::WorkerOperationResult {
         state: api::WorkerOperationResultState::Failed,
         status_code: 422,

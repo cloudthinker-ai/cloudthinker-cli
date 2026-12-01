@@ -2,7 +2,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/cloudthinker-ai/cloudthinker-cli?label=release)](https://github.com/cloudthinker-ai/cloudthinker-cli/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![Platforms: macOS | Linux](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey.svg)
+![Platforms: macOS | Linux | Windows](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)
 
 `cloudthinker` brings [CloudThinker](https://cloudthinker.io) to your terminal.
 Type `cloudthinker`, describe what you want in plain language, and watch the
@@ -34,19 +34,51 @@ cloudthinker
 
 ## Install
 
+**macOS, Linux, and WSL:**
+
 ```sh
 curl -fsSL https://cloudthinker.io/install.sh | sh
 ```
 
-The installer supports macOS (Apple Silicon and Intel) and Linux (x86_64 and
-arm64). It puts the `cloudthinker` binary in `~/.local/bin` and adds that
-directory to your `PATH`. Open a new shell after the install.
+**Windows (PowerShell 5.1+, no admin rights needed):**
 
-On Linux, the installer picks the build for your system. Systems with glibc
-2.35 or newer get the glibc build. Older systems, such as RHEL and Rocky 8,
-Amazon Linux 2, Debian 11, and Ubuntu 20.04, get the static musl build, and so
-does Alpine. `cloudthinker update` picks the same way. On Alpine, the agent
-also needs the C++ runtime: `apk add libstdc++`.
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://cloudthinker.io/install.ps1 | iex"
+```
+
+The installer puts `cloudthinker` (`cloudthinker.exe` on Windows) in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows) and adds that folder to your user `PATH`. Open a new shell after the install.
+
+### Supported platforms and minimums
+
+| OS | Architectures | Minimum version | Notes |
+| --- | --- | --- | --- |
+| **Linux** | `x86_64`, `arm64` | Kernel **3.2+**, glibc **2.17+** or musl | On Alpine, run `apk add libstdc++` before using `cloudthinker agent`. |
+| **WSL** | `x86_64`, `arm64` | WSL 1 or WSL 2 | Use the Linux installer. |
+| **macOS** | Apple Silicon (`arm64`), Intel (`x86_64`) | **11 (Big Sur)+** on Apple Silicon, **10.12+** on Intel | The release checks run on macOS 15 on both architectures. |
+| **Windows** | `x86_64`, `ARM64` through x64 emulation on Windows 11 | **Windows 10** or **Server 2016** and later, with PowerShell **5.1+** | For `cloudthinker agent`, use WSL. |
+
+On Linux, the installer picks the glibc build on systems with glibc 2.17 or newer (including RHEL/CentOS 7, SLES 12, Ubuntu 14.04, and Debian 8), and the static musl build on Alpine or systems without glibc 2.17. `cloudthinker update` picks the same way.
+
+The installer sends startup failure reports to CloudThinker by default. Set `CLOUDTHINKER_URL` to send them to your server or `CLOUDTHINKER_CLI_NO_REPORTS=1` to turn them off.
+
+### Corporate proxies and custom CAs
+
+If your network uses a proxy or TLS inspection, set the proxy and CA bundle before installing or logging in:
+
+```sh
+# macOS / Linux / WSL
+export HTTPS_PROXY="http://user:password@proxy.company:8080"
+export SSL_CERT_FILE="/path/to/company-ca.pem"
+export CURL_CA_BUNDLE="$SSL_CERT_FILE"
+```
+
+```powershell
+# Windows PowerShell
+$env:HTTPS_PROXY = "http://user:password@proxy.company:8080"
+$env:SSL_CERT_FILE = "C:\path\to\company-ca.pem"
+```
+
+On Windows, the installer also uses your system WinINET proxy with your Windows sign-in when `HTTPS_PROXY` is unset, and `cloudthinker` trusts certificates from the Windows Trusted Root store automatically. Run `cloudthinker doctor` to verify OS, proxy, DNS, TCP, TLS, and clock sync in one check.
 
 In a terminal, the installer asks once whether to use `ct` as a shortcut for
 `cloudthinker`, before opening login. Press Enter to keep `cloudthinker`.
@@ -194,6 +226,56 @@ deadlines, and other failures. An interrupt exits 130. A recorded server test
 timeout exits 1; a native transport timeout retains exit 1. Neither is an expired
 login. The `review doctor`, `cyber doctor`, and `worker doctor` commands retain
 their existing behavior.
+
+## Report a problem
+
+Crash reports are on by default. When the CLI crashes, or the server sends a
+reply it cannot read, the CLI sends a short report to the server it uses
+(self-hosted servers keep their own) and prints `Crash report sent: cr_...`.
+Quote that reference to support. Offline, it saves the report and prints how
+to send it later. The first run prints one line saying reports are on.
+
+Turn automatic reports off:
+
+```sh
+cloudthinker config set reports.auto false   # this machine
+export CLOUDTHINKER_CLI_NO_REPORTS=1          # never send any report (CI, fleets)
+```
+
+```powershell
+cloudthinker config set reports.auto false
+$env:CLOUDTHINKER_CLI_NO_REPORTS = "1"
+```
+
+Send a report yourself:
+
+```sh
+cloudthinker doctor --report                       # show the report, then ask y/N
+cloudthinker doctor --report --message "chat hangs on my VPN"
+cloudthinker doctor --report --out report.json     # save it, then email support@cloudthinker.io
+```
+
+`doctor --report` shows the exact report before it asks, and adds the recent
+CLI log only if you also say yes to that. Without a terminal it needs `--yes`
+and never adds the log.
+
+A report holds only what finds or reproduces the failure: the CLI version,
+build, install method and target; the OS, kernel, libc, architecture, CPU
+count, memory band and free-disk band; the shell and version, whether a
+terminal is attached, the locale, and whether it runs in Docker, WSL or CI
+(and which CI), behind a proxy or with a custom CA; the command and the names
+of the flags you used; the failed step, exit code, error lines and our own
+code frames; the last 20 steps before the crash; the failed API call (method,
+route template, status, time, retries, network error kind, request ID);
+whether the server is CloudThinker cloud or your own; the names of the
+settings and `CLOUDTHINKER_*` variables you set; and the time. It never holds
+flag or argument values, tokens, cookies, environment values, file contents,
+host names, user names, home paths, IP addresses, workspace names or chat
+text. Every API call also sends the CLI version and command name.
+
+Add `--verbose` to any command to print the log lines as they happen
+(`cli.log` in the state folder, rotated at 1 MiB, two old copies kept). Every
+API error line ends with `(request id: ...)` when the server sent one.
 
 ## CloudThinker Agent
 
@@ -427,6 +509,8 @@ cloudthinker review watch <MR_URL> --json      # poll until the review finishes
 cloudthinker review watch <MR_URL> --fail-on high
 ```
 
+Run `cloudthinker review status <MR_URL> --json` to see up to 20 attempts, their phase times, and recorded retry bookings.
+
 ## Policy files
 
 Export your workspace's Policy, edit the file, and preview its changes before applying:
@@ -611,7 +695,8 @@ cloudthinker resolve incidents update "$INCIDENT_ID" --set status=RESOLVED --eta
 | `CLOUDTHINKER_WORKSPACE` | Same as `--workspace`. |
 | `CLOUDTHINKER_CONFIG_DIR` | Folder for this CLI's credentials and worker state. Defaults to the platform's `cloudthinker` config folder. Set it per person when several people share one Unix account. `whoami` prints the credentials path when it is set. |
 | `CLOUDTHINKER_TOKEN` | Uses this bearer instead of stored credentials. Cannot be combined with `--workspace`. |
-| `CLOUDTHINKER_NO_UPDATE_CHECK` | Turns off the start-up update offer and the update notice. |
+| `CLOUDTHINKER_CLI_NO_REPORTS` | `1` never sends a crash or issue report. `doctor --report --out` still saves one. |
+| `CLOUDTHINKER_NO_UPDATE_CHECK` | Turns off the start-up update offer and the update notice. `CLOUDTHINKER_CLI_DISABLE_UPDATE` does the same. |
 | `CLOUDTHINKER_CLI_MOTION` | `0` turns off the launch intro. `1` plays it on every launch and adds a brief session-outline highlight. Applies only in an interactive color terminal. Default: the intro plays once after each install or update, with reduced motion over SSH, Mosh, and `cloudthinker remote`. |
 
 ## Exit codes
@@ -619,13 +704,16 @@ cloudthinker resolve incidents update "$INCIDENT_ID" --set status=RESOLVED --eta
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | The job failed: a FAILED run, an unknown run, or exhausted transport retries. |
+| 1 | The job failed: a FAILED run, an unknown run, exhausted transport retries, a malformed or 5xx server reply, or a local store error. |
 | 2 | Bad usage, or a server-side validation or secret-gate rejection. |
 | 3 | Not logged in, the credential expired, or the server refused access (403). |
 | 4 | A client deadline elapsed. The run continues server-side. |
 | 5 | The run paused for human approval in the browser. |
 | 6 | A review found an issue at or above its `--fail-on` severity. |
 | 130 | Ctrl-C stopped a `chat` wait. The run continues server-side. |
+| 101 | The CLI hit a bug and stopped. It sent or saved a crash report; see "Report a problem". |
+
+Any command that needs a yes and has no terminal to ask exits 2 and names `--yes`.
 
 ## Build from source
 
@@ -666,3 +754,7 @@ CloudThinker Agent (`cloudthinker agent`) is built on the
 [pi](https://github.com/earendil-works/pi) agent harness by Mario Zechner, which
 is licensed under the MIT License. [NOTICE](NOTICE) lists pi and the other
 third-party components with their license texts.
+
+### Prepare a Terraform plan for Infra
+
+Run `terraform show -json plan.tfplan | cloudthinker infra strip-plan` in your CI job or runner. Upload the cleaned JSON to Infra. To read a plan from HCP Terraform in your account, set `TFC_TOKEN` on the runner and run `cloudthinker infra fetch-plan --help`. [Runner setup](deploy/infra-drift-runner/README.md)

@@ -98,6 +98,14 @@ fn doctor_lines<E>(report: &Report<E>, color: bool) -> Vec<String> {
             paint.mark(check.status),
             " ".repeat(width - columns(&name))
         );
+        if check.area == Area::Host {
+            let fix = check
+                .fix_text()
+                .map(|text| format!(" {text}"))
+                .unwrap_or_default();
+            lines.push(format!("{head}{}{}", check.summary, paint.dim(&fix)));
+            continue;
+        }
         let fix = check
             .fix
             .as_ref()

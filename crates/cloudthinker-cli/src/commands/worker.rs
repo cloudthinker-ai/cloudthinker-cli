@@ -524,6 +524,12 @@ async fn start(base_url: &str, workspace: Option<&str>, mut args: StartArgs) -> 
             "--label must be a short display name, not a path".into(),
         ));
     }
+    let drift_profile = crate::worker::drift_runner::configured()?;
+    if drift_profile.is_some() && (args.background || args.inherit_env || !args.env.is_empty()) {
+        return Err(CtError::Usage(
+            "Start the drift runner in the foreground with its configuration file.".into(),
+        ));
+    }
     let store = WorkerStore::open_default(base_url)?;
     let (credential, rotates) = resolve_credential(base_url, &store, &args).await?;
     if args.background {
@@ -559,13 +565,16 @@ async fn start(base_url: &str, workspace: Option<&str>, mut args: StartArgs) -> 
         Detection::Ready(runtime) => Some(runtime),
         Detection::Unavailable(_) => None,
     };
-    let registration = build_registration(
+    let mut registration = build_registration(
         &identity,
         args.concurrency,
         label.as_deref(),
         &sandbox.support,
         runtime.is_some(),
     )?;
+    if drift_profile.is_some() {
+        registration.capabilities = vec![api::ExecutorCapability::Infra];
+    }
     let containers = Containers::new(
         runtime,
         identity.installation_id,
@@ -594,7 +603,8 @@ async fn start(base_url: &str, workspace: Option<&str>, mut args: StartArgs) -> 
             shim,
             sandbox,
         )
-        .with_containers(containers),
+        .with_containers(containers)
+        .with_drift_profile(drift_profile),
     );
     let containers_executor = executor.clone();
     let rotation: Option<runtime::RotationHook> = rotates.then(|| {
@@ -837,6 +847,7 @@ fn sandbox_exec(args: SandboxExecArgs) -> CtResult<()> {
         .command
         .split_first()
         .ok_or_else(|| CtError::Usage("name the command to run after `--`".into()))?;
+    crate::engine::crash::stop_tracking();
     sandbox::restrict(&args.read, &args.write).map_err(refused)?;
     let error = std::process::Command::new(program).args(arguments).exec();
     Err(CtError::Usage(format!(

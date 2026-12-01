@@ -661,7 +661,7 @@ mod tests {
         );
         assert_eq!(accepted.disconnect_phase.label(), "draining");
         assert!(
-            matches!(error, CtError::Api { status: 403, ref detail } if detail.as_deref().is_some_and(|detail| detail.starts_with("Permission denied"))),
+            matches!(error, CtError::Api { status: 403, ref detail } if detail.as_deref().is_some_and(|detail| detail.contains("Server said: Permission denied"))),
             "{error:?}"
         );
     }

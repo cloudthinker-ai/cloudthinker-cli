@@ -32,6 +32,7 @@ pub enum Cause {
 #[serde(rename_all = "snake_case")]
 pub enum Area {
     Server,
+    Host,
     Account,
     Connections,
     Agent,
@@ -47,6 +48,7 @@ impl Area {
     pub fn label(self) -> &'static str {
         match self {
             Self::Server => "Network",
+            Self::Host => "Host",
             Self::Account => "Sign-in",
             Self::Connections => "Connections",
             Self::Agent => "Agent",

@@ -67,6 +67,11 @@ pub struct CliUpdater {
 
 impl CliUpdater {
     pub fn load() -> Result<Self, CliUpdateError> {
+        if crate::tls::roots_loaded() == 0 {
+            return Err(failed(
+                "this machine has no trusted CA certificates; install ca-certificates or set SSL_CERT_FILE",
+            ));
+        }
         let mut api = AxoUpdater::new_for(APP_NAME);
         api.set_client(http_client().map_err(failed)?);
         api.load_receipt()
@@ -171,6 +176,9 @@ fn api_error(error: AxoupdateError, web_error: Option<&PublicError>) -> CliUpdat
             if matches!(web_error, Some(PublicError::RateLimited)) =>
         {
             CliUpdateError::RateLimited
+        }
+        AxoupdateError::Reqwest(ref error) => {
+            CliUpdateError::Failed(crate::net_error::NetFailure::classify(error).to_string())
         }
         AxoupdateError::VersionNotFound { version, .. } => CliUpdateError::NoSuchRelease(version),
         error => failed(error),
