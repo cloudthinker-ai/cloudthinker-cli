@@ -167,7 +167,9 @@ jobs:
     # pull_request and main pushes too (publishing stays off), so a build-only run can prove
     # the pipeline without cutting a release. dist's pr_run_mode defaults to
     # "plan", which skips them.
-    if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null }}
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success'
+      && fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null }}
     strategy:
       fail-fast: false
       # Target platforms/runners are computed by dist in create-release.
@@ -280,6 +282,9 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success'
+      && needs.build-local-artifacts.result == 'success' }}
     runs-on: "ubuntu-22.04"
     # No GH_TOKEN here: global artifacts (checksums/installers) only read local
     # artifacts and pass outputs to the host job via the Actions cache, never
@@ -921,6 +926,25 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+  verify-dry-run:
+    needs:
+      - host
+      - announce
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+    runs-on: ubuntu-22.04
+    permissions: {}
+    steps:
+      - name: Check that the build and smoke tests ran
+        shell: bash
+        env:
+          HOST_RESULT: ${{ needs.host.result }}
+          ANNOUNCE_RESULT: ${{ needs.announce.result }}
+        run: |
+          if [ "$HOST_RESULT" != success ] || [ "$ANNOUNCE_RESULT" != success ]; then
+            echo "::error::The dry run did not finish the build and smoke tests. Check the skipped or failed jobs." >&2
+            exit 1
+          fi
 
   # Publish the Worker and session sandbox images to GHCR from the Linux
   # build archives this run already produced. Only this job gets
