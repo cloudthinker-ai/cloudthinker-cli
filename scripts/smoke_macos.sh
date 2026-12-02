@@ -42,6 +42,11 @@ export CLOUDTHINKER_URL="http://127.0.0.1:$PORT"
 sh "$INSTALLER"
 
 BIN="$INSTALL_DIR/cloudthinker"
+if [ -n "${SIGNED_RELEASE_TAG:-}" ]; then
+  for file in cloudthinker-cli-installer.sh cloudthinker-cli-installer.ps1 cloudthinker-agent-sha256.sum; do
+    "$BIN" update verify --version "${SIGNED_RELEASE_TAG#v}" "$DIST/$file"
+  done
+fi
 echo "cli: $("$BIN" --version)"
 
 # Verify Mach-O deployment target floor so Xcode upgrades never silently bump it.

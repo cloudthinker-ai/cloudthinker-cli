@@ -1,13 +1,15 @@
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use axoupdater::Version;
 use cloudthinker_client::UpdateCache;
 use cloudthinker_client::cli_release::{
-    CliUpdateError, CliUpdater, GHE_BASE_ENV, GITHUB_BASE_ENV, UpdateTarget,
+    CliUpdateError, CliUpdater, GHE_BASE_ENV, GITHUB_BASE_ENV, UpdateTarget, verify_release_asset,
 };
+use cloudthinker_client::release_advisory::Advisories;
 use serde::Serialize;
+use url::{Host, Url};
 
 use crate::engine::exit::ExitCode;
 use crate::engine::output;
@@ -67,6 +69,7 @@ enum Outcome {
     NoSuchRelease(String),
     Refused(String),
     RateLimited,
+    Rejected(String),
     Failed(String),
 }
 
@@ -75,7 +78,6 @@ enum Outcome {
 pub(crate) enum Channel {
     /// The production origin: GitHub `releases/latest` only.
     Stable,
-    /// Any other origin: the newest release, prereleases included.
     Dev,
 }
 
@@ -88,19 +90,31 @@ impl Channel {
     }
 }
 
-/// The production origin follows the stable track; any other valid origin —
-/// the dev cluster, staging, a local stack — follows dev prereleases, because
-/// whoever points the CLI at a non-prod backend is testing against it. An
-/// origin that fails to parse is not a deliberate dev choice, so it fails
-/// closed to stable.
 pub(crate) fn channel_of(base_url: &str) -> Channel {
-    match (
-        cloudthinker_client::origin_of(base_url),
-        cloudthinker_client::origin_of(crate::DEFAULT_BASE_URL),
-    ) {
-        (Ok(origin), Ok(prod)) if origin != prod => Channel::Dev,
-        _ => Channel::Stable,
+    let Ok(origin) = cloudthinker_client::origin_of(base_url) else {
+        return Channel::Stable;
+    };
+    let (Ok(url), Ok(production)) = (Url::parse(&origin), Url::parse(crate::DEFAULT_BASE_URL))
+    else {
+        return Channel::Stable;
+    };
+    if url.host_str().map(|host| host.trim_end_matches('.'))
+        == production.host_str().map(|host| host.trim_end_matches('.'))
+    {
+        return Channel::Stable;
     }
+    let dev = match url.host() {
+        Some(Host::Domain(host)) => {
+            let host = host.trim_end_matches('.');
+            host == "localhost"
+                || host.ends_with(".localhost")
+                || host.ends_with(".cloudthinker.io")
+        }
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    if dev { Channel::Dev } else { Channel::Stable }
 }
 
 /// Accepts `0.12.2` or `v0.12.2` and keeps the bare semver the release tags use.
@@ -118,13 +132,15 @@ fn request_for(channel: Channel) -> UpdateTarget<'static> {
     }
 }
 
-async fn install(force: bool, channel: Channel, pinned: Option<&str>) -> Outcome {
-    let target = match pinned {
-        Some(version) => UpdateTarget::Version(version),
-        None => request_for(channel),
-    };
+async fn install(force: bool, target: UpdateTarget<'_>, advisories: &Advisories) -> Outcome {
     let result = match CliUpdater::load() {
-        Ok(updater) => updater.install(target, force).await,
+        Ok(updater) => {
+            updater
+                .install(target, force, advisories, || {
+                    output::warn("This older CloudThinker release is unsigned.");
+                })
+                .await
+        }
         Err(error) => Err(error),
     };
     match result {
@@ -132,17 +148,31 @@ async fn install(force: bool, channel: Channel, pinned: Option<&str>) -> Outcome
             old: result.old_version,
             new: result.new_version,
         },
-        Ok(None) => match pinned {
-            Some(version) => Outcome::AlreadyAt(version.to_owned()),
-            None => Outcome::Current,
+        Ok(None) => match target {
+            UpdateTarget::Version(version) => Outcome::AlreadyAt(version.to_owned()),
+            _ => Outcome::Current,
         },
         Err(CliUpdateError::NoSuchRelease(version)) => Outcome::NoSuchRelease(version),
         Err(CliUpdateError::RateLimited) => Outcome::RateLimited,
         Err(error @ (CliUpdateError::NoReceipt(_) | CliUpdateError::ReceiptMismatch)) => {
             Outcome::Refused(error.to_string())
         }
+        Err(error @ (CliUpdateError::UnverifiedInstaller | CliUpdateError::Withdrawn(_))) => {
+            Outcome::Rejected(error.to_string())
+        }
         Err(error) => Outcome::Failed(error.to_string()),
     }
+}
+
+pub fn verify_asset(version: &str, path: &Path) -> ExitCode {
+    if verify_release_asset(path, version) {
+        return ExitCode::Ok;
+    }
+    let asset = path.file_name().unwrap_or_default().to_string_lossy();
+    output::eprintln_error(&format!(
+        "Could not verify {asset}. Check the release files and try again."
+    ));
+    ExitCode::JobFailed
 }
 
 pub async fn run(force: bool, pinned: Option<&str>, json: bool, base_url: &str) -> ExitCode {
@@ -152,7 +182,16 @@ pub async fn run(force: bool, pinned: Option<&str>, json: bool, base_url: &str) 
         |version| format!("Finding cloudthinker {version}"),
     );
     let step = (!json).then(|| output::step(&label));
-    let outcome = install(force, channel_of(base_url), pinned).await;
+    let advisories = Advisories::refresh().await;
+    if let Some(message) = withdrawal_message(&advisories) {
+        output::warn(&message);
+    }
+    let target = match (pinned, advisories.withdrawal(RUNNING_VERSION)) {
+        (Some(version), _) => UpdateTarget::Version(version),
+        (None, Some(withdrawal)) => UpdateTarget::SignedVersion(withdrawal.safe_version()),
+        (None, None) => request_for(channel_of(base_url)),
+    };
+    let outcome = install(force, target, &advisories).await;
     drop(step);
     if let Outcome::Updated { new, .. } = &outcome
         && crate::commands::agent::bundle_in_use()
@@ -210,6 +249,10 @@ fn render(outcome: &Outcome, json: bool) -> ExitCode {
             );
             return ExitCode::JobFailed;
         }
+        Outcome::Rejected(message) => {
+            output::eprintln_error(message);
+            return ExitCode::JobFailed;
+        }
         Outcome::Failed(err) => {
             output::eprintln_error(&format!("update failed: {err}"));
             output::eprintln_error(&format!(
@@ -232,12 +275,6 @@ fn render(outcome: &Outcome, json: bool) -> ExitCode {
     }
 }
 
-/// Runtime env hooks that can repoint this command. axoupdater honors them
-/// by design (cargo-dist's updater contract, e.g. GitHub Enterprise bases),
-/// so an environment that exports them can redirect an update — including to
-/// a hostile installer, which this command then executes. Warn instead of
-/// redirecting silently. (Note: axoupdater 0.10 verifies no installer
-/// checksum; TLS to the release host is the trust boundary.)
 fn warn_on_env_overrides() {
     for (name, effect) in [
         (
@@ -286,7 +323,13 @@ pub async fn offer_on_start(base_url: &str) -> PendingCheck {
             Instant::now(),
         )))
     };
-    let Some(version) = offerable(&cache, channel) else {
+    let advisories = Advisories::cached();
+    if advisories.withdrawal(RUNNING_VERSION).is_some() {
+        return pending;
+    }
+    let Some(version) =
+        offerable(&cache, channel).filter(|version| advisories.withdrawal(version).is_none())
+    else {
         return pending;
     };
     match ask(channel, &version) {
@@ -302,7 +345,11 @@ pub async fn offer_on_start(base_url: &str) -> PendingCheck {
     }
     warn_on_env_overrides();
     let step = output::step(&updating_line(&version));
-    let outcome = install(false, channel, None).await;
+    let advisories = Advisories::refresh().await;
+    if advisories.withdrawal(RUNNING_VERSION).is_some() {
+        return pending;
+    }
+    let outcome = install(false, UpdateTarget::SignedVersion(&version), &advisories).await;
     let Outcome::Updated { new, .. } = &outcome else {
         drop(step);
         render(&outcome, false);
@@ -351,7 +398,12 @@ pub fn start_notice(base_url: &str) -> Option<UpdateNotice> {
 impl UpdateNotice {
     pub async fn finish(self) {
         self.pending.settle().await;
-        if let Some(version) = offerable(&UpdateCache::load(&self.cache_path), self.channel) {
+        let advisories = Advisories::cached();
+        if let Some(message) = withdrawal_message(&advisories) {
+            output::warn(&message);
+        } else if let Some(version) = offerable(&UpdateCache::load(&self.cache_path), self.channel)
+            .filter(|version| advisories.withdrawal(version).is_none())
+        {
             output::progress(&notice_line(self.channel, &version));
         }
     }
@@ -379,10 +431,25 @@ impl PendingCheck {
 }
 
 async fn refresh_cache(cache_path: PathBuf, channel: Channel) {
-    let latest = latest_release(channel).await;
+    let (latest, _) = tokio::join!(latest_release(channel), Advisories::refresh());
     let mut cache = UpdateCache::load(&cache_path);
     cache.record_check(channel.name(), latest, now_unix());
     let _ = cache.save(&cache_path);
+}
+
+pub(crate) fn withdrawal_message(advisories: &Advisories) -> Option<String> {
+    advisories
+        .withdrawal(RUNNING_VERSION)
+        .map(|entry| entry.message(RUNNING_VERSION))
+}
+
+pub(crate) fn report_cached_withdrawal() {
+    if !update_checks_disabled()
+        && std::io::stderr().is_terminal()
+        && let Some(message) = withdrawal_message(&Advisories::cached())
+    {
+        output::warn(&message);
+    }
 }
 
 fn now_unix() -> u64 {
@@ -584,13 +651,13 @@ mod tests {
     #[test]
     fn the_prod_origin_follows_stable() {
         assert!(matches!(
-            channel_of("https://app.cloudthinker.io"),
+            channel_of(crate::DEFAULT_BASE_URL),
             Channel::Stable
         ));
     }
 
     #[test]
-    fn any_other_origin_follows_dev() {
+    fn cloudthinker_test_origins_follow_dev() {
         assert!(matches!(
             channel_of("https://dev.cloudthinker.io"),
             Channel::Dev

@@ -96,12 +96,18 @@ line that names it. It checks at most every 20 hours.
 Answer `s` to skip that version until a newer one ships. Set
 `CLOUDTHINKER_NO_UPDATE_CHECK=1` to turn off the offer.
 
-If GitHub limits update checks from your network, run
-`curl -fsSL https://cloudthinker.io/install.sh | sh` to install the latest stable release.
+Starting with 0.13.9, the CLI checks CloudThinker's signature before running
+an update. If the check fails, try again later. Self-hosted servers follow
+stable releases. CloudThinker Dev, staging, and local servers can get
+prereleases. If the CLI warns that your version was withdrawn, run
+`cloudthinker update` to install the safe version, even if it is older.
 
-Run `cloudthinker update --version 0.12.2` to install one release from the
-releases page. An older version rolls back. To stay on it, skip the offer
-with `s` or set `CLOUDTHINKER_NO_UPDATE_CHECK=1`.
+If GitHub limits update checks from your network, use the stable installer
+listed under [Install](#install).
+
+Run `cloudthinker update --version VERSION` to install a specific release.
+An older version rolls back. Before 0.13.9, installers were unsigned. The CLI
+requires an explicit version and prints a warning before running one.
 
 ## Quick start
 
@@ -205,8 +211,8 @@ filesystem is outside that bound. Missing snapshots remain unknown.
 A successful snapshot may come from persisted Connection status. It does not
 prove a fresh provider request succeeded. The public health probe only proves
 that endpoint answered. If whoami succeeds while the public probe is unavailable,
-doctor reports the probe limitation as a warning. Doctor checks neither release
-freshness nor server version compatibility and never starts an update check.
+doctor reports the probe limitation as a warning. The Release row shows
+available updates and tells you what to run if your version was withdrawn.
 
 Output omits tokens, URL userinfo/query/path, private configuration, arbitrary
 labels, and raw provider errors. Use the reported Connection IDs to inspect
@@ -299,8 +305,9 @@ decide in your browser.
 The agent receives every argument after `agent` without change. On the first
 run, the CLI downloads the agent build for your platform from the same GitHub
 release as the binary. On Linux, that is the musl build when the system has no
-glibc, as on Alpine, and the glibc build otherwise. It checks the build against the release's SHA-256
-sidecar and installs it under `~/.cloudthinker/agent/bin/<version>/`. Later runs
+glibc, as on Alpine, and the glibc build otherwise. The CLI verifies the
+signed list of checksums before checking the download, then installs the
+agent under `~/.cloudthinker/agent/bin/<version>/`. Later runs
 reuse that build, and a new version replaces it.
 
 The interactive agent is the one command that starts a login by itself. Focused

@@ -10,8 +10,10 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Deserializer};
 use url::Url;
 
-use crate::agent_release::{http_client, read_download};
+use crate::agent_release::{CHECKSUM_INVENTORY, MAX_CHECKSUM_BYTES, http_client, read_download};
 use crate::error::CtError;
+use crate::release_advisory::Advisories;
+use crate::release_signature::{MAX_SIGNATURE_BYTES, verify_file, verify_release};
 
 const APP_NAME: &str = "cloudthinker-cli";
 const REPO_PATH: &str = "/cloudthinker-ai/cloudthinker-cli";
@@ -19,16 +21,34 @@ const GITHUB: &str = "https://github.com";
 pub const GHE_BASE_ENV: &str = "CLOUDTHINKER_CLI_INSTALLER_GHE_BASE_URL";
 pub const GITHUB_BASE_ENV: &str = "CLOUDTHINKER_CLI_INSTALLER_GITHUB_BASE_URL";
 const INSTALLER_EXT: &str = if cfg!(windows) { "ps1" } else { "sh" };
+const INSTALLER_FILE: &str = if cfg!(windows) {
+    "cloudthinker-cli-installer.ps1"
+} else {
+    "cloudthinker-cli-installer.sh"
+};
 const METADATA_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RECEIPT_BYTES: u64 = 64 * 1024;
 const MAX_RELEASE_FEED_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 1024 * 1024;
+
+pub fn verify_release_asset(path: &Path, version: &str) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let limit = match name {
+        "cloudthinker-cli-installer.sh" | "cloudthinker-cli-installer.ps1" => MAX_INSTALLER_BYTES,
+        CHECKSUM_INVENTORY => MAX_CHECKSUM_BYTES,
+        _ => return false,
+    };
+    verify_file(path, version, name, limit)
+}
 
 #[derive(Clone, Copy)]
 pub enum UpdateTarget<'a> {
     Stable,
     Dev,
     Version(&'a str),
+    SignedVersion(&'a str),
 }
 
 impl UpdateTarget<'_> {
@@ -36,7 +56,9 @@ impl UpdateTarget<'_> {
         match self {
             Self::Stable => UpdateRequest::Latest,
             Self::Dev => UpdateRequest::LatestMaybePrerelease,
-            Self::Version(version) => UpdateRequest::SpecificVersion(version.to_owned()),
+            Self::Version(version) | Self::SignedVersion(version) => {
+                UpdateRequest::SpecificVersion(version.to_owned())
+            }
         }
     }
 }
@@ -51,6 +73,10 @@ pub enum CliUpdateError {
     RateLimited,
     #[error("cloudthinker {0} was never released")]
     NoSuchRelease(String),
+    #[error("Could not verify this CloudThinker installer. Try again or pick a signed release.")]
+    UnverifiedInstaller,
+    #[error("CloudThinker {0} was withdrawn. Pick a signed release.")]
+    Withdrawn(String),
     #[error("{0}")]
     Failed(String),
 }
@@ -62,7 +88,7 @@ pub struct InstalledCli {
 
 pub struct CliUpdater {
     api: AxoUpdater,
-    public: Option<PublicReleases>,
+    public: PublicReleases,
 }
 
 impl CliUpdater {
@@ -90,7 +116,9 @@ impl CliUpdater {
         {
             api.set_github_token(&token);
         }
-        let public = PublicReleases::for_receipt(&api);
+        let public = PublicReleases::for_receipt(&api).ok_or_else(|| {
+            CliUpdateError::NoReceipt("install CloudThinker from its release page".into())
+        })?;
         Ok(Self { api, public })
     }
 
@@ -98,72 +126,96 @@ impl CliUpdater {
         mut self,
         target: UpdateTarget<'_>,
     ) -> Result<Option<String>, CliUpdateError> {
-        let mut web_error = None;
-        if let Some(public) = &self.public {
-            match public.resolve(target).await {
-                Ok(release) => return Ok(Some(release.version.to_string())),
-                Err(error) => web_error = Some(error),
-            }
-        }
-        self.api.configure_version_specifier(target.api_request());
-        self.api
-            .query_new_version()
+        self.resolve(target)
             .await
-            .map(|version| version.map(ToString::to_string))
-            .map_err(|error| api_error(error, web_error.as_ref()))
+            .map(|release| release.map(|release| release.version.to_string()))
     }
 
     pub async fn install(
         mut self,
         target: UpdateTarget<'_>,
         force: bool,
+        advisories: &Advisories,
+        warn_unsigned: impl FnOnce(),
     ) -> Result<Option<InstalledCli>, CliUpdateError> {
-        let mut web_error = None;
-        if let Some(public) = &self.public
-            && let Some(receipt) = ReceiptOptions::load()
-        {
-            match public.resolve(target).await {
-                Ok(release) => {
-                    let needs_update = match target {
-                        UpdateTarget::Version(_) => receipt.version != release.version,
-                        UpdateTarget::Stable | UpdateTarget::Dev => {
-                            receipt.version < release.version
-                        }
-                    };
-                    if !force && !needs_update {
-                        return Ok(None);
-                    }
-                    match public.download(&release).await {
-                        Ok(script) => {
-                            let dir = self.api.install_prefix_root().map_err(failed)?;
-                            run_installer(script, dir.into_std_path_buf(), receipt.modify_path)
-                                .await?;
-                            return Ok(Some(InstalledCli {
-                                old_version: Some(receipt.version.to_string()),
-                                new_version: release.version.to_string(),
-                            }));
-                        }
-                        Err(error) => web_error = Some(error),
-                    }
-                }
-                Err(error) => web_error = Some(error),
+        let receipt = ReceiptOptions::load().ok_or_else(|| {
+            CliUpdateError::NoReceipt(
+                "reinstall CloudThinker to repair its install information".into(),
+            )
+        })?;
+        let Some(release) = self.resolve(target).await? else {
+            return Ok(None);
+        };
+        let version = release.version.to_string();
+        if advisories.withdrawal(&version).is_some() {
+            return Err(CliUpdateError::Withdrawn(version));
+        }
+        let needs_update = match target {
+            UpdateTarget::Version(_) | UpdateTarget::SignedVersion(_) => {
+                receipt.version != release.version
             }
+            UpdateTarget::Stable | UpdateTarget::Dev => receipt.version < release.version,
+        };
+        if !force && !needs_update {
+            return Ok(None);
         }
 
-        self.api
-            .configure_version_specifier(target.api_request())
-            .disable_installer_output()
-            .always_update(force);
-        self.api
-            .run()
+        let script = self
+            .public
+            .download(&release.installer, MAX_INSTALLER_BYTES)
+            .await?;
+        let signature_url = self
+            .public
+            .asset(&format!("v{version}"), &format!("{INSTALLER_FILE}.minisig"))?;
+        match self
+            .public
+            .download(&signature_url, MAX_SIGNATURE_BYTES)
             .await
-            .map(|result| {
-                result.map(|result| InstalledCli {
-                    old_version: result.old_version.map(|version| version.to_string()),
-                    new_version: result.new_version.to_string(),
-                })
-            })
-            .map_err(|error| api_error(error, web_error.as_ref()))
+        {
+            Ok(signature) if verify_release(&script, &signature, &version, INSTALLER_FILE) => {}
+            Err(PublicError::Missing)
+                if matches!(target, UpdateTarget::Version(_))
+                    && (
+                        release.version.major,
+                        release.version.minor,
+                        release.version.patch,
+                    ) < (0, 13, 9)
+                    && release.version.pre.is_empty() =>
+            {
+                warn_unsigned();
+            }
+            _ => return Err(CliUpdateError::UnverifiedInstaller),
+        }
+        if script.is_empty() || (cfg!(unix) && !script.starts_with(b"#!")) {
+            return Err(CliUpdateError::UnverifiedInstaller);
+        }
+
+        let dir = self.api.install_prefix_root().map_err(failed)?;
+        run_installer(script, dir.into_std_path_buf(), receipt.modify_path).await?;
+        Ok(Some(InstalledCli {
+            old_version: Some(receipt.version.to_string()),
+            new_version: version,
+        }))
+    }
+
+    async fn resolve(
+        &mut self,
+        target: UpdateTarget<'_>,
+    ) -> Result<Option<PublicRelease>, CliUpdateError> {
+        let web_error = match self.public.resolve(target).await {
+            Ok(release) => return Ok(Some(release)),
+            Err(error) => error,
+        };
+        self.api.configure_version_specifier(target.api_request());
+        let version = self
+            .api
+            .query_new_version()
+            .await
+            .map_err(|error| api_error(error, Some(&web_error)))?;
+        version
+            .map(|version| self.public.for_tag(&format!("v{version}")))
+            .transpose()
+            .map_err(Into::into)
     }
 }
 
@@ -198,6 +250,8 @@ fn rate_limited(status: StatusCode) -> bool {
 
 #[derive(Debug, thiserror::Error)]
 enum PublicError {
+    #[error("release file was not found")]
+    Missing,
     #[error("public release was unavailable")]
     Unavailable,
     #[error("public release lookup was rate limited")]
@@ -206,6 +260,30 @@ enum PublicError {
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Transport(#[from] CtError),
+}
+
+impl From<PublicError> for CliUpdateError {
+    fn from(error: PublicError) -> Self {
+        match error {
+            PublicError::RateLimited => Self::RateLimited,
+            _ => failed(error),
+        }
+    }
+}
+
+fn release_base_url() -> Option<Url> {
+    let base = env::var(GHE_BASE_ENV)
+        .or_else(|_| env::var(GITHUB_BASE_ENV))
+        .unwrap_or_else(|_| GITHUB.to_owned());
+    Url::parse(&base).ok()
+}
+
+pub(crate) fn release_download_url(tag: &str, file: &str) -> Option<Url> {
+    PublicReleases {
+        base: release_base_url()?,
+    }
+    .asset(tag, file)
+    .ok()
 }
 
 struct PublicRelease {
@@ -224,17 +302,17 @@ impl PublicReleases {
             || source.owner != "cloudthinker-ai"
             || source.name != APP_NAME
             || source.app_name != APP_NAME
-            || env::var_os(GITHUB_BASE_ENV).is_some()
+            || (env::var_os(GITHUB_BASE_ENV).is_some() && env::var_os(GHE_BASE_ENV).is_some())
         {
             return None;
         }
-        let base = env::var(GHE_BASE_ENV).unwrap_or_else(|_| GITHUB.to_owned());
-        let base = Url::parse(&base).ok()?;
-        Some(Self { base })
+        Some(Self {
+            base: release_base_url()?,
+        })
     }
 
     async fn resolve(&self, target: UpdateTarget<'_>) -> Result<PublicRelease, PublicError> {
-        let filename = format!("{APP_NAME}-installer.{INSTALLER_EXT}");
+        let filename = INSTALLER_FILE;
         let release_path = format!("{REPO_PATH}/releases");
         let http = crate::tls::http_client_builder()
             .timeout(METADATA_TIMEOUT)
@@ -264,17 +342,19 @@ impl PublicReleases {
                     .strip_prefix(&prefix)
                     .and_then(|path| path.strip_suffix(&suffix))
                     .ok_or(PublicError::Unavailable)?;
-                let release = self.for_tag(tag, &filename)?;
+                let release = self.for_tag(tag)?;
                 if !release.version.pre.is_empty() {
                     return Err(PublicError::Unavailable);
                 }
                 return Ok(release);
             }
             UpdateTarget::Dev => self.dev_tag(&http, &release_path).await?,
-            UpdateTarget::Version(version) => format!("v{version}"),
+            UpdateTarget::Version(version) | UpdateTarget::SignedVersion(version) => {
+                format!("v{version}")
+            }
         };
 
-        let release = self.for_tag(&tag, &filename)?;
+        let release = self.for_tag(&tag)?;
         status(&http.head(release.installer.clone()).send().await?)?;
         Ok(release)
     }
@@ -309,9 +389,9 @@ impl PublicReleases {
             .ok_or(PublicError::Unavailable)
     }
 
-    fn for_tag(&self, tag: &str, filename: &str) -> Result<PublicRelease, PublicError> {
+    fn for_tag(&self, tag: &str) -> Result<PublicRelease, PublicError> {
         let version = parse_tag(tag).ok_or(PublicError::Unavailable)?;
-        let installer = self.url(&format!("{REPO_PATH}/releases/download/{tag}/{filename}"))?;
+        let installer = self.asset(tag, INSTALLER_FILE)?;
         Ok(PublicRelease { version, installer })
     }
 
@@ -319,8 +399,11 @@ impl PublicReleases {
         self.base.join(path).map_err(|_| PublicError::Unavailable)
     }
 
-    async fn download(&self, release: &PublicRelease) -> Result<Vec<u8>, PublicError> {
-        let url = &release.installer;
+    fn asset(&self, tag: &str, file: &str) -> Result<Url, PublicError> {
+        self.url(&format!("{REPO_PATH}/releases/download/{tag}/{file}"))
+    }
+
+    async fn download(&self, url: &Url, max_bytes: u64) -> Result<Vec<u8>, PublicError> {
         let response = crate::tls::http_client_builder()
             .https_only(url.scheme() == "https")
             .timeout(Duration::from_secs(60))
@@ -329,20 +412,13 @@ impl PublicReleases {
             .header(ACCEPT, "application/octet-stream")
             .send()
             .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Err(PublicError::Missing);
+        }
         if !status(&response)?.is_success() {
             return Err(PublicError::Unavailable);
         }
-        let script = read_download(
-            response,
-            url.as_str(),
-            MAX_INSTALLER_BYTES,
-            CtError::Transport,
-        )
-        .await?;
-        if script.is_empty() || (cfg!(unix) && !script.starts_with(b"#!")) {
-            return Err(PublicError::Unavailable);
-        }
-        Ok(script)
+        Ok(read_download(response, url.as_str(), max_bytes, CtError::Transport).await?)
     }
 }
 

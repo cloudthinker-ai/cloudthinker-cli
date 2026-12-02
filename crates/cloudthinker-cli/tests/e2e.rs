@@ -11,6 +11,8 @@
     reason = "integration-test helpers live outside #[test] fns, where allow-*-in-tests does not reach"
 )]
 
+mod support;
+
 // This integration target links the whole crate's dependency set but only needs
 // a few; silence `unused_crate_dependencies` for the bin-only deps.
 use axoupdater as _;
@@ -2490,11 +2492,23 @@ fn chat_ls_json_and_empty_list_exit_zero() {
 /// release-asset prefix the installer looks for.
 const UPDATE_APP: &str = "cloudthinker-cli";
 
+fn installer_path(tag: &str) -> String {
+    format!("{PUBLIC_RELEASE_PATH}/download/{tag}/{UPDATE_APP}-installer.sh")
+}
+
+fn installer_signature(tag: &str, script: &str) -> String {
+    support::release_signature::sign(
+        script.as_bytes(),
+        &format!("cloudthinker-release {tag} {UPDATE_APP}-installer.sh"),
+    )
+}
+
 /// Release JSON for one GitHub API release object, with the installer asset
 /// pointing back at the mock server.
 fn release_object(mock_base: &str, tag: &str, prerelease: bool) -> String {
+    let installer = installer_path(tag);
     format!(
-        r#"{{"tag_name":"{tag}","name":"{tag}","url":"{mock_base}/releases/{tag}","assets":[{{"name":"{UPDATE_APP}-installer.sh","url":"{mock_base}/installer.sh","browser_download_url":"{mock_base}/installer.sh"}}],"prerelease":{prerelease}}}"#
+        r#"{{"tag_name":"{tag}","name":"{tag}","url":"{mock_base}/releases/{tag}","assets":[{{"name":"{UPDATE_APP}-installer.sh","url":"{mock_base}{installer}","browser_download_url":"{mock_base}{installer}"}},{{"name":"{UPDATE_APP}-installer.sh.minisig","url":"{mock_base}{installer}.minisig","browser_download_url":"{mock_base}{installer}.minisig"}}],"prerelease":{prerelease}}}"#
     )
 }
 
@@ -2553,55 +2567,135 @@ struct MockReleases {
     listener: Option<TcpListener>,
 }
 
+struct ReleaseInstaller {
+    tag: String,
+    prerelease: bool,
+    installer_path: String,
+    signature_path: String,
+    script: String,
+    signature: Option<String>,
+}
+
+impl ReleaseInstaller {
+    fn new(tag: &str, prerelease: bool, script: String, signature: Option<String>) -> Self {
+        let installer_path = installer_path(tag);
+        let signature_path = format!("{installer_path}.minisig");
+        Self {
+            tag: tag.to_owned(),
+            prerelease,
+            installer_path,
+            signature_path,
+            script,
+            signature,
+        }
+    }
+
+    fn signed(tag: &str, prerelease: bool, script: String) -> Self {
+        let signature = installer_signature(tag, &script);
+        Self::new(tag, prerelease, script, Some(signature))
+    }
+}
+
+const ADVISORY_PATH: &str =
+    "/cloudthinker-ai/cloudthinker-cli/releases/download/advisories/revoked.json";
+const ADVISORY_SIGNATURE_PATH: &str =
+    "/cloudthinker-ai/cloudthinker-cli/releases/download/advisories/revoked.json.minisig";
+const ADVISORY_REASON: &str = "This release has a startup issue.";
+
+struct SignedAdvisory {
+    body: String,
+    signature: String,
+}
+
+impl SignedAdvisory {
+    fn new(issued_at: u64, withdrawn: Option<(&str, &str)>) -> Self {
+        let versions = withdrawn.map_or_else(
+            || "{}".into(),
+            |(version, safe)| {
+                format!(
+                    r#"{{"{version}":{{"safe_version":"{safe}","reason":"{ADVISORY_REASON}"}}}}"#
+                )
+            },
+        );
+        let body = format!(r#"{{"issued_at":{issued_at},"versions":{versions}}}"#);
+        let signature = support::release_signature::sign(
+            body.as_bytes(),
+            "cloudthinker-advisories revoked.json",
+        );
+        Self { body, signature }
+    }
+}
+
 impl MockReleases {
     /// One stable release, no prerelease: the release list and
     /// `releases/latest` both resolve to it, so either update strategy sees
     /// the same single release.
     fn start(tag: &str, installer_script: String) -> Self {
-        let mock = MockReleases::bind();
-        let release_body = release_body(&mock.base_url, tag);
-        let list_body = releases_list_body(&mock.base_url, &[(tag, false)]);
-        mock.serve(move |path| {
-            if path.contains("/releases/latest") {
-                (
-                    "200 OK".to_string(),
-                    release_body.clone(),
-                    "application/json",
-                )
-            } else if path.contains("/api/v3/repos/") {
-                ("200 OK".to_string(), list_body.clone(), "application/json")
-            } else if path.contains("/installer.sh") {
-                ("200 OK".to_string(), installer_script.clone(), "text/plain")
-            } else {
-                ("404 Not Found".to_string(), String::new(), "text/plain")
-            }
-        })
+        let assets = [ReleaseInstaller::signed(tag, false, installer_script)];
+        Self::start_with_assets(assets, None)
     }
 
-    /// Both release tracks on one server: `releases/latest` serves the stable
-    /// object while the list serves stable plus prerelease, so the stable and
-    /// dev channels resolve against realistic GitHub responses.
     fn start_two(stable_tag: &str, prerelease_tag: &str, installer_script: String) -> Self {
+        let assets = [
+            ReleaseInstaller::signed(stable_tag, false, installer_script.clone()),
+            ReleaseInstaller::signed(prerelease_tag, true, installer_script),
+        ];
+        Self::start_with_assets(assets, None)
+    }
+
+    fn start_with_assets<const N: usize>(
+        assets: [ReleaseInstaller; N],
+        advisory: Option<SignedAdvisory>,
+    ) -> Self {
         let mock = MockReleases::bind();
-        let stable_body = release_object(&mock.base_url, stable_tag, false);
-        let list_body = releases_list_body(
-            &mock.base_url,
-            &[(stable_tag, false), (prerelease_tag, true)],
-        );
-        mock.serve(move |path| {
-            if path.contains("/releases/latest") {
-                (
-                    "200 OK".to_string(),
-                    stable_body.clone(),
-                    "application/json",
-                )
-            } else if path.contains("/api/v3/repos/") {
-                ("200 OK".to_string(), list_body.clone(), "application/json")
-            } else if path.contains("/installer.sh") {
-                ("200 OK".to_string(), installer_script.clone(), "text/plain")
-            } else {
-                ("404 Not Found".to_string(), String::new(), "text/plain")
+        let stable = assets.iter().find(|asset| !asset.prerelease).unwrap();
+        let stable_body = release_body(&mock.base_url, &stable.tag);
+        let tags = assets
+            .each_ref()
+            .map(|asset| (asset.tag.as_str(), asset.prerelease));
+        let list_body = releases_list_body(&mock.base_url, &tags);
+        let release_objects = assets.each_ref().map(|asset| {
+            let route = format!("/releases/tags/{}", asset.tag);
+            let body = release_object(&mock.base_url, &asset.tag, asset.prerelease);
+            (route, body)
+        });
+        mock.serve(move |request| {
+            let path = request.split_whitespace().nth(1).unwrap_or_default();
+            if path == ADVISORY_PATH
+                && let Some(advisory) = &advisory
+            {
+                return ("200 OK".into(), advisory.body.clone(), "application/json");
             }
+            if path == ADVISORY_SIGNATURE_PATH
+                && let Some(advisory) = &advisory
+            {
+                return ("200 OK".into(), advisory.signature.clone(), "text/plain");
+            }
+            if path.starts_with("/api/v3/repos/") {
+                if path.ends_with("/releases/latest") {
+                    return ("200 OK".into(), stable_body.clone(), "application/json");
+                }
+                if let Some((_, body)) = release_objects
+                    .iter()
+                    .find(|(route, _)| path.ends_with(route))
+                {
+                    return ("200 OK".into(), body.clone(), "application/json");
+                }
+                if path.ends_with("/releases") {
+                    return ("200 OK".into(), list_body.clone(), "application/json");
+                }
+            }
+            for asset in &assets {
+                if path == asset.installer_path {
+                    return ("200 OK".into(), asset.script.clone(), "text/plain");
+                }
+                if path == asset.signature_path
+                    && let Some(signature) = &asset.signature
+                {
+                    return ("200 OK".into(), signature.clone(), "text/plain");
+                }
+            }
+            ("404 Not Found".into(), String::new(), "text/plain")
         })
     }
 
@@ -2670,6 +2764,7 @@ fn update_cli_at(receipt_dir: &std::path::Path, release_base: &str, marker: &str
     cmd.env("AXOUPDATER_CONFIG_PATH", receipt_dir)
         .env("CLOUDTHINKER_CLI_INSTALLER_GHE_BASE_URL", release_base)
         .env("CT_UPDATE_TEST_MARKER", marker)
+        .env("CLOUDTHINKER_CLI_NO_REPORTS", "1")
         .env("HOME", fresh_home("update"))
         .env_remove("CLOUDTHINKER_URL")
         .env_remove("NO_COLOR");
@@ -2705,6 +2800,26 @@ async fn limit_release_api(server: &wiremock::MockServer, status: u16, requests:
 }
 
 #[cfg(unix)]
+async fn mount_signed_installer(server: &wiremock::MockServer, tag: &str) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let asset = ReleaseInstaller::signed(tag, false, marker_installer_script());
+    Mock::given(method("GET"))
+        .and(path(asset.installer_path))
+        .respond_with(ResponseTemplate::new(200).set_body_string(asset.script))
+        .expect(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(asset.signature_path))
+        .respond_with(ResponseTemplate::new(200).set_body_string(asset.signature.unwrap()))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn ca_up_19_the_installer_link_works_when_the_release_api_is_limited() {
     use wiremock::matchers::{method, path};
@@ -2712,7 +2827,7 @@ async fn ca_up_19_the_installer_link_works_when_the_release_api_is_limited() {
 
     let server = MockServer::start().await;
     limit_release_api(&server, 403, 0).await;
-    let installer = format!("{PUBLIC_RELEASE_PATH}/download/v0.2.0/{UPDATE_APP}-installer.sh");
+    let installer = format!("{PUBLIC_RELEASE_PATH}/download/v0.13.10/{UPDATE_APP}-installer.sh");
     Mock::given(method("HEAD"))
         .and(path(format!(
             "{PUBLIC_RELEASE_PATH}/latest/download/{UPDATE_APP}-installer.sh"
@@ -2721,22 +2836,17 @@ async fn ca_up_19_the_installer_link_works_when_the_release_api_is_limited() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path(installer))
-        .respond_with(ResponseTemplate::new(200).set_body_string(marker_installer_script()))
-        .expect(1)
-        .mount(&server)
-        .await;
+    mount_signed_installer(&server, "v0.13.10").await;
 
     let temp = tempfile::tempdir().unwrap();
     let marker = temp.path().join("installed");
-    let receipt_dir = write_receipt("up19", "0.1.0", &real_install_prefix());
+    let receipt_dir = write_receipt("up19", "0.13.9", &real_install_prefix());
     update_cli_at(&receipt_dir, &server.uri(), marker.to_str().unwrap())
         .env("GITHUB_TOKEN", "fixture-token")
         .args(["update", "--json"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("0.2.0"));
+        .stdout(predicates::str::contains("0.13.10"));
     assert!(marker.is_file());
     for request in server.received_requests().await.unwrap() {
         assert!(!request.headers.contains_key("authorization"));
@@ -2748,7 +2858,7 @@ async fn ca_up_20_rate_limits_show_one_recovery_command() {
     for status in [403, 429] {
         let server = wiremock::MockServer::start().await;
         limit_release_api(&server, status, 2).await;
-        let receipt_dir = write_receipt("up20", "0.1.0", &real_install_prefix());
+        let receipt_dir = write_receipt("up20", "0.13.9", &real_install_prefix());
         let result = update_cli_at(&receipt_dir, &server.uri(), "")
             .args(["update", "--json"])
             .assert()
@@ -2795,12 +2905,7 @@ async fn ca_up_21_startup_and_update_find_the_same_prerelease_without_the_api() 
         .expect(2)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path(installer))
-        .respond_with(ResponseTemplate::new(200).set_body_string(marker_installer_script()))
-        .expect(1)
-        .mount(&server)
-        .await;
+    mount_signed_installer(&server, &format!("v{version}")).await;
 
     let receipt_dir = write_receipt("up21", RUNNING_VERSION, &real_install_prefix());
     let home = tempfile::tempdir().unwrap();
@@ -2828,20 +2933,407 @@ async fn ca_up_21_startup_and_update_find_the_same_prerelease_without_the_api() 
     assert!(marker.is_file());
 }
 
+#[test]
+fn ca_up_22_invalid_signatures_refuse_without_running_the_installer() {
+    let tag = newer_tag();
+    let script = marker_installer_script();
+    let valid_signature = installer_signature(&tag, &script);
+    let other_key = support::release_signature::sign_with_other_key(
+        script.as_bytes(),
+        &format!("cloudthinker-release {tag} {UPDATE_APP}-installer.sh"),
+    );
+    let other_version = installer_signature(&format!("{tag}-dev.1"), &script);
+    let cases = [
+        ("missing", script.clone(), None),
+        ("malformed", script.clone(), Some("not a signature".into())),
+        ("wrong-key", script.clone(), Some(other_key)),
+        ("wrong-version", script.clone(), Some(other_version)),
+        (
+            "tampered",
+            format!("{script}echo tampered\n"),
+            Some(valid_signature),
+        ),
+    ];
+
+    for (case, script, signature) in cases {
+        let home = tempfile::tempdir().unwrap();
+        let marker = home.path().join("installed");
+        let asset = ReleaseInstaller::new(&tag, false, script, signature);
+        let releases = MockReleases::start_with_assets([asset], None);
+        let receipt = write_receipt(case, RUNNING_VERSION, &real_install_prefix());
+        let result = update_cli(&receipt, &releases, marker.to_str().unwrap())
+            .args(["update", "--json"])
+            .assert()
+            .code(1)
+            .stdout("");
+        let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+        let visible_errors: Vec<_> = stderr
+            .lines()
+            .filter(|line| !line.contains("environment variable"))
+            .collect();
+        assert_eq!(
+            visible_errors,
+            [
+                "error: Could not verify this CloudThinker installer. Try again or pick a signed release."
+            ],
+            "{case}",
+        );
+        assert!(!marker.exists(), "{case}");
+    }
+}
+
+#[test]
+fn ca_up_23_only_an_explicit_version_can_install_an_unsigned_legacy_release() {
+    let home = tempfile::tempdir().unwrap();
+    let marker = home.path().join("installed");
+    let marker = marker.to_str().unwrap();
+    let asset = ReleaseInstaller::new("v0.13.8", false, marker_installer_script(), None);
+    let releases = MockReleases::start_with_assets([asset], None);
+    let receipt = write_receipt("legacy", "0.13.7", &real_install_prefix());
+
+    update_cli(&receipt, &releases, marker)
+        .args(["update", "--json"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(predicates::str::contains(
+            "Could not verify this CloudThinker installer.",
+        ));
+    assert!(!std::path::Path::new(marker).exists());
+
+    let result = update_cli(&receipt, &releases, marker)
+        .args(["update", "--version", "0.13.8", "--json"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(r#""new_version": "0.13.8""#));
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+    let visible_warnings: Vec<_> = stderr
+        .lines()
+        .filter(|line| !line.contains("environment variable"))
+        .collect();
+    assert_eq!(visible_warnings.len(), 1, "{stderr}");
+    assert!(visible_warnings[0].contains("This older CloudThinker release is unsigned."));
+    assert!(std::path::Path::new(marker).is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn ca_up_24_a_withdrawn_release_is_reported_and_update_installs_the_safe_downgrade() {
+    let safe = "0.13.8";
+    let notice = withdrawal_notice(safe);
+    let safe_asset =
+        ReleaseInstaller::signed(&format!("v{safe}"), false, marker_installer_script());
+    let advisory = SignedAdvisory::new(now_unix(), Some((RUNNING_VERSION, safe)));
+    let releases = MockReleases::start_with_assets([safe_asset], Some(advisory));
+    let receipt = write_receipt("withdrawn", RUNNING_VERSION, &real_install_prefix());
+    let home = tempfile::tempdir().unwrap();
+    let marker = home.path().join("installed");
+    let api = MockApi::start(WHOAMI_BODY.into());
+
+    let first = agent_on_a_tty(&api, &releases, &receipt, home.path());
+    let second = agent_on_a_tty(&api, &releases, &receipt, home.path());
+    assert!(first.contains("argv: "), "{first}");
+    assert!(second.contains("argv: "), "{second}");
+    assert_eq!(second.matches(&notice).count(), 1, "{second}");
+
+    update_cli(&receipt, &releases, marker.to_str().unwrap())
+        .env("HOME", home.path())
+        .arg("update")
+        .assert()
+        .success()
+        .stdout(format!(
+            "Updated cloudthinker from {RUNNING_VERSION} to {safe}\n"
+        ));
+    assert!(marker.is_file());
+}
+
+fn withdrawal_notice(safe: &str) -> String {
+    format!(
+        "CloudThinker {RUNNING_VERSION} was withdrawn. {ADVISORY_REASON} Run cloudthinker update to install {safe}."
+    )
+}
+
+#[tokio::test]
+async fn ca_up_25_doctor_keeps_the_signed_advisory_after_a_replay_or_tampering() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let safe = "0.13.8";
+    let issued_at = 4_102_444_800;
+    let current = SignedAdvisory::new(issued_at, Some((RUNNING_VERSION, safe)));
+    let stale = SignedAdvisory::new(issued_at - 1, None);
+    let tampered = SignedAdvisory {
+        body: format!(r#"{{"issued_at":{},"versions":{{}}}}"#, issued_at + 1),
+        signature: stale.signature.clone(),
+    };
+    let current_server = MockServer::start().await;
+    let stale_server = MockServer::start().await;
+    let tampered_server = MockServer::start().await;
+    let receipt = write_receipt("stale-advisory", RUNNING_VERSION, &real_install_prefix());
+    let api = RoutedApi::start(doctor_routes(&[], &[]));
+    let home = doctor_home();
+
+    for (server, advisory, requests) in [
+        (&current_server, current, 2),
+        (&stale_server, stale, 1),
+        (&tampered_server, tampered, 1),
+    ] {
+        for (asset_path, body) in [
+            (ADVISORY_PATH, advisory.body),
+            (ADVISORY_SIGNATURE_PATH, advisory.signature),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(asset_path))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body))
+                .expect(requests)
+                .mount(server)
+                .await;
+        }
+        if requests == 2 {
+            update_cli_at(&receipt, &server.uri(), "")
+                .env("HOME", home.path())
+                .arg("update")
+                .assert()
+                .failure()
+                .stderr(predicates::str::contains(withdrawal_notice(safe)));
+        }
+        let (_, report, _) = doctor_json(
+            doctor_cli(&api.base_url, home.path())
+                .env("AXOUPDATER_CONFIG_PATH", &receipt)
+                .env("CLOUDTHINKER_CLI_INSTALLER_GHE_BASE_URL", server.uri())
+                .args(["doctor", "--json"]),
+        );
+        let release = top_check(&report, "release");
+        assert_eq!(release["status"], "warn", "{release}");
+        assert_eq!(release["summary"], withdrawal_notice(safe), "{release}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ca_up_26_an_unresponsive_advisory_server_does_not_hold_the_agent_start() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(ADVISORY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(12)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let receipt = write_receipt("advisory-offline", RUNNING_VERSION, &real_install_prefix());
+    let api = MockApi::start(WHOAMI_BODY.into());
+    let started = std::time::Instant::now();
+    assert_silent_advisory_start("timeout", &api, &server.uri(), &receipt);
+    assert!(started.elapsed() < Duration::from_secs(6));
+}
+
+#[cfg(unix)]
+#[test]
+fn ca_up_27_the_startup_offer_refuses_an_unsigned_installer() {
+    let api = MockApi::start(WHOAMI_BODY.into());
+    let tag = newer_tag();
+    let (binary, receipt) = installed_copy("up27");
+    let installer = ReleaseInstaller::new(&tag, false, replacing_installer_script(&binary), None);
+    let releases = MockReleases::start_with_assets([installer], None);
+    let home = tempfile::tempdir().unwrap();
+    seed_cache(home.path(), tag.trim_start_matches('v'), now_unix());
+
+    let output = binary_on_a_tty(
+        &binary,
+        &["agent", "--", "--resume"],
+        b"y\n",
+        &api,
+        &releases.base_url,
+        &receipt,
+        home.path(),
+    );
+
+    assert_eq!(
+        output
+            .matches("Could not verify this CloudThinker installer.")
+            .count(),
+        1,
+        "{output}",
+    );
+    assert!(output.contains("argv: --resume"), "{output}");
+    assert!(!output.contains("reexec argv:"), "{output}");
+    std::fs::remove_dir_all(binary.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn ca_up_28_an_explicit_version_cannot_install_a_modern_unsigned_prerelease() {
+    let home = tempfile::tempdir().unwrap();
+    let marker = home.path().join("installed");
+    let stable = ReleaseInstaller::signed("v0.13.9", false, marker_installer_script());
+    let unsigned = ReleaseInstaller::new("v0.13.9-dev.1", true, marker_installer_script(), None);
+    let releases = MockReleases::start_with_assets([stable, unsigned], None);
+    let receipt = write_receipt("modern-prerelease", "0.13.8", &real_install_prefix());
+
+    update_cli(&receipt, &releases, marker.to_str().unwrap())
+        .args(["update", "--version", "0.13.9-dev.1", "--json"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(predicates::str::contains(
+            "Could not verify this CloudThinker installer.",
+        ));
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ca_up_29_unavailable_or_invalid_advisories_are_silent_at_startup() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let api = MockApi::start(WHOAMI_BODY.into());
+    let receipt = write_receipt("invalid-advisory", RUNNING_VERSION, &real_install_prefix());
+    let signed = SignedAdvisory::new(now_unix(), Some((RUNNING_VERSION, "0.13.8")));
+    let invalid_json = format!("{} invalid", signed.body);
+    let scenarios = [
+        (
+            "blocked",
+            ResponseTemplate::new(403),
+            ResponseTemplate::new(403),
+        ),
+        (
+            "not found",
+            ResponseTemplate::new(404),
+            ResponseTemplate::new(404),
+        ),
+        (
+            "corrupt JSON",
+            ResponseTemplate::new(200).set_body_string(&invalid_json),
+            ResponseTemplate::new(200).set_body_string(support::release_signature::sign(
+                invalid_json.as_bytes(),
+                "cloudthinker-advisories revoked.json",
+            )),
+        ),
+        (
+            "wrong key",
+            ResponseTemplate::new(200).set_body_string(&signed.body),
+            ResponseTemplate::new(200).set_body_string(
+                support::release_signature::sign_with_other_key(
+                    signed.body.as_bytes(),
+                    "cloudthinker-advisories revoked.json",
+                ),
+            ),
+        ),
+        (
+            "bad signature",
+            ResponseTemplate::new(200).set_body_string(&signed.body),
+            ResponseTemplate::new(200).set_body_string("broken signature"),
+        ),
+    ];
+    for (scenario, body, signature) in scenarios {
+        let server = MockServer::start().await;
+        for (asset, response) in [(ADVISORY_PATH, body), (ADVISORY_SIGNATURE_PATH, signature)] {
+            Mock::given(method("GET"))
+                .and(path(asset))
+                .respond_with(response)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        assert_silent_advisory_start(scenario, &api, &server.uri(), &receipt);
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let unavailable = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    assert_silent_advisory_start("connection refused", &api, &unavailable, &receipt);
+}
+
+#[cfg(unix)]
+fn assert_silent_advisory_start(
+    scenario: &str,
+    api: &MockApi,
+    release_base: &str,
+    receipt: &std::path::Path,
+) {
+    let home = tempfile::tempdir().unwrap();
+    let output = binary_on_a_tty(
+        &assert_cmd::cargo::cargo_bin("cloudthinker"),
+        &["agent"],
+        b"n\n",
+        api,
+        release_base,
+        receipt,
+        home.path(),
+    );
+    assert!(output.contains("argv: "), "{scenario}: {output}");
+    assert!(!output.contains("was withdrawn"), "{scenario}: {output}");
+    assert!(
+        !output.to_ascii_lowercase().contains("advisory"),
+        "{scenario}: {output}",
+    );
+}
+
+#[test]
+fn ca_up_30_the_release_verifier_accepts_both_keys_and_all_asset_names() {
+    let version = "0.13.9";
+    let home = tempfile::tempdir().unwrap();
+    let contents = b"release asset\n";
+    for name in [
+        "cloudthinker-cli-installer.sh",
+        "cloudthinker-cli-installer.ps1",
+        "cloudthinker-agent-sha256.sum",
+    ] {
+        let asset = home.path().join(name);
+        let signature = home.path().join(format!("{name}.minisig"));
+        std::fs::write(&asset, contents).unwrap();
+        let comment = format!("cloudthinker-release v{version} {name}");
+
+        verify_release_fixture(version, &asset).failure();
+        std::fs::write(
+            &signature,
+            support::release_signature::sign_with_other_key(contents, &comment),
+        )
+        .unwrap();
+        verify_release_fixture(version, &asset).failure();
+        std::fs::write(
+            &signature,
+            support::release_signature::sign(contents, &comment),
+        )
+        .unwrap();
+        verify_release_fixture(version, &asset).success();
+        verify_release_fixture("0.13.10", &asset).failure();
+        std::fs::write(
+            &signature,
+            support::release_signature::sign_with_next_key(contents, &comment),
+        )
+        .unwrap();
+        verify_release_fixture(version, &asset).success();
+        std::fs::write(&asset, b"changed release asset\n").unwrap();
+        verify_release_fixture(version, &asset).failure();
+    }
+}
+
+fn verify_release_fixture(version: &str, asset: &std::path::Path) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("cloudthinker")
+        .unwrap()
+        .env("HOME", asset.parent().unwrap())
+        .args(["update", "verify", "--version", version])
+        .arg(asset)
+        .assert()
+}
+
 // CA-UP-1: an update is available → the installer runs and the outcome line
 // lands on stdout, exit 0.
 #[test]
 fn ca_up_1_update_available_installs_and_exits_0() {
     let marker = marker_path("up1");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
-    let receipt_dir = write_receipt("up1", "0.1.0", &real_install_prefix());
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
+    let receipt_dir = write_receipt("up1", "0.13.9", &real_install_prefix());
 
     update_cli(&receipt_dir, &releases, &marker)
         .arg("update")
         .assert()
         .success()
-        .stdout("Updated cloudthinker from 0.1.0 to 0.2.0\n")
+        .stdout("Updated cloudthinker from 0.13.9 to 0.13.10\n")
         .stderr(predicates::str::contains(INSTALLER_NOISE).not());
     assert!(
         std::path::Path::new(&marker).exists(),
@@ -2856,10 +3348,10 @@ fn ca_up_1_update_available_installs_and_exits_0() {
 fn ca_up_15_a_failed_install_shows_the_installer_output() {
     let marker = marker_path("up15");
     let releases = MockReleases::start(
-        "v0.2.0",
+        "v0.13.10",
         "#!/bin/sh\necho 'disk is full' >&2\nexit 1\n".to_string(),
     );
-    let receipt_dir = write_receipt("up15", "0.1.0", &real_install_prefix());
+    let receipt_dir = write_receipt("up15", "0.13.9", &real_install_prefix());
 
     update_cli(&receipt_dir, &releases, &marker)
         .arg("update")
@@ -2875,8 +3367,8 @@ fn ca_up_15_a_failed_install_shows_the_installer_output() {
 fn ca_up_2_already_up_to_date_exits_0() {
     let marker = marker_path("up2");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
-    let receipt_dir = write_receipt("up2", "0.2.0", &real_install_prefix());
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
+    let receipt_dir = write_receipt("up2", "0.13.10", &real_install_prefix());
 
     update_cli(&receipt_dir, &releases, &marker)
         .arg("update")
@@ -2896,7 +3388,7 @@ fn ca_up_2_already_up_to_date_exits_0() {
 fn ca_up_3_missing_receipt_refuses_without_stdout() {
     let marker = marker_path("up3");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
     let empty_dir =
         std::env::temp_dir().join(format!("ct-update-receipt-{}-empty", std::process::id()));
     std::fs::create_dir_all(&empty_dir).unwrap();
@@ -2921,8 +3413,8 @@ fn ca_up_3_missing_receipt_refuses_without_stdout() {
 fn ca_up_4_json_update_available_emits_envelope() {
     let marker = marker_path("up4");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
-    let receipt_dir = write_receipt("up4", "0.1.0", &real_install_prefix());
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
+    let receipt_dir = write_receipt("up4", "0.13.9", &real_install_prefix());
 
     let assert = update_cli(&receipt_dir, &releases, &marker)
         .args(["update", "--json"])
@@ -2932,8 +3424,8 @@ fn ca_up_4_json_update_available_emits_envelope() {
     let envelope: serde_json::Value =
         serde_json::from_slice(&stdout).expect("stdout must be one JSON envelope");
     assert_eq!(envelope["updated"], true);
-    assert_eq!(envelope["old_version"], "0.1.0");
-    assert_eq!(envelope["new_version"], "0.2.0");
+    assert_eq!(envelope["old_version"], "0.13.9");
+    assert_eq!(envelope["new_version"], "0.13.10");
     assert!(
         std::path::Path::new(&marker).exists(),
         "installer must have run"
@@ -2946,8 +3438,8 @@ fn ca_up_4_json_update_available_emits_envelope() {
 fn ca_up_5_json_up_to_date_emits_envelope() {
     let marker = marker_path("up5");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
-    let receipt_dir = write_receipt("up5", "0.2.0", &real_install_prefix());
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
+    let receipt_dir = write_receipt("up5", "0.13.10", &real_install_prefix());
 
     let assert = update_cli(&receipt_dir, &releases, &marker)
         .args(["update", "--json"])
@@ -2968,14 +3460,14 @@ fn ca_up_5_json_up_to_date_emits_envelope() {
 fn ca_up_6_force_reinstalls_when_up_to_date() {
     let marker = marker_path("up6");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
-    let receipt_dir = write_receipt("up6", "0.2.0", &real_install_prefix());
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
+    let receipt_dir = write_receipt("up6", "0.13.10", &real_install_prefix());
 
     update_cli(&receipt_dir, &releases, &marker)
         .args(["update", "--force"])
         .assert()
         .success()
-        .stdout("Updated cloudthinker from 0.2.0 to 0.2.0\n");
+        .stdout("Updated cloudthinker from 0.13.10 to 0.13.10\n");
     assert!(
         std::path::Path::new(&marker).exists(),
         "installer must have run"
@@ -2989,8 +3481,8 @@ fn ca_up_6_force_reinstalls_when_up_to_date() {
 fn ca_up_7_exe_mismatch_refuses() {
     let marker = marker_path("up7");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
-    let receipt_dir = write_receipt("up7", "0.1.0", "/nonexistent/install/prefix");
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
+    let receipt_dir = write_receipt("up7", "0.13.9", "/nonexistent/install/prefix");
 
     update_cli(&receipt_dir, &releases, &marker)
         .arg("update")
@@ -3011,8 +3503,8 @@ fn ca_up_7_exe_mismatch_refuses() {
 fn ca_up_8_env_overrides_warn_on_stderr() {
     let marker = marker_path("up8");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start("v0.2.0", marker_installer_script());
-    let receipt_dir = write_receipt("up8", "0.2.0", &real_install_prefix());
+    let releases = MockReleases::start("v0.13.10", marker_installer_script());
+    let receipt_dir = write_receipt("up8", "0.13.10", &real_install_prefix());
 
     update_cli(&receipt_dir, &releases, &marker)
         .arg("update")
@@ -3624,15 +4116,20 @@ fn ca_up_18_a_skipped_version_stays_quiet_until_a_newer_one_ships() {
 fn ca_up_12_prod_origin_skips_a_newer_prerelease() {
     let marker = marker_path("up12");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start_two("v0.2.0", "v0.3.0-dev.1", marker_installer_script());
-    let receipt_dir = write_receipt("up12", "0.1.0", &real_install_prefix());
+    let releases = MockReleases::start_two("v0.13.10", "v0.13.11-dev.1", marker_installer_script());
+    let receipt_dir = write_receipt("up12", "0.13.9", &real_install_prefix());
 
-    update_cli(&receipt_dir, &releases, &marker)
-        .env("CLOUDTHINKER_URL", "https://app.cloudthinker.io")
-        .arg("update")
-        .assert()
-        .success()
-        .stdout("Updated cloudthinker from 0.1.0 to 0.2.0\n");
+    for url in [
+        "https://app.cloudthinker.io",
+        "https://cloudthinker.example.com",
+    ] {
+        update_cli(&receipt_dir, &releases, &marker)
+            .env("CLOUDTHINKER_URL", url)
+            .arg("update")
+            .assert()
+            .success()
+            .stdout("Updated cloudthinker from 0.13.9 to 0.13.10\n");
+    }
     let _ = std::fs::remove_file(&marker);
 }
 
@@ -3642,15 +4139,23 @@ fn ca_up_12_prod_origin_skips_a_newer_prerelease() {
 fn ca_up_13_dev_origin_follows_the_prerelease() {
     let marker = marker_path("up13");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start_two("v0.2.0", "v0.3.0-dev.1", marker_installer_script());
-    let receipt_dir = write_receipt("up13", "0.1.0", &real_install_prefix());
+    let releases = MockReleases::start_two("v0.13.10", "v0.13.11-dev.1", marker_installer_script());
+    let receipt_dir = write_receipt("up13", "0.13.9", &real_install_prefix());
 
-    update_cli(&receipt_dir, &releases, &marker)
-        .env("CLOUDTHINKER_URL", "https://dev.cloudthinker.io")
-        .arg("update")
-        .assert()
-        .success()
-        .stdout("Updated cloudthinker from 0.1.0 to 0.3.0-dev.1\n");
+    for url in [
+        "https://dev.cloudthinker.io",
+        "https://staging.cloudthinker.io",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://[::1]:8080",
+    ] {
+        update_cli(&receipt_dir, &releases, &marker)
+            .env("CLOUDTHINKER_URL", url)
+            .arg("update")
+            .assert()
+            .success()
+            .stdout("Updated cloudthinker from 0.13.9 to 0.13.11-dev.1\n");
+    }
     assert!(
         std::path::Path::new(&marker).exists(),
         "the dev-channel installer must have run"
@@ -3664,15 +4169,15 @@ fn ca_up_13_dev_origin_follows_the_prerelease() {
 fn ca_up_14_promotion_pulls_a_dev_user_up_to_stable() {
     let marker = marker_path("up14");
     let _ = std::fs::remove_file(&marker);
-    let releases = MockReleases::start_two("v0.3.0", "v0.3.0-dev.1", marker_installer_script());
-    let receipt_dir = write_receipt("up14", "0.3.0-dev.1", &real_install_prefix());
+    let releases = MockReleases::start_two("v0.13.11", "v0.13.11-dev.1", marker_installer_script());
+    let receipt_dir = write_receipt("up14", "0.13.11-dev.1", &real_install_prefix());
 
     update_cli(&receipt_dir, &releases, &marker)
         .env("CLOUDTHINKER_URL", "https://dev.cloudthinker.io")
         .arg("update")
         .assert()
         .success()
-        .stdout("Updated cloudthinker from 0.3.0-dev.1 to 0.3.0\n");
+        .stdout("Updated cloudthinker from 0.13.11-dev.1 to 0.13.11\n");
     let _ = std::fs::remove_file(&marker);
 }
 
@@ -7037,6 +7542,10 @@ fn doctor_cli(base_url: &str, home: &std::path::Path) -> Command {
         .env("XDG_CONFIG_HOME", home)
         .env("CLOUDTHINKER_CONFIG_DIR", home.join("config"))
         .env("AXOUPDATER_CONFIG_PATH", home.join("receipt"))
+        .env(
+            "CLOUDTHINKER_CLI_INSTALLER_GHE_BASE_URL",
+            "http://127.0.0.1:1",
+        )
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
         .env("TERM", "xterm-kitty")
         .env_remove("TERM_PROGRAM")

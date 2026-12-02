@@ -3,6 +3,8 @@ use cloudthinker_client::{
     fetch_host_release, linux_targets, release_base,
 };
 
+use crate::commands::agent::AGENT_VERSION;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES_DIR: &str = "$HOME/.cloudthinker/releases";
 
@@ -62,7 +64,7 @@ fn glibc_version(word: &str) -> Option<(u32, u32)> {
 
 pub async fn release_for(probe: &Probe) -> CtResult<Vec<ReleaseFile>> {
     let targets = linux_targets(&probe.arch, probe.libc)?;
-    fetch_host_release(&release_base()?, VERSION, targets).await
+    fetch_host_release(&release_base()?, VERSION, AGENT_VERSION, targets).await
 }
 
 pub fn payload(files: &[ReleaseFile]) -> CtResult<Vec<u8>> {
@@ -72,8 +74,14 @@ pub fn payload(files: &[ReleaseFile]) -> CtResult<Vec<u8>> {
         header.set_size(file.bytes.len() as u64);
         header.set_mode(file.mode);
         header.set_cksum();
+        let version = if file.name == CLI_BINARY_NAME {
+            VERSION
+        } else {
+            AGENT_VERSION
+        };
+        let path = format!("v{version}/{}", file.name);
         builder
-            .append_data(&mut header, &file.name, file.bytes.as_slice())
+            .append_data(&mut header, path, file.bytes.as_slice())
             .map_err(|error| {
                 CtError::Transport(format!("could not pack {}: {error}", file.name))
             })?;
@@ -85,16 +93,17 @@ pub fn payload(files: &[ReleaseFile]) -> CtResult<Vec<u8>> {
 
 pub fn install_script() -> String {
     format!(
-        "set -e; r=\"{RELEASES_DIR}/v{VERSION}\"; mkdir -p \"$r\"; cd \"$r\"; tar -xf -; \
+        "set -e; r=\"{RELEASES_DIR}\"; mkdir -p \"$r\"; cd \"$r\"; tar -xf -; \
 d=$(command -v {CLI_BINARY_NAME} 2>/dev/null || true); \
 if [ -z \"$d\" ] || [ ! -w \"$d\" ]; then d=\"$HOME/.local/bin/{CLI_BINARY_NAME}\"; fi; \
-mkdir -p \"$(dirname \"$d\")\"; mv -f {CLI_BINARY_NAME} \"$d\"; \"$d\" --version"
+mkdir -p \"$(dirname \"$d\")\"; mv -f \"v{VERSION}/{CLI_BINARY_NAME}\" \"$d\"; \"$d\" --version"
     )
 }
 
 pub fn release_env() -> String {
     format!(
         "v=$(\"$b\" --version 2>/dev/null); v=${{v##* }}; r=\"{RELEASES_DIR}\"; \
+if [ \"$v\" = {VERSION} ]; then v=\"{AGENT_VERSION}\"; fi; \
 if [ -f \"$r/v$v/cloudthinker-agent-sha256.sum\" ]; then export {RELEASE_URL_ENV_VAR}=\"$r\"; fi"
     )
 }

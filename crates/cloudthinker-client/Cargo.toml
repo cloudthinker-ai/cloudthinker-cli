@@ -9,10 +9,14 @@ description = "Wire + auth layer for the CloudThinker CLI: the only hand-written
 [lints]
 workspace = true
 
+[features]
+test-release-signatures = []
+
 [dependencies]
 cloudthinker-api.workspace = true
 cloudthinker-spec.workspace = true
 axoupdater = "0.10"
+minisign-verify = "=0.3.0"
 reqwest.workspace = true
 tokio.workspace = true
 serde.workspace = true
@@ -50,5 +54,7 @@ rustix = { version = "1", features = ["process", "fs"] }
 self-replace = "1.5"
 
 [dev-dependencies]
+blake2 = "=0.10.6"
+ring = "=0.17.14"
 wiremock = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "test-util"] }

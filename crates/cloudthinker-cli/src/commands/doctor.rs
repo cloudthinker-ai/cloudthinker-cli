@@ -8,6 +8,7 @@ use cloudthinker_client::{
     any_agent_installed, cli_config_path, config_dir, diagnose, installed_agent_binary,
 };
 
+use super::agent::AGENT_VERSION;
 use super::update::{self, ReleaseLookup};
 use crate::engine::confirm::{self, Consent};
 use crate::engine::exit::{self, ExitCode};
@@ -177,13 +178,13 @@ fn agent_check() -> ServerCheck {
             "Home folder not found",
         );
     };
-    if installed_agent_binary(&root, CLI_VERSION).is_some() {
+    if installed_agent_binary(&root, AGENT_VERSION).is_some() {
         return local(
             Area::Agent,
             "agent",
             "Agent",
             Status::Pass,
-            format!("Version {CLI_VERSION} installed"),
+            format!("Version {AGENT_VERSION} installed"),
         );
     }
     let summary = if any_agent_installed(&root) {
@@ -207,7 +208,25 @@ async fn release_check(runner: &Runner, base_url: &str) -> ServerCheck {
             summary,
         )
     };
-    match runner.request(update::lookup_latest(channel)).await {
+    let release = runner
+        .request(async {
+            tokio::join!(
+                update::lookup_latest(channel),
+                cloudthinker_client::release_advisory::Advisories::inspect(),
+            )
+        })
+        .await;
+    let advisories = match &release {
+        Ok((_, advisories)) => update::withdrawal_message(advisories),
+        Err(_) => {
+            update::withdrawal_message(&cloudthinker_client::release_advisory::Advisories::cached())
+        }
+    };
+    if let Some(message) = advisories {
+        return local(Area::Install, "release", "Release", Status::Warn, message)
+            .fix(Fix::Run("cloudthinker update".into()));
+    }
+    match release.map(|(latest, _)| latest) {
         Ok(ReleaseLookup::Latest(Some(latest))) if update::is_newer(&latest) => local(
             Area::Install,
             "release",
@@ -394,7 +413,7 @@ fn skills_check(home: Option<&Path>, cwd: Option<&Path>) -> ServerCheck {
         });
     let built_in = agent_bin_root()
         .ok()
-        .and_then(|root| installed_agent_binary(&root, CLI_VERSION))
+        .and_then(|root| installed_agent_binary(&root, AGENT_VERSION))
         .and_then(|binary| {
             binary
                 .parent()

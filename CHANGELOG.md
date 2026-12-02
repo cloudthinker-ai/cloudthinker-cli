@@ -1,3 +1,8 @@
+## [0.13.9]
+
+- Run `cloudthinker update` to install signed releases. Self-hosted servers follow stable releases.
+- If CloudThinker withdraws your CLI version, run `cloudthinker update` to install the safe version shown by the CLI or `cloudthinker doctor`.
+
 ## [0.13.8]
 
 - Use `cloudthinker infra strip-plan` or `cloudthinker infra fetch-plan` to prepare a Terraform plan for Infra without sending state or secrets.

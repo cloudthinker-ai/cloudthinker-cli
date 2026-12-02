@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   echo "usage: smoke_linux.sh <distrib-dir> <image>..." >&2
   echo "Installs the CLI from <distrib-dir> with its shell installer in each image," >&2
-  echo "then installs and starts the agent the CLI picks, against a local stub." >&2
+  echo "then starts the signed agent bundle or stages the build-only bundle against a local stub." >&2
   echo "Each install then talks HTTPS to the stub under a seccomp profile where" >&2
   echo "getrandom returns ENOSYS, as on kernels older than 3.17, and runs network" >&2
   echo "failure drills (407 proxy auth, broken IPv6 first, clock skew)." >&2
@@ -21,6 +21,11 @@ INSTALLER="$DIST/cloudthinker-cli-installer.sh"
 WORK="$(mktemp -d)"
 VERSION="$(sed -n 's/^APP_VERSION="\(.*\)"$/\1/p' "$INSTALLER")"
 [ -n "$VERSION" ] || { echo "no APP_VERSION in $INSTALLER" >&2; exit 2; }
+AGENT_VERSION="${CLOUDTHINKER_HOTBUILD_AGENT_VERSION:-$VERSION}"
+agent_mount=()
+if [ "$AGENT_VERSION" != "$VERSION" ]; then
+  agent_mount=(-v "$DIST:/dist/v$AGENT_VERSION:ro")
+fi
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=smoke-ca \
   -keyout "$WORK/ca.key" -out "$WORK/ca.pem" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -keyout "$WORK/key.pem" -out "$WORK/leaf.csr" 2>/dev/null
@@ -104,9 +109,21 @@ export HOME=/root CI=1 CLOUDTHINKER_CLI_NO_LOGIN=1 CLOUDTHINKER_CLI_NO_MODIFY_PA
 export CLOUDTHINKER_CLI_INSTALL_DIR=/opt/cloudthinker
 export CLOUDTHINKER_CLI_DOWNLOAD_URL="http://127.0.0.1:$PORT"
 export CLOUDTHINKER_URL="http://127.0.0.1:$PORT"
-sh /dist/v*/cloudthinker-cli-installer.sh
+sh "/dist/v$CLI_VERSION/cloudthinker-cli-installer.sh"
 echo "cli: $(/opt/cloudthinker/cloudthinker --version)"
+if [ -n "$SIGNED_RELEASE_TAG" ]; then
+  for file in cloudthinker-cli-installer.sh cloudthinker-cli-installer.ps1 cloudthinker-agent-sha256.sum; do
+    /opt/cloudthinker/cloudthinker update verify --version "${SIGNED_RELEASE_TAG#v}" "/dist/$SIGNED_RELEASE_TAG/$file"
+  done
+fi
 export CLOUDTHINKER_TOKEN=smoke CLOUDTHINKER_NO_UPDATE_CHECK=1 CLOUDTHINKER_RELEASE_URL=/dist
+if [ ! -f "/dist/v$AGENT_VERSION/cloudthinker-agent-sha256.sum.minisig" ]; then
+  libc=gnu
+  if [ -e "/lib/ld-musl-$ARCH.so.1" ]; then libc=musl; fi
+  stage="$(mktemp -d)"
+  tar -xzf "/dist/v$AGENT_VERSION/cloudthinker-agent-$ARCH-unknown-linux-$libc.tar.gz" -C "$stage"
+  export CLOUDTHINKER_AGENT_BIN="$stage/cloudthinker-agent/cloudthinker-agent"
+fi
 agent="$(/opt/cloudthinker/cloudthinker agent --version </dev/null)"
 echo "agent: $agent"
 '
@@ -121,6 +138,7 @@ GNU_ARCHIVE="$DIST/cloudthinker-cli-${ARCH}-unknown-linux-gnu.tar.xz"
 
 failed=0
 tested=0
+signed_verified=0
 drill_image=""
 drill_install=""
 for image in "$@"; do
@@ -179,7 +197,9 @@ for image in "$@"; do
     continue
   fi
 
-  if docker run --rm --platform "$PLATFORM" --network host -e PORT="$PORT" -v "$DIST:/dist/v$VERSION:ro" \
+  if docker run --rm --platform "$PLATFORM" --network host -e PORT="$PORT" -e ARCH="$ARCH" \
+      -e CLI_VERSION="$VERSION" -e AGENT_VERSION="$AGENT_VERSION" -e SIGNED_RELEASE_TAG="${SIGNED_RELEASE_TAG:-}" \
+      -v "$DIST:/dist/v$VERSION:ro" "${agent_mount[@]}" \
       -v "$install:/opt/cloudthinker" "$image" sh -c "$INNER" >"$log" 2>&1 \
     && docker run --rm --platform "$PLATFORM" --network host --security-opt "seccomp=$WORK/no-getrandom.json" \
       -v "$install:/opt/cloudthinker:ro" -v "$WORK/ca.pem:/ca.pem:ro" \
@@ -191,6 +211,7 @@ for image in "$@"; do
         /opt/cloudthinker/cloudthinker whoami
       ' >>"$log" 2>&1; then
     printf 'PASS %-38s %s tls-enosys\n' "$image" "$(grep -E '^(cli|agent):' "$log" | tr '\n' ' ')"
+    signed_verified=1
     if [ -z "$drill_image" ]; then
       drill_image="$image"
       drill_install="$install"
@@ -245,4 +266,8 @@ if [ -n "$drill_image" ]; then
 fi
 
 [ "$tested" -gt 0 ] || { echo "no image was tested" >&2; exit 1; }
+if [ -n "${SIGNED_RELEASE_TAG:-}" ] && [ "$signed_verified" -ne 1 ]; then
+  echo "No installed CLI verified the release signatures." >&2
+  exit 1
+fi
 exit "$failed"

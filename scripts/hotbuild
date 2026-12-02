@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # One-command customer pre-release: build the Linux CLI from the committed tree,
 # package it the way cargo-dist does, write a matching installer, smoke-test it,
-# and publish it as a GitHub pre-release.
+# and publish it as a GitHub pre-release with an unsigned installer. Use the direct install link.
 #
 #   cli/scripts/hotbuild v0.13.7-dev.3 [target...] [--dry-run]
 #
 # Targets default to the four Linux builds; gnu builds link against glibc 2.17.
 # The agent tarballs and the dist installer come from the latest stable release, so
-# the agent matches that release; the installer gets this checkout's patch. Needs cargo-zigbuild, zig, gh, docker and xz.
+# the CLI uses the signed agent from that release; the installer gets this checkout's patch. Needs cargo-zigbuild, zig, gh, docker and xz.
 set -euo pipefail
 
 usage() {
@@ -51,6 +51,16 @@ if [ "$DRY_RUN" = 0 ] && gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
   echo "error: $TAG already exists on $REPO; pick the next number" >&2
   exit 1
 fi
+STABLE="$(gh release view -R "$REPO" --json tagName --jq .tagName)"
+if [[ ! "$STABLE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "The latest stable tag is invalid. Fix the stable release tag and try again." >&2
+  exit 1
+fi
+if [ "$(gh release view "$STABLE" -R "$REPO" --json assets --jq 'any(.assets[]; .name == "cloudthinker-agent-sha256.sum.minisig")')" != true ]; then
+  echo "The stable agent bundle is unsigned. Publish a signed stable release before building a customer test release." >&2
+  exit 1
+fi
+export CLOUDTHINKER_HOTBUILD_AGENT_VERSION="${STABLE#v}"
 
 WORK="$CLI_DIR/target/hotbuild/$TAG"
 OUT="$WORK/dist"
@@ -85,7 +95,6 @@ for target in "${TARGETS[@]}"; do
   (cd "$OUT" && shasum -a 256 -b "$name.tar.xz" > "$name.tar.xz.sha256")
 done
 
-STABLE="$(gh release view -R "$REPO" --json tagName --jq .tagName)"
 echo ">> agent tarballs and installer from $STABLE"
 gh release download "$STABLE" -R "$REPO" -D "$OUT" -p 'cloudthinker-agent-*' -p cloudthinker-cli-installer.sh
 python3 -I - "$OUT" "$STABLE" "$TAG" "$VERSION" "$CLI_DIR/scripts" <<'EOF'
@@ -138,6 +147,6 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 echo ">> publish $TAG (pre-release)"
 gh release create "$TAG" -R "$REPO" --prerelease --title "$TAG" \
-  --notes "Test build for older Linux servers. Install: curl -fsSL https://github.com/$REPO/releases/download/$TAG/cloudthinker-cli-installer.sh | sh" \
+  --notes "This test build is unsigned. Use its install link: curl -fsSL https://github.com/$REPO/releases/download/$TAG/cloudthinker-cli-installer.sh | sh" \
   "$OUT"/*
 echo "curl -fsSL https://github.com/$REPO/releases/download/$TAG/cloudthinker-cli-installer.sh | sh"

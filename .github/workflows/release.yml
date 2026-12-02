@@ -60,10 +60,50 @@ on:
       - main
     tags:
       - '**[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      advisory_action:
+        description: Withdraw a release or clear a withdrawal
+        type: choice
+        options:
+          - revoke
+          - clear
+        required: true
+      version:
+        description: Withdrawn version without the leading v
+        type: string
+        required: true
+      safe_version:
+        description: Signed replacement version without the leading v
+        type: string
+      reason:
+        description: One short line explaining why users should update
+        type: string
 
 jobs:
+  plan-signing:
+    name: Plan / Check signing key
+    if: ${{ github.repository == 'cloudthinker-ai/cloudthinker-cli' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    environment: cli-signing
+    permissions: {}
+    steps:
+      - name: Check for the signing key
+        shell: bash
+        env:
+          CLI_SIGNING_KEY: ${{ secrets.CLI_SIGNING_KEY }}
+        run: |
+          if [ -z "$CLI_SIGNING_KEY" ]; then
+            echo "::error::Add CLI_SIGNING_KEY to the cli-signing environment and rerun this job." >&2
+            exit 1
+          fi
+
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
+    needs: plan-signing
+    if: >-
+      ${{ !cancelled() && github.event_name != 'workflow_dispatch'
+      && (github.ref_type != 'tag' || needs.plan-signing.result == 'success') }}
     runs-on: "ubuntu-22.04"
     # Publishing: `dist host --steps=create` creates the GitHub release draft.
     permissions:
@@ -84,15 +124,24 @@ jobs:
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+        run: |
+          printf 'retry = 5\nretry-all-errors\nretry-delay = 5\n' > "$RUNNER_TEMP/.curlrc"
+          export CURL_HOME="$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
       # sure would be cool if github gave us proper conditionals...
       # so here's a doubly-nested ternary-via-truthiness to try to provide the best possible
       # functionality based on whether this is a pull_request, and whether it's from a fork.
       # (PRs run on the *source* but secrets are usually on the *target* -- that's *good*
       # but also really annoying to build CI around when it needs secrets to work right.)
       - id: plan
+        shell: bash
         run: |
-          dist ${{ (startsWith(github.ref, 'refs/tags/') && format('host --steps=create --tag={0}', github.ref_name)) || 'plan' }} --output-format=json > plan-dist-manifest.json
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            bash scripts/release-signing.sh validate-tag "$GITHUB_REF_NAME"
+            dist host --steps=create --tag="$GITHUB_REF_NAME" --output-format=json > plan-dist-manifest.json
+          else
+            dist plan --output-format=json > plan-dist-manifest.json
+          fi
           echo "dist ran successfully"
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
@@ -157,7 +206,10 @@ jobs:
       - name: Install dist
         if: ${{ runner.os != 'Windows' }}
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+        run: |
+          printf 'retry = 5\nretry-all-errors\nretry-delay = 5\n' > "$RUNNER_TEMP/.curlrc"
+          export CURL_HOME="$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
       - name: Install dist (Windows)
         if: ${{ runner.os == 'Windows' }}
         run: ${{ matrix.install_dist.run }}
@@ -243,7 +295,10 @@ jobs:
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+        run: |
+          printf 'retry = 5\nretry-all-errors\nretry-delay = 5\n' > "$RUNNER_TEMP/.curlrc"
+          export CURL_HOME="$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
       # Get the plan manifest and all local artifacts from the plan and
       # build-local jobs via the Actions cache service (run-scoped keys)
       # instead of artifact storage (APT-1002). The plan restore fails loudly
@@ -343,6 +398,81 @@ jobs:
           key: dist-global-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/distrib
           enableCrossOsArchive: true
+  sign-release:
+    needs:
+      - plan
+      - build-global-artifacts
+    if: ${{ github.repository == 'cloudthinker-ai/cloudthinker-cli' && needs.plan.outputs.publishing == 'true' }}
+    runs-on: ubuntu-24.04
+    environment: cli-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the release tag
+        shell: bash
+        run: git merge-base --is-ancestor HEAD origin/main
+      - name: Install minisign
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q --no-install-recommends minisign=0.11-1
+      - name: Fetch release artifacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: dist-global-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/distrib
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Sign the release assets
+        shell: bash
+        env:
+          CLI_SIGNING_KEY: ${{ secrets.CLI_SIGNING_KEY }}
+        run: bash scripts/release-signing.sh release "$GITHUB_REF_NAME" target/distrib release-signatures
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: release-signatures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-signatures
+          enableCrossOsArchive: true
+
+  publish-advisory:
+    if: >-
+      ${{ github.repository == 'cloudthinker-ai/cloudthinker-cli'
+      && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v') }}
+    concurrency:
+      group: cli-advisories
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    environment: cli-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the advisory tag
+        shell: bash
+        run: |
+          bash scripts/release-signing.sh validate-tag "$GITHUB_REF_NAME"
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Install minisign
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q --no-install-recommends minisign=0.11-1
+      - name: Sign and publish the advisory list
+        shell: bash
+        env:
+          CLI_SIGNING_KEY: ${{ secrets.CLI_SIGNING_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ADVISORY_ACTION: ${{ inputs.advisory_action }}
+          VERSION: ${{ inputs.version }}
+          SAFE_VERSION: ${{ inputs.safe_version }}
+          REASON: ${{ inputs.reason }}
+        run: bash scripts/release-signing.sh advisory "$ADVISORY_ACTION" "$VERSION" "$SAFE_VERSION" "$REASON"
+
   # HAND-MAINTAINED addition: install every Linux build on the distros users
   # run (old glibc back to CentOS 7, Amazon Linux, Alpine) with the real shell
   # installer, prove HTTPS works where getrandom is missing (kernel < 3.17), then
@@ -354,7 +484,10 @@ jobs:
       - plan
       - build-local-artifacts
       - build-global-artifacts
-    if: ${{ needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success' }}
+      - sign-release
+    if: >-
+      ${{ always() && needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success'
+      && (needs.plan.outputs.publishing == 'false' || needs.sign-release.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -399,13 +532,39 @@ jobs:
           path: target/distrib
           enableCrossOsArchive: true
           fail-on-cache-miss: true
+      - name: Fetch release signatures
+        if: ${{ needs.plan.outputs.publishing == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: release-signatures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-signatures
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
       - name: Install and start on each distro
+        env:
+          SIGNED_RELEASE_TAG: ${{ needs.plan.outputs.tag }}
         run: |
+          if [ -n "$SIGNED_RELEASE_TAG" ]; then
+            cp release-signatures/*.minisig target/distrib/
+          fi
           bash scripts/smoke_linux.sh target/distrib \
             ubuntu:24.04 ubuntu:20.04 debian:12 rockylinux:8 \
             amazonlinux:2 amazonlinux:2023 alpine:3.20 \
             registry.suse.com/bci/bci-base:15.6 registry.suse.com/suse/sles12sp5:latest opensuse/leap:15.6 \
             centos:7 ubuntu:16.04 ubuntu:14.04 debian:9 debian:8
+      - name: Record the verified release files
+        if: ${{ needs.plan.outputs.publishing == 'true' && matrix.runner == 'ubuntu-22.04' }}
+        shell: bash
+        working-directory: target/distrib
+        run: |
+          sha256sum cloudthinker-cli-installer.sh{,.minisig} cloudthinker-cli-installer.ps1{,.minisig} \
+            cloudthinker-agent-sha256.sum{,.minisig} > ../../verified-release.sha256
+      - name: Save the verified release files' checksums
+        if: ${{ needs.plan.outputs.publishing == 'true' && matrix.runner == 'ubuntu-22.04' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: verified-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verified-release.sha256
 
   # HAND-MAINTAINED addition: install and verify the macOS builds on both Apple
   # Silicon and Intel, including Mach-O deployment target floor, doctor OS row,
@@ -415,7 +574,10 @@ jobs:
       - plan
       - build-local-artifacts
       - build-global-artifacts
-    if: ${{ needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success' }}
+      - sign-release
+    if: >-
+      ${{ always() && needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success'
+      && (needs.plan.outputs.publishing == 'false' || needs.sign-release.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -443,9 +605,23 @@ jobs:
           path: target/distrib
           enableCrossOsArchive: true
           fail-on-cache-miss: true
+      - name: Fetch release signatures
+        if: ${{ needs.plan.outputs.publishing == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: release-signatures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-signatures
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
       - name: Install and verify on macOS
         shell: bash
-        run: bash scripts/smoke_macos.sh target/distrib
+        env:
+          SIGNED_RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          if [ -n "$SIGNED_RELEASE_TAG" ]; then
+            cp release-signatures/*.minisig target/distrib/
+          fi
+          bash scripts/smoke_macos.sh target/distrib
 
   # HAND-MAINTAINED addition: install and verify the Windows build under Windows
   # PowerShell 5.1 (no admin rights), checking TLS, doctor OS row, 407 proxy auth,
@@ -455,7 +631,10 @@ jobs:
       - plan
       - build-local-artifacts
       - build-global-artifacts
-    if: ${{ needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success' }}
+      - sign-release
+    if: >-
+      ${{ always() && needs.build-local-artifacts.result == 'success' && needs.build-global-artifacts.result == 'success'
+      && (needs.plan.outputs.publishing == 'false' || needs.sign-release.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -479,9 +658,23 @@ jobs:
           path: target/distrib
           enableCrossOsArchive: true
           fail-on-cache-miss: true
+      - name: Fetch release signatures
+        if: ${{ needs.plan.outputs.publishing == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: release-signatures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-signatures
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
       - name: Install and verify on Windows PowerShell 5.1
         shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_windows.ps1 target/distrib
+        env:
+          SIGNED_RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          if ($env:SIGNED_RELEASE_TAG) {
+            Copy-Item release-signatures/*.minisig -Destination target/distrib
+          }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_windows.ps1 target/distrib
 
   # Determines if we should publish/announce
   host:
@@ -489,6 +682,7 @@ jobs:
       - plan
       - build-local-artifacts
       - build-global-artifacts
+      - sign-release
       - smoke-linux
       - smoke-macos
       - smoke-windows
@@ -499,6 +693,7 @@ jobs:
       ${{ always() && needs.plan.result == 'success'
       && needs.build-local-artifacts.result == 'success'
       && needs.build-global-artifacts.result == 'success'
+      && (needs.plan.outputs.publishing == 'false' || needs.sign-release.result == 'success')
       && needs.smoke-linux.result == 'success'
       && needs.smoke-macos.result == 'success'
       && needs.smoke-windows.result == 'success' }}
@@ -519,7 +714,10 @@ jobs:
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+        run: |
+          printf 'retry = 5\nretry-all-errors\nretry-delay = 5\n' > "$RUNNER_TEMP/.curlrc"
+          export CURL_HOME="$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh
       # Fetch the plan manifest and every build job's artifacts from the
       # Actions cache service (run-scoped keys) instead of artifact storage
       # (APT-1002). The plan restore fails loudly on a miss; the local
@@ -667,6 +865,21 @@ jobs:
         run: |
           # Remove the granular manifests
           rm -f artifacts/*-dist-manifest.json
+      - name: Fetch release signatures
+        if: ${{ needs.plan.outputs.publishing == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: release-signatures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-signatures
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Fetch the verified release files' checksums
+        if: ${{ needs.plan.outputs.publishing == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: verified-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verified-release.sha256
+          fail-on-cache-miss: true
       - name: Create GitHub Release
         # HAND-MAINTAINED: publishing-only gate. PR runs exercise everything
         # above this step without creating a release. Every matrix instance
@@ -678,11 +891,19 @@ jobs:
           ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest || '{}').announcement_title }}"
           ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest || '{}').announcement_github_body }}"
           RELEASE_COMMIT: "${{ github.sha }}"
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+        shell: bash
         run: |
           # Write and read notes from a file to avoid quoting breaking things
           echo "$ANNOUNCEMENT_BODY" > $RUNNER_TEMP/notes.txt
 
-          gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
+          for f in cloudthinker-cli-installer.sh cloudthinker-cli-installer.ps1 cloudthinker-agent-sha256.sum; do
+            test -f "artifacts/$f"
+            test -f "release-signatures/$f.minisig"
+            cp "release-signatures/$f.minisig" artifacts/
+          done
+          (cd artifacts && sha256sum -c ../verified-release.sha256)
+          gh release create "$RELEASE_TAG" --verify-tag --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
   announce:
     needs:

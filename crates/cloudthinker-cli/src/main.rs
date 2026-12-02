@@ -11,7 +11,11 @@ use assert_cmd as _;
 #[cfg(test)]
 use base64 as _;
 #[cfg(test)]
+use blake2 as _;
+#[cfg(test)]
 use predicates as _;
+#[cfg(test)]
+use ring as _;
 
 mod commands;
 mod engine;
@@ -1397,6 +1401,9 @@ enum ConnectionsSub {
 
 #[derive(Debug, Args)]
 struct UpdateArgs {
+    #[command(subcommand)]
+    command: Option<UpdateSub>,
+
     /// Install the latest release even when already up to date.
     #[arg(long)]
     force: bool,
@@ -1408,6 +1415,20 @@ struct UpdateArgs {
     /// Print JSON on stdout instead of text.
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum UpdateSub {
+    #[command(
+        hide = true,
+        about = "Check a release file and its signature without installing it."
+    )]
+    Verify {
+        #[arg(long, value_parser = commands::update::parse_version, help = "Version on the release tag.")]
+        version: String,
+        #[arg(help = "Release file with a matching .minisig file beside it.")]
+        path: PathBuf,
+    },
 }
 
 fn flag_names(command: &clap::Command, matches: &clap::ArgMatches, flags: &mut Vec<String>) {
@@ -1453,13 +1474,6 @@ fn command_path_and_flags(matches: &clap::ArgMatches) -> (Option<String>, Vec<St
 }
 
 fn main() -> std::process::ExitCode {
-    cloudthinker_client::install_crypto_provider();
-    cloudthinker_client::report::init(
-        env!("CARGO_PKG_VERSION"),
-        env!("CLOUDTHINKER_BUILD_TARGET"),
-        option_env!("CLOUDTHINKER_BUILD_COMMIT"),
-    );
-    engine::crash::install_hook();
     let mut command = Cli::command();
     if std::env::args()
         .skip(1)
@@ -1473,11 +1487,25 @@ fn main() -> std::process::ExitCode {
         command = commands::public_api::annotate_help(command, &base_url);
     }
     let matches = command.get_matches();
-    let origin_source = origin_source(&matches);
     let mut cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
+    if let Some(Command::Update(UpdateArgs {
+        command: Some(UpdateSub::Verify { version, path }),
+        ..
+    })) = &cli.command
+    {
+        return commands::update::verify_asset(version, path).process();
+    }
+    cloudthinker_client::install_crypto_provider();
+    cloudthinker_client::report::init(
+        env!("CARGO_PKG_VERSION"),
+        env!("CLOUDTHINKER_BUILD_TARGET"),
+        option_env!("CLOUDTHINKER_BUILD_COMMIT"),
+    );
+    engine::crash::install_hook();
+    let origin_source = origin_source(&matches);
     drop_blank_env_selectors(&matches, &mut cli);
     cloudthinker_client::cli_log::init(cli.verbose);
     let (command_path, flags) = command_path_and_flags(&matches);
@@ -2391,10 +2419,6 @@ async fn run_command(
         },
         Command::Infra(args) => commands::infra::run(args).await,
         Command::Worker(args) => commands::worker::run(base_url, workspace.as_deref(), args).await,
-        // Self-update talks to GitHub releases, not the CloudThinker API; the
-        // global `--url` only picks the release channel (the prod origin
-        // follows stable, any other origin dev prereleases), and `--workspace`
-        // stays ignored.
         Command::Update(args) => {
             commands::update::run(args.force, args.version.as_deref(), args.json, base_url).await
         }

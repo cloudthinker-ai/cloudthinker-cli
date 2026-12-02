@@ -48,9 +48,22 @@ expected=(
   cloudthinker-agent-x86_64-unknown-linux-musl.tar.gz.sha256
   cloudthinker-agent-sha256.sum
 )
+requires_signatures="$(python3 -c '
+import re, sys
+
+version = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", sys.argv[1])
+print(bool(version and tuple(map(int, version.groups())) >= (0, 13, 9)))
+' "$tag")"
+if [ "$requires_signatures" = True ]; then
+  expected+=(
+    cloudthinker-cli-installer.sh.minisig
+    cloudthinker-cli-installer.ps1.minisig
+    cloudthinker-agent-sha256.sum.minisig
+  )
+fi
 missing=0
 for name in "${expected[@]}"; do
-  if grep -qx -- "$name" <<<"$(printf '%s\n' "${assets[@]}")"; then
+  if grep -Fqx -- "$name" <<<"$(printf '%s\n' "${assets[@]}")"; then
     continue
   fi
   echo "error: missing asset $name" >&2

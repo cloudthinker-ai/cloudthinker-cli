@@ -91,6 +91,13 @@ try {
     if (-not (Test-Path $bin)) {
         throw "cloudthinker.exe was not installed to $installDir"
     }
+    if ($env:SIGNED_RELEASE_TAG) {
+        $version = $env:SIGNED_RELEASE_TAG.Substring(1)
+        foreach ($file in @("cloudthinker-cli-installer.sh", "cloudthinker-cli-installer.ps1", "cloudthinker-agent-sha256.sum")) {
+            & $bin update verify --version $version (Join-Path $dist $file)
+            if ($LASTEXITCODE -ne 0) { throw "Release signature verification failed for $file." }
+        }
+    }
     Write-Host ("cli: " + (& $bin --version))
 
     $env:SSL_CERT_FILE = $caPem

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use fs2::FileExt as _;
 
 use crate::error::{CtError, CtResult};
+use crate::release_signature::{MAX_SIGNATURE_BYTES, verify_release};
 
 mod archive;
 
@@ -24,14 +25,15 @@ const BUNDLE_DIR_NAME: &str = "cloudthinker-agent";
 const BUNDLE_BINARY_NAME: &str = "cloudthinker-agent";
 
 const CONNECT_TIMEOUT_SECS: u64 = 30;
-const CHECKSUM_INVENTORY: &str = "cloudthinker-agent-sha256.sum";
+pub(crate) const CHECKSUM_INVENTORY: &str = "cloudthinker-agent-sha256.sum";
+const CHECKSUM_SIGNATURE: &str = "cloudthinker-agent-sha256.sum.minisig";
 
 /// Upper bound on one download, connect to last body byte.
 const REQUEST_TIMEOUT_SECS: u64 = 600;
 
 /// Largest release asset the installer buffers; a bigger response is refused.
 const MAX_ASSET_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_CHECKSUM_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_CHECKSUM_BYTES: u64 = 64 * 1024;
 
 /// The executable of a freshly installed bundle, plus each stale version the
 /// install could not remove.
@@ -149,9 +151,10 @@ pub fn cli_asset_name(triple: &str) -> String {
 pub async fn fetch_host_release(
     release_base: &str,
     version: &str,
+    agent_version: &str,
     targets: LinuxTargets,
 ) -> CtResult<Vec<ReleaseFile>> {
-    fetch_host_files(release_base, version, targets)
+    fetch_host_files(release_base, version, agent_version, targets)
         .await
         .map_err(|error| name_source(error, release_base))
 }
@@ -159,12 +162,13 @@ pub async fn fetch_host_release(
 async fn fetch_host_files(
     release_base: &str,
     version: &str,
+    agent_version: &str,
     targets: LinuxTargets,
 ) -> CtResult<Vec<ReleaseFile>> {
     let http = http_client()?;
     let cli = cli_asset_name(targets.cli);
     let agent = asset_name(targets.agent);
-    let get = async |name: &str, max_bytes: u64| -> CtResult<ReleaseFile> {
+    let get = async |version: &str, name: &str, max_bytes: u64| -> CtResult<ReleaseFile> {
         let bytes = fetch(&http, &asset_url(release_base, version, name), max_bytes).await?;
         Ok(ReleaseFile {
             name: name.to_owned(),
@@ -172,20 +176,35 @@ async fn fetch_host_files(
             mode: 0o644,
         })
     };
-    let cli_archive = get(&cli, MAX_ASSET_BYTES).await?;
-    let cli_sidecar = get(&format!("{cli}.sha256"), MAX_CHECKSUM_BYTES).await?;
+    let cli_archive = get(version, &cli, MAX_ASSET_BYTES).await?;
+    let cli_sidecar = get(version, &format!("{cli}.sha256"), MAX_CHECKSUM_BYTES).await?;
     archive::verify_checksum(&cli_archive.bytes, &cli_sidecar.bytes, &cli)?;
     let cli_binary = ReleaseFile {
         name: CLI_BINARY_NAME.to_owned(),
         bytes: cli_binary(&cli_archive.bytes, &cli)?,
         mode: 0o755,
     };
-    let agent_archive = get(&agent, MAX_ASSET_BYTES).await?;
-    let agent_sidecar = get(&format!("{agent}.sha256"), MAX_CHECKSUM_BYTES).await?;
-    let inventory = get(CHECKSUM_INVENTORY, MAX_CHECKSUM_BYTES).await?;
+    let agent_archive = get(agent_version, &agent, MAX_ASSET_BYTES).await?;
+    let agent_sidecar = get(
+        agent_version,
+        &format!("{agent}.sha256"),
+        MAX_CHECKSUM_BYTES,
+    )
+    .await?;
+    let inventory = get(agent_version, CHECKSUM_INVENTORY, MAX_CHECKSUM_BYTES).await?;
+    let signature = get(agent_version, CHECKSUM_SIGNATURE, MAX_SIGNATURE_BYTES)
+        .await
+        .map_err(|_| unverified_inventory())?;
+    verify_inventory_signature(&inventory.bytes, &signature.bytes, agent_version)?;
     archive::verify_checksum(&agent_archive.bytes, &agent_sidecar.bytes, &agent)?;
     archive::verify_inventory(&agent_archive.bytes, &inventory.bytes, &agent)?;
-    Ok(vec![cli_binary, agent_archive, agent_sidecar, inventory])
+    Ok(vec![
+        cli_binary,
+        agent_archive,
+        agent_sidecar,
+        inventory,
+        signature,
+    ])
 }
 
 fn cli_binary(archive: &[u8], asset: &str) -> CtResult<Vec<u8>> {
@@ -321,7 +340,30 @@ async fn fetch_bundle(
         MAX_CHECKSUM_BYTES,
     )
     .await?;
+    let signature = fetch(
+        &http,
+        &asset_url(release_base, version, CHECKSUM_SIGNATURE),
+        MAX_SIGNATURE_BYTES,
+    )
+    .await
+    .map_err(|_| unverified_inventory())?;
+    verify_inventory_signature(&inventory, &signature, version)?;
     archive.verify_inventory(&inventory)
+}
+
+fn verify_inventory_signature(inventory: &[u8], signature: &[u8], version: &str) -> CtResult<()> {
+    if verify_release(inventory, signature, version, CHECKSUM_INVENTORY) {
+        Ok(())
+    } else {
+        Err(unverified_inventory())
+    }
+}
+
+fn unverified_inventory() -> CtError {
+    CtError::AgentInstall(
+        "Could not verify the CloudThinker agent download. Try again or update CloudThinker."
+            .into(),
+    )
 }
 
 fn name_source(error: CtError, release_base: &str) -> CtError {
@@ -1036,13 +1078,13 @@ mod tests {
         let server = wiremock::MockServer::start().await;
         let archive = good_bundle();
         let asset = asset_name("x86_64-unknown-linux-gnu");
+        let inventory = sidecar(b"inconsistent upload", &asset);
+        let signature = sign_inventory(&inventory, "0.3.0");
         for (name, bytes) in [
             (asset.clone(), archive.clone()),
             (format!("{asset}.sha256"), sidecar(&archive, &asset)),
-            (
-                CHECKSUM_INVENTORY.into(),
-                sidecar(b"inconsistent upload", &asset),
-            ),
+            (CHECKSUM_INVENTORY.into(), inventory),
+            (CHECKSUM_SIGNATURE.into(), signature.into_bytes()),
         ] {
             Mock::given(method("GET"))
                 .and(path(format!("/v0.3.0/{name}")))
@@ -1364,6 +1406,26 @@ mod tests {
         assert!(err.to_string().contains("HTTP 404"));
     }
 
+    fn sign_inventory(inventory: &[u8], version: &str) -> String {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use blake2::{Blake2b512, Digest};
+        use ring::signature::Ed25519KeyPair;
+
+        let comment = format!("cloudthinker-release v{version} {CHECKSUM_INVENTORY}");
+        let key = Ed25519KeyPair::from_seed_unchecked(&[62; 32]).unwrap();
+        let signature = key.sign(&Blake2b512::digest(inventory));
+        let mut file_signature = b"ED".to_vec();
+        file_signature.extend_from_slice(&[62; 8]);
+        file_signature.extend_from_slice(signature.as_ref());
+        let mut trusted = signature.as_ref().to_vec();
+        trusted.extend_from_slice(comment.as_bytes());
+        format!(
+            "untrusted comment: test signature\n{}\ntrusted comment: {comment}\n{}\n",
+            STANDARD.encode(file_signature),
+            STANDARD.encode(key.sign(&trusted).as_ref()),
+        )
+    }
+
     async fn mount_release(
         server: &wiremock::MockServer,
         version: &str,
@@ -1387,6 +1449,13 @@ mod tests {
         Mock::given(method("GET"))
             .and(path(format!("/v{version}/{CHECKSUM_INVENTORY}")))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(sidecar.to_vec()))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/v{version}/{CHECKSUM_SIGNATURE}")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string(sign_inventory(sidecar, version)),
+            )
             .mount(server)
             .await;
     }

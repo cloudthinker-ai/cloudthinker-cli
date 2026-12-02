@@ -15,7 +15,10 @@ use cloudthinker_client::{
 };
 
 /// The version of this binary; the agent bundle is released under the same tag.
-const AGENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const AGENT_VERSION: &str = match option_env!("CLOUDTHINKER_HOTBUILD_AGENT_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// Dev override: exec this path instead of an installed release.
 const AGENT_BIN_ENV_VAR: &str = "CLOUDTHINKER_AGENT_BIN";
@@ -38,6 +41,7 @@ pub async fn run(base_url: &str, workspace: Option<&str>, args: Vec<OsString>) -
     timing.mark("wrapper.update_check");
     let identity = resolve_identity(base_url, workspace).await;
     pending_check.settle().await;
+    crate::commands::update::report_cached_withdrawal();
     let workspace_id = match identity {
         Ok(identity) => Some(identity.workspace_id.to_string()),
         Err(code) => return code,

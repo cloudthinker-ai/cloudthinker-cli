@@ -11,6 +11,8 @@ pub mod cli_log;
 pub mod cli_release;
 mod client;
 mod cloud;
+pub mod release_advisory;
+mod release_signature;
 pub use cloud::{CloudExecutionInput, CloudOutcome, CloudResult};
 pub mod cyber_run_guard;
 mod discovery;
