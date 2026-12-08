@@ -511,27 +511,46 @@ async fn handle(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     Ok(())
 }
 
+fn is_hop_by_hop(name: &str) -> bool {
+    name.eq_ignore_ascii_case("connection")
+        || name.eq_ignore_ascii_case("keep-alive")
+        || name.eq_ignore_ascii_case("te")
+        || name.eq_ignore_ascii_case("trailer")
+        || name.eq_ignore_ascii_case("upgrade")
+        || (name.len() >= 6 && name.as_bytes()[..6].eq_ignore_ascii_case(b"proxy-"))
+}
+
+fn connection_names_header(headers: &[(String, Vec<u8>)], target: &str) -> bool {
+    let target = target.as_bytes();
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("connection")
+            && value
+                .split(|&byte| byte == b',')
+                .any(|token| token.trim_ascii().eq_ignore_ascii_case(target))
+    })
+}
+
 fn rewrite_request(head: &Head, path: &str) -> Vec<u8> {
-    let named: Vec<String> = head
+    let has_connection = head
         .headers
         .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
-        .flat_map(|(_, value)| {
-            String::from_utf8_lossy(value)
-                .split(',')
-                .map(|v| v.trim().to_ascii_lowercase())
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let mut out = format!("{} {} HTTP/1.1\r\n", head.method, path).into_bytes();
+        .any(|(name, _)| name.eq_ignore_ascii_case("connection"));
+    let cap = head.method.len()
+        + path.len()
+        + 12
+        + head
+            .headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len() + 4)
+            .sum::<usize>()
+        + 21;
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(head.method.as_bytes());
+    out.extend_from_slice(b" ");
+    out.extend_from_slice(path.as_bytes());
+    out.extend_from_slice(b" HTTP/1.1\r\n");
     for (name, value) in &head.headers {
-        let lower = name.to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "connection" | "keep-alive" | "te" | "trailer" | "upgrade"
-        ) || lower.starts_with("proxy-")
-            || named.contains(&lower)
-        {
+        if is_hop_by_hop(name) || (has_connection && connection_names_header(&head.headers, name)) {
             continue;
         }
         out.extend_from_slice(name.as_bytes());

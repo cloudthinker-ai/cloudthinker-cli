@@ -29,6 +29,15 @@ const GC_MARKERS_ENV_VAR: &str = "BUN_JSC_numberOfGCMarkers";
 const AGENT_HELP: &str = include_str!("../agent_help.txt");
 
 pub async fn run(base_url: &str, workspace: Option<&str>, args: Vec<OsString>) -> ExitCode {
+    run_with_env(base_url, workspace, args, Vec::new()).await
+}
+
+pub async fn run_with_env(
+    base_url: &str,
+    workspace: Option<&str>,
+    args: Vec<OsString>,
+    extra_env: Vec<(&'static str, String)>,
+) -> ExitCode {
     let mut timing = crate::engine::timing::PhaseTimer::from_env();
     timing.mark("wrapper.dispatch");
     if asks_for_help(&args) {
@@ -53,12 +62,12 @@ pub async fn run(base_url: &str, workspace: Option<&str>, args: Vec<OsString>) -
     };
     timing.mark("wrapper.install_check");
     #[cfg(unix)]
-    if outlives_ssh(&args) {
+    if extra_env.is_empty() && outlives_ssh(&args) {
         let mut env = vec![(URL_ENV_VAR, base_url.to_string())];
         env.extend(workspace.map(|workspace| (WORKSPACE_ENV_VAR, workspace.to_string())));
         return crate::engine::remote::client::run_here(env).await;
     }
-    exec_agent(&binary, args, base_url, workspace_id)
+    exec_agent(&binary, args, base_url, workspace_id, extra_env)
 }
 
 #[cfg(unix)]
@@ -274,6 +283,15 @@ pub async fn prefetch_bundle(version: &str) -> cloudthinker_client::CtResult<()>
         .map(|_| ())
 }
 
+/// Whether `cloudthinker agent` can start without installing anything first.
+pub(crate) fn ready() -> bool {
+    std::env::var_os(AGENT_BIN_ENV_VAR).is_some()
+        || agent_bin_root()
+            .ok()
+            .and_then(|root| installed_agent_binary(&root, AGENT_VERSION))
+            .is_some()
+}
+
 pub fn bundle_in_use() -> bool {
     std::env::var_os(AGENT_BIN_ENV_VAR).is_none()
         && agent_bin_root().is_ok_and(|bin_root| any_agent_installed(&bin_root))
@@ -289,6 +307,7 @@ fn exec_agent(
     args: Vec<OsString>,
     base_url: &str,
     workspace_id: Option<String>,
+    extra_env: Vec<(&'static str, String)>,
 ) -> ExitCode {
     use std::os::unix::process::CommandExt;
 
@@ -297,6 +316,9 @@ fn exec_agent(
         .args(args)
         .env(URL_ENV_VAR, base_url)
         .env_remove("CLOUDTHINKER_TOKEN");
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
     if std::env::var_os(GC_MARKERS_ENV_VAR).is_none() {
         command.env(GC_MARKERS_ENV_VAR, "1");
     }
@@ -320,6 +342,7 @@ fn exec_agent(
     _args: Vec<OsString>,
     _base_url: &str,
     _workspace_id: Option<String>,
+    _extra_env: Vec<(&'static str, String)>,
 ) -> ExitCode {
     output::eprintln_error("cloudthinker agent is not available on this platform yet");
     ExitCode::JobFailed

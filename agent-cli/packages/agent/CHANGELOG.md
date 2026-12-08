@@ -1,3 +1,7 @@
+## [0.13.10]
+
+- `cloudthinker agent` no longer prints a warning about the tool search extension on every run.
+
 ## [0.13.6]
 
 - A blank `agent -p` prompt now asks you to enter a question.

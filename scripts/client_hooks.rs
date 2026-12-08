@@ -1,12 +1,5 @@
-const CYBER_VOCABULARY_PARAM: &str = "cyber_vocabulary";
-const CYBER_VOCABULARY: &str = "2";
 const CLI_VERSION_HEADER: &str = "x-cloudthinker-cli-version";
 const CLI_COMMAND_HEADER: &str = "x-cloudthinker-cli-command";
-
-fn speaks_cyber_vocabulary(path: &str) -> bool {
-    path.split_once("/api/v1/")
-        .is_some_and(|(_, rest)| matches!(rest.split('/').next(), Some("cyber" | "appsec")))
-}
 
 pub mod cli_trace {
     use std::sync::OnceLock;
@@ -44,12 +37,6 @@ impl ClientHooks<()> for Client {
         request: &mut reqwest::Request,
         _info: &OperationInfo,
     ) -> std::result::Result<(), Error<E>> {
-        if speaks_cyber_vocabulary(request.url().path()) {
-            request
-                .url_mut()
-                .query_pairs_mut()
-                .append_pair(CYBER_VOCABULARY_PARAM, CYBER_VOCABULARY);
-        }
         if let Some(context) = cli_trace::context() {
             let headers = request.headers_mut();
             headers.insert(CLI_VERSION_HEADER, context.version.clone());

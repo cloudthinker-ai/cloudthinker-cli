@@ -14,9 +14,10 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use fs2::FileExt as _;
@@ -289,6 +290,46 @@ impl KeyringLogins {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl FileStamp {
+    fn from_metadata(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Self {
+                modified: meta.modified().ok(),
+                len: meta.len(),
+                ino: meta.ino(),
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {
+                modified: meta.modified().ok(),
+                len: meta.len(),
+            }
+        }
+    }
+}
+
+struct CachedCredentials {
+    stamp: FileStamp,
+    contents: Arc<CredentialsFile>,
+}
+
 /// 0600 JSON file keyed by origin: `{ "<origin>": StoredToken }`.
 pub struct FileStore {
     path: PathBuf,
@@ -296,6 +337,7 @@ pub struct FileStore {
     selector: WorkspaceSelector,
     recovered: Mutex<Option<PathBuf>>,
     lock_timeout: Option<Duration>,
+    cache: Mutex<Option<CachedCredentials>>,
 }
 
 impl FileStore {
@@ -314,6 +356,13 @@ impl FileStore {
             selector,
             recovered: Mutex::new(None),
             lock_timeout: None,
+            cache: Mutex::new(None),
+        }
+    }
+
+    fn invalidate_cache(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = None;
         }
     }
 
@@ -372,7 +421,7 @@ impl FileStore {
     }
 
     fn holds_origin(&self) -> bool {
-        self.read_all()
+        self.read_all_cached()
             .is_ok_and(|all| all.origins.contains_key(&self.origin))
     }
 
@@ -412,6 +461,68 @@ impl FileStore {
         }
     }
 
+    fn read_all_cached(&self) -> CtResult<Arc<CredentialsFile>> {
+        match std::fs::metadata(&self.path) {
+            Ok(meta) => {
+                let stamp = FileStamp::from_metadata(&meta);
+                if let Ok(guard) = self.cache.lock()
+                    && let Some(cached) = guard.as_ref()
+                    && cached.stamp == stamp
+                {
+                    return Ok(Arc::clone(&cached.contents));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.invalidate_cache();
+                return Ok(Arc::new(CredentialsFile::default()));
+            }
+            Err(_) => {}
+        }
+        let mut file = match File::open(&self.path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.invalidate_cache();
+                return Ok(Arc::new(CredentialsFile::default()));
+            }
+            Err(e) => return Err(CtError::Store(format!("credentials file read: {e}"))),
+        };
+        let stamp = file
+            .metadata()
+            .ok()
+            .map(|meta| FileStamp::from_metadata(&meta));
+        let mut text = String::new();
+        let contents = match file.read_to_string(&mut text) {
+            Ok(_) if text.trim().is_empty() => FileContents::Current(CredentialsFile::default()),
+            Ok(_) => decode_file(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => FileContents::Corrupt,
+            Err(e) => return Err(CtError::Store(format!("credentials file read: {e}"))),
+        };
+        match contents {
+            FileContents::Current(all) => {
+                let arc = Arc::new(all);
+                if let Some(stamp) = stamp
+                    && let Ok(mut guard) = self.cache.lock()
+                {
+                    *guard = Some(CachedCredentials {
+                        stamp,
+                        contents: Arc::clone(&arc),
+                    });
+                }
+                Ok(arc)
+            }
+            FileContents::Older | FileContents::Corrupt => {
+                self.invalidate_cache();
+                Err(CtError::ObsoleteCredentials {
+                    origin: self.origin.clone(),
+                })
+            }
+            FileContents::Newer(version) => {
+                self.invalidate_cache();
+                Err(newer_format_error(version))
+            }
+        }
+    }
+
     fn read_for_write(&self) -> CtResult<CredentialsFile> {
         match self.read_contents()? {
             FileContents::Current(all) => Ok(all),
@@ -436,6 +547,7 @@ impl FileStore {
         ));
         std::fs::rename(&self.path, &backup)
             .map_err(|e| CtError::Store(format!("credentials file set aside: {e}")))?;
+        self.invalidate_cache();
         if let Ok(mut recovered) = self.recovered.lock() {
             *recovered = Some(backup);
         }
@@ -544,6 +656,7 @@ impl FileStore {
         // `rename` preserves the source inode's mode) — this re-assertion is
         // defense-in-depth, not the primary guarantee.
         set_owner_only(&self.path)?;
+        self.invalidate_cache();
         Ok(())
     }
 
@@ -599,7 +712,7 @@ impl TokenStore for FileStore {
     }
 
     fn load(&self) -> CtResult<Option<StoredToken>> {
-        let all = self.read_all()?;
+        let all = self.read_all_cached()?;
         match all.origins.get(&self.origin) {
             Some(credentials) => credentials.select(&self.selector, &self.login()),
             None => Ok(None),
@@ -608,7 +721,7 @@ impl TokenStore for FileStore {
 
     fn load_all(&self) -> CtResult<Vec<StoredToken>> {
         Ok(self
-            .read_all()?
+            .read_all_cached()?
             .origins
             .get(&self.origin)
             .map(|credentials| credentials.workspaces.values().cloned().collect())
@@ -616,11 +729,20 @@ impl TokenStore for FileStore {
     }
 
     fn load_locked(&self, _lock: &StoreLock) -> CtResult<Option<StoredToken>> {
-        self.load()
+        let all = self.read_all()?;
+        match all.origins.get(&self.origin) {
+            Some(credentials) => credentials.select(&self.selector, &self.login()),
+            None => Ok(None),
+        }
     }
 
     fn load_all_locked(&self, _lock: &StoreLock) -> CtResult<Vec<StoredToken>> {
-        self.load_all()
+        Ok(self
+            .read_all()?
+            .origins
+            .get(&self.origin)
+            .map(|credentials| credentials.workspaces.values().cloned().collect())
+            .unwrap_or_default())
     }
 
     fn save(&self, token: &StoredToken) -> CtResult<()> {
@@ -638,7 +760,7 @@ impl TokenStore for FileStore {
 
     fn workspaces(&self) -> CtResult<Vec<StoredWorkspace>> {
         Ok(self
-            .read_all()?
+            .read_all_cached()?
             .origins
             .get(&self.origin)
             .map(OriginCredentials::listing)

@@ -39,6 +39,7 @@ pub async fn run(
     json: bool,
     yes: bool,
     args: ReportArgs,
+    fix: super::doctor_fix::FixArgs,
 ) -> ExitCode {
     let config = CliConfig::load_default();
     let runner = Runner::default();
@@ -64,6 +65,13 @@ pub async fn run(
     ];
     diagnosis.report.checks.extend(local);
     drop(step);
+    if fix.requested() {
+        let facts = super::doctor_fix::Facts {
+            base_url,
+            checks: &diagnosis.report.checks,
+        };
+        return super::doctor_fix::run(facts, workspace, &fix).await;
+    }
     if args.report {
         let rows = diagnosis
             .report
@@ -82,7 +90,12 @@ pub async fn run(
         diagnosis.into_wire(code as u8)
     });
     match printed {
-        Ok(()) => code,
+        Ok(()) => {
+            if !json && code != ExitCode::Ok {
+                output::progress(super::doctor_fix::FIX_HINT);
+            }
+            code
+        }
         Err(error) => exit::finish_output(Err(error)),
     }
 }

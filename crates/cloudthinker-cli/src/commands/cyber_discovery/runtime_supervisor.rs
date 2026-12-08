@@ -5,16 +5,33 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use cloudthinker_client::{CtClient, CtError, cyber_discovery_redact, wait_for_run_stop};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use uuid::Uuid;
 
+use super::Fail;
 use crate::engine::output;
 
 const PROCESS_OUTPUT_LIMIT: usize = 16 * 1024;
+#[cfg(unix)]
+const TERM_GRACE_PERIOD: Duration = Duration::from_millis(250);
+const WAIT_AFTER_KILL: Duration = Duration::from_secs(2);
 
 pub(super) struct RuntimeOutput {
     pub(super) status: ExitStatus,
     pub(super) stdout: Vec<u8>,
     pub(super) stderr: Vec<u8>,
+}
+
+#[cfg(unix)]
+struct ProcessGroupGuard(Option<rustix::process::Pid>);
+
+#[cfg(unix)]
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0 {
+            let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+        }
+    }
 }
 
 pub(super) async fn invoke(
@@ -23,33 +40,28 @@ pub(super) async fn invoke(
     environment: &BTreeMap<OsString, OsString>,
     timeout: Duration,
     run_guard: Option<(&CtClient, Uuid)>,
-) -> Result<RuntimeOutput, CtError> {
-    invoke_with_snapshot(
-        runtime,
-        args,
+) -> Result<RuntimeOutput, Fail> {
+    let mut full_args = vec![OsString::from("-I"), runtime.as_os_str().to_os_string()];
+    full_args.extend(args.iter().cloned());
+    invoke_python(
+        &full_args,
         environment,
         timeout,
         run_guard,
-        process_table_snapshot,
+        "could not start embedded discovery runtime",
     )
     .await
 }
 
-async fn invoke_with_snapshot<F>(
-    runtime: &Path,
+pub(super) async fn invoke_python(
     args: &[OsString],
     environment: &BTreeMap<OsString, OsString>,
     timeout: Duration,
     run_guard: Option<(&CtClient, Uuid)>,
-    mut snapshot: F,
-) -> Result<RuntimeOutput, CtError>
-where
-    F: FnMut() -> Option<Vec<(u32, u32, char)>>,
-{
+    spawn_failure: &str,
+) -> Result<RuntimeOutput, Fail> {
     let mut command = tokio::process::Command::new("python3");
     command
-        .arg("-I")
-        .arg(runtime)
         .args(args)
         .env_clear()
         .envs(environment)
@@ -57,17 +69,18 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
         .spawn()
-        .map_err(|_| CtError::Usage("could not start embedded discovery runtime".into()))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| CtError::Usage("embedded discovery stdout was unavailable".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| CtError::Usage("embedded discovery stderr was unavailable".into()))?;
+        .map_err(|_| Fail::Job(spawn_failure.to_string()))?;
+    #[cfg(unix)]
+    let mut group_guard = ProcessGroupGuard(runtime_pid(child.id()));
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(Fail::Job(
+            "embedded discovery output pipes were unavailable".into(),
+        ));
+    };
     let auth_values: Vec<String> = environment
         .iter()
         .filter(|(name, _)| {
@@ -76,136 +89,76 @@ where
         })
         .map(|(_, value)| value.to_string_lossy().into_owned())
         .collect();
-    let process_id = child.id();
-    let mut execution = Box::pin(async {
-        tokio::try_join!(
-            child.wait(),
-            read_bounded(stdout, PROCESS_OUTPUT_LIMIT),
-            stream_stderr(stderr, PROCESS_OUTPUT_LIMIT, auth_values),
-        )
-    });
+    let io_failure = |error: std::io::Error| Fail::Job(error.to_string());
     let stopped = async {
         match run_guard {
-            Some((client, run_id)) => Err(wait_for_run_stop(client, run_id).await),
-            None => std::future::pending::<Result<(), CtError>>().await,
+            Some((client, run_id)) => wait_for_run_stop(client, run_id).await,
+            None => std::future::pending().await,
         }
     };
-    tokio::pin!(stopped);
     let finished = tokio::time::timeout(timeout, async {
         tokio::select! {
-            result = &mut execution => result.map_err(|error| CtError::Transport(error.to_string())),
-            stop = &mut stopped => match stop {
-                Err(error) => Err(error),
-                Ok(()) => Err(CtError::Protocol("local run status watcher exited unexpectedly".into())),
-            },
+            output = async {
+                let (stdout, stderr) = tokio::try_join!(
+                    read_bounded(stdout, PROCESS_OUTPUT_LIMIT),
+                    stream_stderr(stderr, PROCESS_OUTPUT_LIMIT, auth_values),
+                )
+                .map_err(io_failure)?;
+                let status = child.wait().await.map_err(io_failure)?;
+                Ok::<_, Fail>(RuntimeOutput { status, stdout, stderr })
+            } => output,
+            error = stopped => Err(Fail::Client(error)),
         }
     })
-    .await;
-    let (status, stdout, stderr) = match finished {
-        Ok(Ok(output)) => output,
-        Ok(Err(error)) => {
-            drop(execution);
-            stop_runtime_process(&mut child, process_id, &mut snapshot).await;
-            return Err(error);
-        }
-        Err(_) => {
-            drop(execution);
-            stop_runtime_process(&mut child, process_id, &mut snapshot).await;
-            return Err(CtError::Timeout(
-                "local Cyber discovery exceeded its deadline".into(),
-            ));
-        }
-    };
-    Ok(RuntimeOutput {
-        status,
-        stdout,
-        stderr,
-    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(Fail::Client(CtError::Timeout(
+            "local Cyber discovery exceeded its deadline".into(),
+        )))
+    });
+    if finished.is_err() {
+        stop_runtime_process(&mut child).await;
+    }
+    #[cfg(unix)]
+    {
+        group_guard.0 = None;
+    }
+    finished
 }
 
-pub(super) async fn stop_runtime_process<F>(
-    child: &mut tokio::process::Child,
-    process_id: Option<u32>,
-    snapshot: &mut F,
-) where
-    F: FnMut() -> Option<Vec<(u32, u32, char)>>,
-{
+pub(super) async fn stop_runtime_process(child: &mut tokio::process::Child) {
     #[cfg(unix)]
-    if let (Some(root_pid), Some(root)) = (process_id, runtime_pid(process_id)) {
-        let _ = rustix::process::kill_process(root, rustix::process::Signal::STOP);
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        let mut observed = std::collections::BTreeSet::new();
-        let mut to_kill = std::collections::BTreeSet::new();
-        let mut previous_quiescent = false;
-        loop {
-            let quiescent = if let Some(processes) = snapshot() {
-                let descendants = process_descendant_states(root_pid, &processes);
-                let mut new_descendant = false;
-                for (pid, _) in &descendants {
-                    new_descendant |= observed.insert(*pid);
+    {
+        if let Some(pgid) = runtime_pid(child.id()) {
+            let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::TERM);
+            let deadline = tokio::time::Instant::now() + TERM_GRACE_PERIOD;
+            while tokio::time::Instant::now() < deadline {
+                if matches!(
+                    rustix::process::waitid(
+                        rustix::process::WaitId::Pid(pgid),
+                        rustix::process::WaitIdOptions::EXITED
+                            | rustix::process::WaitIdOptions::NOHANG
+                            | rustix::process::WaitIdOptions::NOWAIT,
+                    ),
+                    Ok(Some(_))
+                ) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    break;
                 }
-                let process_states = processes
-                    .iter()
-                    .map(|(pid, _, state)| (*pid, *state))
-                    .collect::<BTreeMap<_, _>>();
-                for pid in &observed {
-                    if let Some(state) = process_states.get(pid)
-                        && !process_state_is_quiescent(*state)
-                        && let Some(process) = runtime_pid(Some(*pid))
-                    {
-                        let _ =
-                            rustix::process::kill_process(process, rustix::process::Signal::STOP);
-                    }
-                }
-                to_kill = observed
-                    .iter()
-                    .filter(|pid| {
-                        process_states
-                            .get(*pid)
-                            .is_some_and(|state| !matches!(*state, 'Z' | 'X'))
-                    })
-                    .copied()
-                    .collect();
-                let root_stopped = processes
-                    .iter()
-                    .find(|(pid, _, _)| *pid == root_pid)
-                    .map(|(_, _, state)| process_state_is_quiescent(*state))
-                    .unwrap_or(true);
-                let descendants_stopped = observed.iter().all(|pid| {
-                    process_states
-                        .get(pid)
-                        .map(|state| process_state_is_quiescent(*state))
-                        .unwrap_or(true)
-                });
-                Some(root_stopped && descendants_stopped && !new_descendant)
-            } else {
-                None
-            };
-            if quiescent == Some(true) && previous_quiescent {
-                break;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            previous_quiescent = quiescent == Some(true);
-            if std::time::Instant::now() >= deadline {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
         }
-        for pid in to_kill {
-            if let Some(process) = runtime_pid(Some(pid)) {
-                let _ = rustix::process::kill_process(process, rustix::process::Signal::KILL);
-            }
-        }
-        let _ = rustix::process::kill_process(root, rustix::process::Signal::KILL);
-    } else {
-        let _ = child.start_kill();
     }
     #[cfg(not(unix))]
-    {
-        let _ = process_id;
-        let _ = snapshot;
+    let _ = child.start_kill();
+    if !matches!(
+        tokio::time::timeout(WAIT_AFTER_KILL, child.wait()).await,
+        Ok(Ok(_))
+    ) {
         let _ = child.start_kill();
+        let _ = tokio::time::timeout(WAIT_AFTER_KILL, child.wait()).await;
     }
-    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
 }
 
 #[cfg(unix)]
@@ -215,101 +168,60 @@ fn runtime_pid(process_id: Option<u32>) -> Option<rustix::process::Pid> {
         .and_then(rustix::process::Pid::from_raw)
 }
 
-#[cfg(unix)]
-pub(super) fn process_table_snapshot() -> Option<Vec<(u32, u32, char)>> {
-    let output = match std::process::Command::new("ps")
-        .args(["-axo", "pid=,ppid=,stat="])
-        .output()
-    {
-        Ok(output) if output.status.success() => output,
-        _ => return None,
-    };
-    let processes = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let (Some(pid), Some(parent), Some(state)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                return None;
-            };
-            let (Ok(pid), Ok(parent)) = (pid.parse::<u32>(), parent.parse::<u32>()) else {
-                return None;
-            };
-            Some((pid, parent, state.chars().next()?))
-        })
-        .collect();
-    Some(processes)
-}
-
-#[cfg(not(unix))]
-pub(super) fn process_table_snapshot() -> Option<Vec<(u32, u32, char)>> {
-    None
-}
-
-#[cfg(unix)]
-fn process_descendant_states(root: u32, processes: &[(u32, u32, char)]) -> Vec<(u32, char)> {
-    let mut children = BTreeMap::<u32, Vec<(u32, char)>>::new();
-    for (pid, parent, state) in processes {
-        children.entry(*parent).or_default().push((*pid, *state));
+fn keep_tail(tail: &mut Vec<u8>, limit: usize) {
+    if tail.len() > limit {
+        tail.drain(..tail.len() - limit);
     }
-    let mut pending = children.get(&root).cloned().unwrap_or_default();
-    let mut descendants = Vec::new();
-    while let Some((pid, state)) = pending.pop() {
-        pending.extend(children.get(&pid).into_iter().flatten().copied());
-        descendants.push((pid, state));
-    }
-    descendants
 }
 
-#[cfg(unix)]
-fn process_state_is_quiescent(state: char) -> bool {
-    matches!(state, 'T' | 't' | 'Z' | 'X')
-}
-
-async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(
+async fn read_bounded<R: AsyncRead + Unpin>(
     mut reader: R,
     limit: usize,
 ) -> std::io::Result<Vec<u8>> {
-    use tokio::io::AsyncReadExt;
-    let mut tail = std::collections::VecDeque::with_capacity(limit);
+    let mut tail = Vec::new();
     let mut buffer = [0u8; 4096];
     loop {
         let count = reader.read(&mut buffer).await?;
         if count == 0 {
-            break;
+            return Ok(tail);
         }
-        for byte in &buffer[..count] {
-            if tail.len() == limit {
-                tail.pop_front();
-            }
-            tail.push_back(*byte);
-        }
+        tail.extend_from_slice(&buffer[..count]);
+        keep_tail(&mut tail, limit);
     }
-    Ok(tail.into_iter().collect())
 }
 
-pub(super) async fn stream_stderr<R: tokio::io::AsyncRead + Unpin>(
+pub(super) async fn stream_stderr<R: AsyncRead + Unpin>(
     mut reader: R,
     limit: usize,
     auth_values: Vec<String>,
 ) -> std::io::Result<Vec<u8>> {
-    use tokio::io::AsyncReadExt;
-    let mut tail = std::collections::VecDeque::with_capacity(limit);
+    let mut tail = Vec::new();
     let mut line = Vec::new();
     let mut buffer = [0u8; 4096];
     let mut overflow = false;
+    let emit = |line: &[u8], overflow: bool, tail: &mut Vec<u8>| {
+        let text = if overflow {
+            "[discovery progress line exceeded limit]".to_string()
+        } else {
+            String::from_utf8_lossy(&cyber_discovery_redact(line, &auth_values)).into_owned()
+        };
+        let safe = output::terminal_text(&text);
+        eprintln!("{safe}");
+        tail.extend_from_slice(safe.as_bytes());
+        tail.push(b'\n');
+        keep_tail(tail, limit);
+    };
     loop {
         let count = reader.read(&mut buffer).await?;
         if count == 0 {
             if !line.is_empty() {
-                emit_stderr_line(&line, &auth_values, &mut tail, limit, overflow);
+                emit(&line, overflow, &mut tail);
             }
-            break;
+            return Ok(tail);
         }
         for byte in &buffer[..count] {
             if *byte == b'\n' {
-                emit_stderr_line(&line, &auth_values, &mut tail, limit, overflow);
+                emit(&line, overflow, &mut tail);
                 line.clear();
                 overflow = false;
             } else if line.len() < limit && !overflow {
@@ -319,28 +231,5 @@ pub(super) async fn stream_stderr<R: tokio::io::AsyncRead + Unpin>(
                 overflow = true;
             }
         }
-    }
-    Ok(tail.into_iter().collect())
-}
-
-fn emit_stderr_line(
-    line: &[u8],
-    auth_values: &[String],
-    tail: &mut std::collections::VecDeque<u8>,
-    limit: usize,
-    overflow: bool,
-) {
-    let text = if overflow {
-        "[discovery progress line exceeded limit]".to_string()
-    } else {
-        String::from_utf8_lossy(&cyber_discovery_redact(line, auth_values)).into_owned()
-    };
-    let safe = output::terminal_text(&text);
-    eprintln!("{safe}");
-    for byte in safe.bytes().chain(std::iter::once(b'\n')) {
-        if tail.len() == limit {
-            tail.pop_front();
-        }
-        tail.push_back(byte);
     }
 }

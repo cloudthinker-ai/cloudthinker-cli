@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Display, Formatter};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -365,10 +365,7 @@ fn without_credentials(remote: &str) -> String {
     }
 }
 
-pub fn line_text(repository: &Path, file: &str, line: u64) -> String {
-    let Ok(text) = std::fs::read_to_string(repository.join(file)) else {
-        return String::new();
-    };
+fn extract_line(text: &str, line: u64) -> String {
     let Some(index) = line
         .checked_sub(1)
         .and_then(|index| usize::try_from(index).ok())
@@ -379,6 +376,24 @@ pub fn line_text(repository: &Path, file: &str, line: u64) -> String {
         .nth(index)
         .map(|row| cut_to(row, MAX_LINE_TEXT_BYTES).to_string())
         .unwrap_or_default()
+}
+
+pub fn line_texts<'a>(
+    repository: &Path,
+    targets: impl IntoIterator<Item = (&'a str, u64)>,
+) -> Vec<String> {
+    let mut cache: HashMap<&'a str, Option<String>> = HashMap::new();
+    targets
+        .into_iter()
+        .map(|(file, line)| {
+            let content = cache
+                .entry(file)
+                .or_insert_with(|| std::fs::read_to_string(repository.join(file)).ok());
+            content
+                .as_deref()
+                .map_or_else(String::new, |text| extract_line(text, line))
+        })
+        .collect()
 }
 
 pub fn collect_snapshot(cwd: &Path, scope: &ReviewScope) -> Result<ReviewSnapshot, ReviewError> {
@@ -402,7 +417,7 @@ pub fn collect_snapshot(cwd: &Path, scope: &ReviewScope) -> Result<ReviewSnapsho
     let mut diff = tracked_diff(&repository, &filters, &base_sha)?;
     for path in untracked {
         let remaining = MAX_DIFF_BYTES.saturating_sub(diff.len());
-        diff.push_str(&untracked_diff(&repository, &filters, &path, remaining)?);
+        diff.push_str(&untracked_diff(&repository, &path, remaining)?);
     }
     validate_diff(&diff)?;
     let changed_lines = changed_line_map(&diff).map_err(ReviewError::UnsupportedInput)?;
@@ -603,43 +618,92 @@ fn tracked_diff(
     })
 }
 
-fn untracked_diff(
-    repository: &Path,
-    filters: &[String],
-    path: &str,
-    limit: usize,
-) -> Result<String, ReviewError> {
-    let output = git_output_limited(
-        repository,
-        &with_filters(
-            filters,
-            &[
-                "-c",
-                "core.quotePath=false",
-                "diff",
-                "--no-index",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--unified=3",
-                "--",
-                "/dev/null",
-                path,
-            ],
-        ),
-        limit,
-        "review diff",
-    )?;
-    if !matches!(output.status.code(), Some(0 | 1)) {
-        return Err(ReviewError::Git(git_error(&output)));
+fn untracked_file_mode(metadata: &std::fs::Metadata) -> &'static str {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 != 0 {
+            return "100755";
+        }
     }
-    let diff = String::from_utf8(output.stdout).map_err(|_| {
-        ReviewError::UnsupportedInput(format!("{path} is not UTF-8 text and cannot be reviewed"))
-    })?;
-    if diff.contains("Binary files ") || diff.contains("GIT binary patch") {
+    #[cfg(not(unix))]
+    let _ = metadata;
+    "100644"
+}
+
+fn untracked_diff(repository: &Path, path: &str, limit: usize) -> Result<String, ReviewError> {
+    const NO_NEWLINE: &str = "\\ No newline at end of file\n";
+    let absolute = repository.join(path);
+    let metadata = std::fs::symlink_metadata(&absolute)
+        .map_err(|error| ReviewError::Io(format!("cannot inspect {path}: {error}")))?;
+    if !metadata.file_type().is_file() {
+        return Err(ReviewError::UnsupportedInput(format!(
+            "unsupported non-regular file in review scope: {path}"
+        )));
+    }
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(ReviewError::UnsupportedInput(format!(
+            "{path} exceeds the 128 KiB per-file review limit"
+        )));
+    }
+    let file = std::fs::File::open(&absolute)
+        .map_err(|error| ReviewError::Io(format!("cannot read {path}: {error}")))?;
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.take(MAX_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| ReviewError::Io(format!("cannot read {path}: {error}")))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(ReviewError::UnsupportedInput(format!(
+            "{path} exceeds the 128 KiB per-file review limit"
+        )));
+    }
+    if bytes.is_empty() {
+        return Ok(String::new());
+    }
+    if bytes.contains(&0) {
         return Err(ReviewError::UnsupportedInput(format!(
             "binary file is not supported in local review: {path}"
         )));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        ReviewError::UnsupportedInput(format!("{path} is not UTF-8 text and cannot be reviewed"))
+    })?;
+    let has_trailing_newline = text.ends_with('\n');
+    let body = text.strip_suffix('\n').unwrap_or(&text);
+    let line_count = body.split('\n').count();
+    let mode = untracked_file_mode(&metadata);
+    let range = if line_count == 1 {
+        String::from("+1")
+    } else {
+        format!("+1,{line_count}")
+    };
+    let header = format!(
+        "diff --git a/{path} b/{path}\nnew file mode {mode}\n--- /dev/null\n+++ b/{path}\n@@ -0,0 {range} @@\n"
+    );
+    let total_len = header
+        .len()
+        .saturating_add(body.len())
+        .saturating_add(line_count)
+        .saturating_add(1)
+        .saturating_add(if has_trailing_newline {
+            0
+        } else {
+            NO_NEWLINE.len()
+        });
+    if total_len > limit {
+        return Err(ReviewError::UnsupportedInput(
+            "review diff exceeds its configured size limit".into(),
+        ));
+    }
+    let mut diff = String::with_capacity(total_len);
+    diff.push_str(&header);
+    for line in body.split('\n') {
+        diff.push('+');
+        diff.push_str(line);
+        diff.push('\n');
+    }
+    if !has_trailing_newline {
+        diff.push_str(NO_NEWLINE);
     }
     Ok(diff)
 }

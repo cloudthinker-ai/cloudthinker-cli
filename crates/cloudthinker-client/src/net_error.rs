@@ -582,6 +582,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_5xx_with_a_server_message_shows_that_message_and_code() {
+        let body = r#"{"error":{"code":"cli_conversation_search_disabled","message":"Conversation search is turned off on this CloudThinker instance. Ask an administrator to turn it on.","retryable":false}}"#;
+        let error = whoami_error(
+            ResponseTemplate::new(503).set_body_raw(body, "application/json"),
+            1,
+        )
+        .await;
+
+        assert_eq!(
+            error.to_string(),
+            "Conversation search is turned off on this CloudThinker instance. Ask an administrator to turn it on. [code: cli_conversation_search_disabled]"
+        );
+    }
+
+    #[tokio::test]
     async fn an_html_page_from_a_captive_portal_is_named_as_such() {
         let error = whoami_error(
             ResponseTemplate::new(200)

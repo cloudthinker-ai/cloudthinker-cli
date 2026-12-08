@@ -100,7 +100,7 @@ impl<'a> OperationIssuance<'a> {
 
 #[derive(Clone)]
 pub struct WorkerClient {
-    base_url: String,
+    origin: String,
     cli_version: String,
     wire: Arc<RwLock<Wire>>,
     observed: Arc<Observed>,
@@ -109,11 +109,13 @@ pub struct WorkerClient {
 
 impl WorkerClient {
     pub fn new(base_url: &str, credential: &str, cli_version: &str) -> CtResult<Self> {
+        let origin = validate_worker_origin(base_url)?;
         let headers = authorized_headers(cli_version, credential)?;
+        let wire = client_for_origin(&origin, headers)?;
         Ok(Self {
-            base_url: base_url.to_owned(),
+            origin,
             cli_version: cli_version.to_owned(),
-            wire: Arc::new(RwLock::new(client(base_url, headers)?)),
+            wire: Arc::new(RwLock::new(wire)),
             observed: Arc::new(Observed::default()),
             leased: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -131,7 +133,7 @@ impl WorkerClient {
             return Ok(api.clone());
         }
         let headers = lease_headers(&self.cli_version, worker, fence, lease_token)?;
-        let api = client(&self.base_url, headers)?.api;
+        let api = client_for_origin(&self.origin, headers)?.api;
         leased.retain(|(id, _), _| *id != assignment);
         leased.insert((assignment, fence), api.clone());
         Ok(api)
@@ -183,7 +185,7 @@ impl WorkerClient {
 
     pub fn adopt(&self, token: &str) -> CtResult<()> {
         let headers = authorized_headers(&self.cli_version, token)?;
-        let wire = client(&self.base_url, headers)?;
+        let wire = client_for_origin(&self.origin, headers)?;
         *self.wire.write().unwrap_or_else(PoisonError::into_inner) = wire;
         self.observed.rotate_due.store(false, Ordering::Relaxed);
         Ok(())
@@ -575,7 +577,7 @@ fn authorized_headers(cli_version: &str, credential: &str) -> CtResult<HeaderMap
     Ok(headers)
 }
 
-fn client(base_url: &str, headers: reqwest::header::HeaderMap) -> CtResult<Wire> {
+fn validate_worker_origin(base_url: &str) -> CtResult<String> {
     let origin = origin_of(base_url)?;
     let url =
         url::Url::parse(&origin).map_err(|_| CtError::Usage("invalid worker origin".into()))?;
@@ -587,6 +589,15 @@ fn client(base_url: &str, headers: reqwest::header::HeaderMap) -> CtResult<Wire>
             "worker requires HTTPS; HTTP is allowed only on loopback".into(),
         ));
     }
+    Ok(origin)
+}
+
+fn client(base_url: &str, headers: reqwest::header::HeaderMap) -> CtResult<Wire> {
+    let origin = validate_worker_origin(base_url)?;
+    client_for_origin(&origin, headers)
+}
+
+fn client_for_origin(origin: &str, headers: reqwest::header::HeaderMap) -> CtResult<Wire> {
     let http = crate::tls::http_client_builder()
         .default_headers(headers)
         .timeout(Duration::from_secs(25))
@@ -595,9 +606,9 @@ fn client(base_url: &str, headers: reqwest::header::HeaderMap) -> CtResult<Wire>
         .build()
         .map_err(|_| CtError::Transport("worker HTTP client unavailable".into()))?;
     Ok(Wire {
-        api: cloudthinker_api::Client::new_with_client(&origin, http.clone()),
+        api: cloudthinker_api::Client::new_with_client(origin, http.clone()),
         http,
-        origin,
+        origin: origin.to_owned(),
     })
 }
 
@@ -732,7 +743,11 @@ pub(crate) async fn read_capped(
     {
         return Err(CappedReadError::TooLarge(max_bytes));
     }
-    let mut body = Vec::new();
+    let initial_cap = reply
+        .content_length()
+        .and_then(|len| usize::try_from(len).ok())
+        .map_or(0, |len| len.min(max_bytes).min(1024 * 1024));
+    let mut body = Vec::with_capacity(initial_cap);
     while let Some(chunk) = reply.chunk().await? {
         if body.len().saturating_add(chunk.len()) > max_bytes {
             return Err(CappedReadError::TooLarge(max_bytes));

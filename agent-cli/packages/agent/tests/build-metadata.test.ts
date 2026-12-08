@@ -14,6 +14,9 @@ test("CA-AD-5 release packaging identifies monorepo source and rejects malformed
 			cpSync(new URL(`../${path}`, import.meta.url), join(pkg, path), { recursive: true });
 		}
 		symlinkSync(new URL("../node_modules", import.meta.url), join(pkg, "node_modules"), "dir");
+		const reviewSetup = join(root, "executor/app/skills/public/review-setup");
+		mkdirSync(reviewSetup, { recursive: true });
+		cpSync(new URL("../../../../executor/app/skills/public/review-setup/SKILL.md", import.meta.url), join(reviewSetup, "SKILL.md"));
 		const compiler = join(root, "fixture-compiler");
 		writeFileSync(compiler, '#!/bin/sh\nwhile [ "$1" != "--outfile" ]; do shift; done\nprintf fixture > "$2"\n', { mode: 0o755 });
 		const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();

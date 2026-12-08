@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import { initTheme, keyText } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { setCapabilityOverrides, visibleWidth } from "@earendil-works/pi-tui";
 
 import {
 	LINKING_LINE,
@@ -151,7 +151,13 @@ test("monochrome logo preserves its silhouette without escape sequences", () => 
 	assert.ok(mono.some((row) => visibleWidth(row) === LOGO_WIDTH));
 });
 
+function forceTruecolor(t: test.TestContext) {
+	setCapabilityOverrides({ trueColor: true });
+	t.after(() => setCapabilityOverrides({}));
+}
+
 test("the logo keeps its lit Ice shading and white star rim in truecolor", (t) => {
+	forceTruecolor(t);
 	const previous = process.env.NO_COLOR;
 	t.after(() => { if (previous === undefined) delete process.env.NO_COLOR; else process.env.NO_COLOR = previous; });
 	delete process.env.NO_COLOR;
@@ -166,7 +172,8 @@ test("the logo keeps its lit Ice shading and white star rim in truecolor", (t) =
 	assert.doesNotMatch(header, /\u001b/);
 });
 
-test("a light theme darkens every Ice color to stay readable", async () => {
+test("a light theme darkens every Ice color to stay readable", async (t) => {
+	forceTruecolor(t);
 	const { getThemeByName } = await import(new URL("./modes/interactive/theme/theme.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href);
 	initTheme("dark");
 	const light = getThemeByName("light")!;
@@ -205,7 +212,8 @@ test("NO_COLOR bypasses logo styling at the header boundary", (t) => {
 	assert.ok(rows.slice(0, monochrome.length).every((row) => !row.includes("\u001b")));
 });
 
-test("an unknown palette color falls back to the dark Ice palette instead of crashing", () => {
+test("an unknown palette color falls back to the dark Ice palette instead of crashing", (t) => {
+	forceTruecolor(t);
 	const ansiTheme: HeaderStyler = {
 		...plain,
 		getFgAnsi: (color) => color === "text" ? "\u001b[38;5;5m" : "",

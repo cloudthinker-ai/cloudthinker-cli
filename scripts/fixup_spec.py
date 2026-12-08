@@ -34,6 +34,8 @@ blockers (arch plan §Codegen spike) plus one determinism fix:
 10. Drop `nullable` from an optional header parameter. Progenitor already
    wraps it in `Option`, and a nullable one becomes `Option<Option<T>>`, which
    its header code cannot render.
+11. Make each newly added response field optional, so the CLI still reads the
+   answer from an older stable backend that does not send the field yet.
 """
 
 from __future__ import annotations
@@ -53,6 +55,9 @@ LEGACY_STATUS_VALUES = {
 }
 LEGACY_COUNT_FIELDS = {
     "RunPublic": {"findings_fixed": ("findings_resolved", "Findings Resolved")},
+}
+NEWER_RESPONSE_FIELDS = {
+    "LoupeSetupReadinessView": ("stage",),
 }
 
 
@@ -247,6 +252,14 @@ def _accept_legacy_count_fields(spec: dict) -> None:
             properties.setdefault(old, {"title": title, "type": properties[field]["type"]})
 
 
+def _accept_missing_newer_fields(spec: dict) -> None:
+    schemas = spec.get("components", {}).get("schemas", {})
+    for name, fields in NEWER_RESPONSE_FIELDS.items():
+        required = schemas.get(name, {}).get("required")
+        if required is not None:
+            required[:] = [field for field in required if field not in fields]
+
+
 def fixup(spec: dict) -> dict:
     spec = _fix_nullable(spec)
     _fix_exclusive_bounds(spec)
@@ -259,6 +272,7 @@ def fixup(spec: dict) -> dict:
     _drop_nullable_optional_headers(spec)
     _accept_legacy_status_values(spec)
     _accept_legacy_count_fields(spec)
+    _accept_missing_newer_fields(spec)
     prune_unused_schemas(spec)
     return spec
 

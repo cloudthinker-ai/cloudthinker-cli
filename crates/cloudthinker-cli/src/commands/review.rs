@@ -558,11 +558,13 @@ async fn upload(
     result: &LocalReviewResult,
     started: std::time::Instant,
 ) -> bool {
-    let line_texts = result
-        .findings
-        .iter()
-        .map(|finding| local_review::line_text(&snapshot.repository, &finding.file, finding.line))
-        .collect::<Vec<_>>();
+    let line_texts = local_review::line_texts(
+        &snapshot.repository,
+        result
+            .findings
+            .iter()
+            .map(|finding| (finding.file.as_str(), finding.line)),
+    );
     let findings = result
         .findings
         .iter()

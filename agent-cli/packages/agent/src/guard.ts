@@ -4,6 +4,7 @@ import { SUBCOMMANDS } from "@cloudthinker/cloud/src/commands.ts";
 import { PRODUCT_NAME } from "@cloudthinker/cloud/src/header.ts";
 
 import { BUILTIN_SLASH_COMMANDS } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/slash-commands.js";
+import { builtInExtensions } from "../node_modules/@earendil-works/pi-coding-agent/dist/extensions/index.js";
 import { applyAwarenessUi } from "./awareness.ts";
 import { applyClearScreenKey } from "./clear-screen.ts";
 import { applyFilePicker } from "./file-picker.ts";
@@ -179,6 +180,20 @@ export function builtinSlashCommands(): SlashCommand[] {
 	return BUILTIN_SLASH_COMMANDS as unknown as SlashCommand[];
 }
 
+export const REPLACED_BUILTIN_EXTENSIONS: readonly string[] = ["tool-search"];
+
+export function removeReplacedExtensions(extensions: (object | ((...args: never[]) => unknown))[]): string[] {
+	const removed: string[] = [];
+	for (let index = extensions.length - 1; index >= 0; index -= 1) {
+		const extension = extensions[index];
+		if (typeof extension === "object" && "name" in extension && typeof extension.name === "string" && REPLACED_BUILTIN_EXTENSIONS.includes(extension.name)) {
+			extensions.splice(index, 1);
+			removed.push(extension.name);
+		}
+	}
+	return removed;
+}
+
 export function applyGuard(): void {
 	applyMermaidUi();
 	wrapSubmitHandler(interactiveModePrototype());
@@ -194,6 +209,9 @@ export function applyGuard(): void {
 	if (!copy) throw new Error("pi's BUILTIN_SLASH_COMMANDS no longer offers /copy, so /copy N cannot be described");
 	copy.description = COPY_DESCRIPTION;
 	copy.argumentHint = "[N]";
+	if (removeReplacedExtensions(builtInExtensions).length !== REPLACED_BUILTIN_EXTENSIONS.length) {
+		throw new Error(`pi's builtInExtensions no longer offers ${REPLACED_BUILTIN_EXTENSIONS.join(" and ")}`);
+	}
 	applyReasoningUiGuard();
 	applyThinkingUi();
 	applyAwarenessUi();

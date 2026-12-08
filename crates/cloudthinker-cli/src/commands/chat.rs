@@ -420,13 +420,16 @@ fn finish(view: &RunView, json: bool) -> ExitCode {
         }
         RunStatus::Failed => {
             if !json {
-                let suffix = view
-                    .failure_kind
-                    .as_deref()
-                    .map(|k| format!(" ({k})"))
-                    .unwrap_or_default();
-                let detail = view.message.as_deref().unwrap_or("the run failed");
-                output::eprintln_error(&format!("{detail}{suffix}"));
+                let kind = view.failure_kind.as_deref();
+                let line = match kind.and_then(output::failure_reason) {
+                    Some(reason) => reason.to_owned(),
+                    None => {
+                        let detail = view.message.as_deref().unwrap_or("the run failed");
+                        let suffix = kind.map(|k| format!(" ({k})")).unwrap_or_default();
+                        format!("{detail}{suffix}")
+                    }
+                };
+                output::eprintln_error(&line);
             }
             ExitCode::JobFailed
         }

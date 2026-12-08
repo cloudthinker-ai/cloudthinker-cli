@@ -170,7 +170,7 @@ def _runtime_sources() -> dict[str, bytes]:
     }
     package_root = EXECUTOR_SCRIPTS / "cyber_discovery"
     for source in sorted(package_root.rglob("*.py")):
-        if "__pycache__" in source.parts:
+        if "__pycache__" in source.parts or source == package_root / "cli.py":
             continue
         relative = source.relative_to(EXECUTOR_SCRIPTS).as_posix()
         sources[relative] = source.read_bytes()
@@ -261,13 +261,20 @@ def _check_runtime_closure(sources: dict[str, bytes]) -> None:
 
 def _zip_bytes(files: dict[str, bytes]) -> bytes:
     output = io.BytesIO()
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
+    with zipfile.ZipFile(
+        output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as archive:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, date_time=ZIP_TIMESTAMP)
-            info.compress_type = zipfile.ZIP_STORED
+            info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, data)
+            archive.writestr(
+                info,
+                data,
+                compress_type=zipfile.ZIP_DEFLATED,
+                compresslevel=9,
+            )
     return output.getvalue()
 
 

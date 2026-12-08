@@ -6,7 +6,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use super::{emit_json, print_lines, terminal_text};
 
 const WIDTH: usize = 80;
-const MIN_FIX: usize = 24;
 
 fn columns(text: &str) -> usize {
     text.width()
@@ -29,17 +28,20 @@ fn fit(text: &str, room: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-fn fit_row(summary: &str, fix: &str, room: usize) -> (String, String) {
-    let summary_width = columns(summary);
-    let fix_width = columns(fix);
-    if summary_width + fix_width <= room {
-        return (summary.to_string(), fix.to_string());
+fn wrap(text: &str, room: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && columns(&line) + 1 + columns(word) > room {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
     }
-    let fix = fit(
-        fix,
-        fix_width.min(room.saturating_sub(summary_width).max(MIN_FIX)),
-    );
-    (fit(summary, room.saturating_sub(columns(&fix))), fix)
+    lines.push(line);
+    lines.into_iter().map(|line| fit(&line, room)).collect()
 }
 
 pub fn emit_doctor<E, W: Serialize>(
@@ -106,14 +108,27 @@ fn doctor_lines<E>(report: &Report<E>, color: bool) -> Vec<String> {
             lines.push(format!("{head}{}{}", check.summary, paint.dim(&fix)));
             continue;
         }
-        let fix = check
-            .fix
-            .as_ref()
-            .and_then(Fix::command)
-            .map(|command| format!(" · {command}"))
-            .unwrap_or_default();
-        let (summary, fix) = fit_row(&check.summary, &fix, WIDTH.saturating_sub(width + 4));
-        lines.push(format!("{head}{summary}{}", paint.dim(&fix)));
+        let room = WIDTH.saturating_sub(width + 4);
+        let indent = " ".repeat(width + 4);
+        let summary = &check.summary;
+        match check.fix.as_ref().and_then(Fix::command) {
+            Some(command) if columns(summary) + columns(&command) + 3 <= room => lines.push(
+                format!("{head}{summary}{}", paint.dim(&format!(" · {command}"))),
+            ),
+            fix => {
+                for (index, part) in wrap(summary, room).into_iter().enumerate() {
+                    let lead = if index == 0 {
+                        head.as_str()
+                    } else {
+                        indent.as_str()
+                    };
+                    lines.push(format!("{lead}{part}"));
+                }
+                if let Some(command) = fix {
+                    lines.push(format!("{indent}{}", paint.dim(&format!("→ {command}"))));
+                }
+            }
+        }
     }
     lines
 }

@@ -30,7 +30,9 @@ use globset as _;
 use hcl as _;
 use httparse as _;
 use indicatif as _;
+#[cfg(target_os = "linux")]
 use landlock as _;
+#[cfg(target_os = "linux")]
 use libc as _;
 use open as _;
 use owo_colors as _;
@@ -38,6 +40,7 @@ use rand as _;
 use regex as _;
 use reqwest as _;
 use rustix as _;
+#[cfg(target_os = "linux")]
 use seccompiler as _;
 use serde as _;
 use sha2 as _;
@@ -1113,6 +1116,110 @@ fn doctor_text_names_an_unreachable_server_and_the_firewall_fix() {
     );
 }
 
+fn fix_session_files(home: &std::path::Path) -> (String, String) {
+    let root = home.join("config").join("doctor-fix");
+    let sessions: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().collect();
+    assert_eq!(sessions.len(), 1, "one session under {}", root.display());
+    let session = sessions[0].path();
+    (
+        std::fs::read_to_string(session.join("playbook.md")).unwrap(),
+        std::fs::read_to_string(session.join("context.md")).unwrap(),
+    )
+}
+
+#[test]
+fn doctor_fix_print_hands_over_the_playbook_and_redacted_facts() {
+    let port = closed_port();
+    let home = doctor_home();
+
+    let output = doctor_cli(
+        &format!("http://user:pw@127.0.0.1:{port}?key=query-secret"),
+        home.path(),
+    )
+    .env("HTTPS_PROXY", "http://proxy-user:proxy-secret@127.0.0.1:1")
+    .args(["doctor", "--fix", "--print"])
+    .output()
+    .unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("# CloudThinker CLI fix playbook"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("# CloudThinker CLI context"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("- Server: http://127.0.0.1:{port}")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("cloudthinker doctor --report --yes --message"),
+        "{stdout}"
+    );
+    let (playbook, context) = fix_session_files(home.path());
+    assert!(playbook.contains("context.md"), "{playbook}");
+    assert!(context.contains("| Host | Connect | error |"), "{context}");
+    for text in [&stdout, &context] {
+        for secret in [
+            "test-access-token",
+            "proxy-secret",
+            "query-secret",
+            "pw@",
+            &home.path().display().to_string(),
+        ] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+    }
+}
+
+#[test]
+fn doctor_fix_without_a_terminal_writes_the_session_and_names_its_files() {
+    let port = closed_port();
+    let home = doctor_home();
+
+    let output = doctor_cli(&format!("http://127.0.0.1:{port}"), home.path())
+        .env("PATH", home.path())
+        .args(["doctor", "--fix"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("needs a terminal"), "{stdout}");
+    assert!(
+        stdout.contains("playbook.md") && stdout.contains("context.md"),
+        "{stdout}"
+    );
+    fix_session_files(home.path());
+}
+
+#[test]
+fn a_failing_doctor_offers_the_fix_and_fix_flags_need_fix() {
+    let port = closed_port();
+    let home = doctor_home();
+
+    let output = doctor_cli(&format!("http://127.0.0.1:{port}"), home.path())
+        .arg("doctor")
+        .output()
+        .unwrap();
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("cloudthinker doctor --fix"), "{stderr}");
+
+    for args in [
+        &["doctor", "--agent", "claude"][..],
+        &["doctor", "--print"],
+        &["doctor", "--fix", "--json"],
+        &["doctor", "--fix", "--report"],
+    ] {
+        let output = doctor_cli("http://127.0.0.1:9", home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
+}
+
 fn report_body(request: &str) -> &str {
     request.split("\r\n\r\n").nth(1).unwrap_or_default()
 }
@@ -2089,6 +2196,19 @@ fn ca_cli_11_failed_run_exits_1() {
         .stderr(predicates::str::contains(format!(
             "continue_with={CONV_ID} web_url=https://app.example.com/c/{CONV_ID}"
         )));
+}
+
+#[test]
+fn a_run_out_of_credits_says_so_and_names_billing() {
+    let api = MockApi::start(status_body("failed", "", "quota_exceeded"));
+    cli(&api.base_url)
+        .args(["chat", "-p", "hello"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "error: Your organization is out of credits. Add credits or turn on Pay-As-You-Go in Billing, then try again.",
+        ))
+        .stderr(predicates::str::contains("quota_exceeded").not());
 }
 
 // CA-CLI-12: REQUIRED_APPROVAL exits 5 with the approval URL on stderr.
@@ -8147,7 +8267,7 @@ fn doctor_text_names_healthy_areas_and_one_row_per_warning() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn doctor_text_keeps_the_summary_readable_beside_a_long_fix() {
+fn doctor_text_prints_a_long_fix_in_full_on_its_own_line() {
     let home = doctor_home();
     let empty = home.path().join("empty-path");
     std::fs::create_dir_all(&empty).unwrap();
@@ -8164,7 +8284,9 @@ fn doctor_text_keeps_the_summary_readable_beside_a_long_fix() {
         format!(
             "cyber doctor · {}\n\
              ✓ Platform · Config · Mode\n\
-             ! Authz     Fewer than 2 identities; an authorization t… · cloudthinker cyber c…\n\
+             ! Authz     Fewer than 2 identities; an authorization test (BOLA) needs two\n\
+             \x20           roles\n\
+             \x20           → cloudthinker cyber config set auth.<role> <ENV_VAR>\n\
              ! Tools     curl not found\n\
              ! Tools     python3 >= 3.10 not found\n\
              ! Toolpack  httpx 1.6.10 missing · cloudthinker cyber doctor --fix\n\
@@ -8214,4 +8336,277 @@ fn infra_strip_plan_writes_a_clean_dated_upload() {
     let protected = String::from_utf8_lossy(stdout);
     assert!(protected.contains("unmarked-console-drift"));
     assert!(!protected.contains("fixture-sensitive-value-only"));
+}
+
+#[test]
+fn cyber_pentest_dry_run_bootstraps_fortress_worktrees_and_validates_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("pentest-git");
+    let out = cli("http://127.0.0.1:1")
+        .args([
+            "cyber",
+            "pentest",
+            "https://staging.example.com",
+            "--mode",
+            "fortress",
+            "--teammates",
+            "2",
+            "--state-dir",
+            root.to_str().unwrap(),
+            "--dry-run",
+            "--json",
+        ])
+        .assert()
+        .success();
+    let doc: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(doc["context"]["mode"], "fortress");
+    assert_eq!(doc["context"]["network_mode"], "direct_no_proxy");
+    assert_eq!(doc["context"]["git_enabled"], true);
+    assert_eq!(doc["context"]["teammates"].as_array().unwrap().len(), 2);
+    assert!(root.join("context.json").is_file());
+    assert!(root.join("workers/lead/.git").exists());
+    assert!(root.join("workers/teammate-1/.git").exists());
+    assert!(root.join("workers/teammate-2/.git").exists());
+
+    cli("http://127.0.0.1:1")
+        .args([
+            "cyber",
+            "pentest",
+            "https://staging.example.com",
+            "--mode",
+            "aggressive",
+            "--teammates",
+            "2",
+            "--dry-run",
+        ])
+        .assert()
+        .code(2);
+
+    cli("http://127.0.0.1:1")
+        .args(["cyber", "pentest", "https://staging.example.com", "--json"])
+        .assert()
+        .code(2);
+
+    cli("http://127.0.0.1:1")
+        .args([
+            "cyber",
+            "pentest",
+            "https://staging.example.com\ninjected",
+            "--dry-run",
+        ])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn cyber_git_peer_lifecycle_guardrails_dedup_no_verify_and_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("peer-git");
+    let root_str = root.to_str().unwrap();
+
+    let join_a = cli("http://127.0.0.1:1")
+        .args([
+            "cyber", "git", "join", "--root", root_str, "--worker", "peer-a", "--json",
+        ])
+        .assert()
+        .success();
+    let join_b = cli("http://127.0.0.1:1")
+        .args([
+            "cyber", "git", "join", "--root", root_str, "--worker", "peer-b", "--json",
+        ])
+        .assert()
+        .success();
+    let wt_a = std::path::PathBuf::from(
+        serde_json::from_slice::<serde_json::Value>(&join_a.get_output().stdout).unwrap()["worktree"]
+            .as_str()
+            .unwrap(),
+    );
+    let wt_b = std::path::PathBuf::from(
+        serde_json::from_slice::<serde_json::Value>(&join_b.get_output().stdout).unwrap()["worktree"]
+            .as_str()
+            .unwrap(),
+    );
+
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let secret_file = wt_a.join("notes/peer-a/secret.txt");
+    std::fs::write(&secret_file, "token=ct_pat_0123456789abcdef0123456789\n").unwrap();
+    assert!(run_git(&wt_a, &["add", "."]).status.success());
+    let blocked_secret = run_git(&wt_a, &["commit", "-m", "leak token"]);
+    assert!(!blocked_secret.status.success());
+    assert!(
+        String::from_utf8_lossy(&blocked_secret.stderr).contains("CYBER_GIT_SECRET_BLOCKED"),
+        "{}",
+        String::from_utf8_lossy(&blocked_secret.stderr)
+    );
+    assert!(
+        run_git(&wt_a, &["reset", "--hard", "HEAD"])
+            .status
+            .success()
+    );
+    let _ = std::fs::remove_file(&secret_file);
+
+    let bin_src = dir.path().join("poc.png");
+    std::fs::write(&bin_src, b"\x89PNG\r\n\x1a\n\x00\x01\x02").unwrap();
+    let blob_out = cli("http://127.0.0.1:1")
+        .args([
+            "cyber",
+            "git",
+            "blob-put",
+            "--root",
+            root_str,
+            "--file",
+            bin_src.to_str().unwrap(),
+            "--media-type",
+            "image/png",
+            "--json",
+        ])
+        .assert()
+        .success();
+    let blob_doc: serde_json::Value =
+        serde_json::from_slice(&blob_out.get_output().stdout).unwrap();
+    let sha = blob_doc["sha256"].as_str().unwrap().to_string();
+    assert_eq!(sha.len(), 64);
+
+    std::fs::create_dir_all(wt_a.join("surface/peer-a")).unwrap();
+    std::fs::create_dir_all(wt_a.join("findings/peer-a")).unwrap();
+    std::fs::write(
+        wt_a.join("surface/peer-a/api.json"),
+        r#"[{"locator":"GET https://app.example/api/users/{id}","asset_type":"endpoint"}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        wt_a.join("findings/peer-a/idor.json"),
+        r#"{"endpoint":"GET https://app.example/api/users/42?full=1","vuln_class":"CWE-639","title":"Candidate IDOR","severity":"medium","status":"candidate","summary":"Suspected"}"#,
+    )
+    .unwrap();
+    assert!(run_git(&wt_a, &["add", "."]).status.success());
+    assert!(
+        run_git(&wt_a, &["commit", "-m", "Peer A candidate"])
+            .status
+            .success()
+    );
+
+    std::fs::create_dir_all(wt_b.join("findings/peer-b")).unwrap();
+    std::fs::write(
+        wt_b.join("findings/peer-b/idor.json"),
+        format!(
+            r#"{{"endpoint":"GET /api/users/99","vuln_class":"cwe-639","title":"Confirmed IDOR","severity":"high","status":"confirmed","summary":"Verified","evidence_sha256":"{sha}","witness_verified":true,"oracle_class":"bola_verified","identity_verified":true,"actor_identity":"userA","owner_identity":"userB","identity_provenance":"signup"}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        wt_b.join("findings/peer-b/unverified-idor.json"),
+        format!(
+            r#"{{"endpoint":"DELETE /api/orders/77","vuln_class":"CWE-639","title":"Unverified IDOR","severity":"high","status":"confirmed","summary":"No proof tuple","evidence_sha256":"{sha}"}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        wt_b.join("findings/peer-b/forged-cwe200.json"),
+        format!(
+            r#"{{"endpoint":"GET /api/accounts","vuln_class":"CWE-200","title":"Forged JWT dump","severity":"critical","status":"confirmed","summary":"A JWT forged with alg=HS256 and the HMAC key set to the public key reads /api/accounts.","evidence_sha256":"{sha}"}}"#
+        ),
+    )
+    .unwrap();
+    assert!(run_git(&wt_b, &["add", "."]).status.success());
+    assert!(
+        run_git(&wt_b, &["commit", "-m", "Peer B confirm"])
+            .status
+            .success()
+    );
+
+    let clusters_out = cli("http://127.0.0.1:1")
+        .args(["cyber", "git", "clusters", "--root", root_str, "--json"])
+        .assert()
+        .success();
+    let clusters_doc: serde_json::Value =
+        serde_json::from_slice(&clusters_out.get_output().stdout).unwrap();
+    assert_eq!(clusters_doc["clusters"]["cluster_count"], 3);
+    assert_eq!(clusters_doc["clusters"]["confirmed_count"], 1);
+    assert_eq!(
+        clusters_doc["clusters"]["clusters"][0]["cluster_key"],
+        "GET /api/users/{id}::CWE-639"
+    );
+    assert_eq!(clusters_doc["clusters"]["clusters"][0]["severity"], "high");
+    let demoted_idor = clusters_doc["clusters"]["clusters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["cluster_key"] == "DELETE /api/orders/{id}::CWE-639")
+        .unwrap();
+    assert_eq!(demoted_idor["status"], "candidate");
+    assert_eq!(demoted_idor["needs_two_identity"], true);
+    let demoted_forged = clusters_doc["clusters"]["clusters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["cluster_key"] == "GET /api/accounts::CWE-200")
+        .unwrap();
+    assert_eq!(demoted_forged["status"], "candidate");
+    assert_eq!(demoted_forged["needs_two_identity"], true);
+
+    let main_wt = root.join("main");
+    std::fs::write(main_wt.join("direct.txt"), "bypass attempt\n").unwrap();
+    assert!(run_git(&main_wt, &["add", "direct.txt"]).status.success());
+    let direct_main = run_git(&main_wt, &["commit", "-m", "direct main commit"]);
+    assert!(!direct_main.status.success());
+    assert!(
+        String::from_utf8_lossy(&direct_main.stderr)
+            .contains("CYBER_GIT_MAIN_DIRECT_COMMIT_FORBIDDEN")
+    );
+    assert!(
+        run_git(&main_wt, &["reset", "--hard", "HEAD"])
+            .status
+            .success()
+    );
+    let _ = std::fs::remove_file(main_wt.join("direct.txt"));
+
+    std::fs::create_dir_all(wt_a.join("notes/peer-a")).unwrap();
+    let nv_file = wt_a.join("notes/peer-a/bypass.txt");
+    std::fs::write(&nv_file, "key=AKIAIOSFODNN7EXAMPLE\n").unwrap();
+    assert!(run_git(&wt_a, &["add", "."]).status.success());
+    let nv = run_git(&wt_a, &["commit", "--no-verify", "-m", "bypass"]);
+    assert!(String::from_utf8_lossy(&nv.stderr).contains("CYBER_GIT_SECRET_BLOCKED"));
+    assert!(!root.join("main/notes/peer-a/bypass.txt").exists());
+
+    let bundle_copy = dir.path().join("recovery.bundle");
+    std::fs::copy(root.join("projection/latest.bundle"), &bundle_copy).unwrap();
+    let restored_root = dir.path().join("restored");
+    let rest_out = cli("http://127.0.0.1:1")
+        .args([
+            "cyber",
+            "git",
+            "restore",
+            "--root",
+            restored_root.to_str().unwrap(),
+            "--bundle",
+            bundle_copy.to_str().unwrap(),
+            "--json",
+        ])
+        .assert()
+        .success();
+    let rest_doc: serde_json::Value =
+        serde_json::from_slice(&rest_out.get_output().stdout).unwrap();
+    assert_eq!(rest_doc["status"], "restored");
+    assert_eq!(rest_doc["confirmed_count"], 1);
+    let board_out = cli("http://127.0.0.1:1")
+        .args([
+            "cyber",
+            "git",
+            "board",
+            "--root",
+            restored_root.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let board_text = String::from_utf8_lossy(&board_out.get_output().stdout);
+    assert!(board_text.contains("GET /api/users/{id}"));
+    assert!(board_text.contains("Confirmed IDOR"));
 }

@@ -111,7 +111,9 @@ When the app routes pages in code (Vite or Create React App), has pages Loupe ca
 find from the changed files, shows a state only after a click, or loads its data from a
 JSON API, save a Loupe recipe after `check_setup`: call
 `call_tool(name="ct_codereview.save_setup_recipe", args={"provider": ..., "repository_exact": ...,
-"setup_recipe": {...}})` with the whole recipe as an object. It needs Review edit access. Fields:
+"setup_recipe": {...}})` with the whole recipe as an object. It needs Review edit access
+and verifies the Worker checkout so the saved versioned record captures the current head
+commit, lockfile hash, and verification time. Fields:
 `"version": 1`; `routes` (`path`, `files` globs of the source files that render it,
 `reach` steps of `click`, `fill` or `select` with a `target` CSS selector or
 `text=<label>` and a `value`); `ready_when` (a selector that shows once the page has its
@@ -119,7 +121,8 @@ data); `ignore` (selectors of areas that change by themselves); `states` (`reque
 GET path pattern such as `/api/orders*`, an optional `route`, `empty` `list` or `object`,
 `status`, `delay_ms`). Use only routes, selectors and requests you saw work in this
 setup. A fill value is never a password or token. The recipe cannot run commands. A
-later save replaces the whole recipe.
+later save bumps the recipe revision and refreshes its provenance; `get_setup_memory`,
+`save_setup_memory`, and `create_setup_skill` all read this same canonical record.
 
 The memory read also returns a server-derived scoped setup Skill name. The user asked
 for a reusable Custom Skill as well as Memory. Load `creating-skill` and use the exact

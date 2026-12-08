@@ -133,9 +133,15 @@ fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
 fn status_error(
     status: u16,
     headers: &reqwest::header::HeaderMap,
-    detail: Option<String>,
+    body: Option<&serde_json::Value>,
 ) -> CtError {
-    let error = status_line(status, headers, detail);
+    let error = match status_line(status, headers, body.and_then(error_message)) {
+        CtError::Api { status, detail } => CtError::Api {
+            status,
+            detail: with_error_code(detail, body.and_then(error_code)),
+        },
+        other => other,
+    };
     let Some(id) = request_id(headers) else {
         crate::cli_log::warn(&format!("API error {status}"));
         return error;
@@ -179,6 +185,7 @@ fn status_line(
                 headers,
             ))),
         },
+        501..=599 if detail.is_some() => CtError::Api { status, detail },
         500..=599 => CtError::Api {
             status,
             detail: Some(net_error::server_error_line(status)),
@@ -224,6 +231,36 @@ pub fn is_retryable_status(status: u16) -> bool {
 /// validation array; validation messages are flattened to one line.
 pub(crate) fn parse_error_message(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    error_message(&value)
+}
+
+pub(crate) fn parse_coded_error_message(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    with_error_code(error_message(&value), error_code(&value))
+}
+
+fn error_code(value: &serde_json::Value) -> Option<&str> {
+    value
+        .pointer("/error/code")
+        .and_then(serde_json::Value::as_str)
+        .filter(|code| {
+            !code.is_empty()
+                && code.len() <= 128
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        })
+}
+
+fn with_error_code(message: Option<String>, code: Option<&str>) -> Option<String> {
+    match (message, code) {
+        (Some(message), Some(code)) => Some(format!("{message} [code: {code}]")),
+        (None, Some(code)) => Some(format!("Request failed [code: {code}]")),
+        (message, None) => message,
+    }
+}
+
+fn error_message(value: &serde_json::Value) -> Option<String> {
     if let Some(message) = value
         .get("error")
         .and_then(|error| error.get("message"))
@@ -269,10 +306,8 @@ pub(crate) async fn to_ct_error_at(err: ApiError<()>, origin: &str) -> CtError {
             if status != 407 && status < 500 && is_page {
                 return CtError::Transport(NetFailure::web_page(&host).to_string());
             }
-            let detail = std::str::from_utf8(&body)
-                .ok()
-                .and_then(parse_error_message);
-            status_error(status, &headers, detail)
+            let envelope = serde_json::from_slice(&body).ok();
+            status_error(status, &headers, envelope.as_ref())
         }
         ApiError::InvalidResponsePayload(body, parse_err) => {
             if net_error::body_is_web_page(&body) {

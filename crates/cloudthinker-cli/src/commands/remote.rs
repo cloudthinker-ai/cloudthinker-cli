@@ -32,6 +32,7 @@ pub struct RemoteArgs {
 #[derive(Debug, Subcommand)]
 pub enum RemoteCommand {
     /// List the saved machines, or the agents running on one machine.
+    #[command(visible_alias = "list")]
     Ls(RemoteLsArgs),
     /// Remove a machine from the saved machines.
     Forget(RemoteForgetArgs),

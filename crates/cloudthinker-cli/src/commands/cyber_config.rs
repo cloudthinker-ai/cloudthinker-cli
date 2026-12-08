@@ -2,7 +2,7 @@
 //!
 //! The file is `.cloudthinker/config.toml` (project) or `~/.cloudthinker/config.toml`
 //! (user), and Cyber owns the `[cyber]` and `[cyber.auth]` tables inside it. The
-//! `cyber config` surface and `resolved_values` speak leaf keys (`app`,
+//! `cyber config` surface and `CyberConfigSnapshot` speak leaf keys (`app`,
 //! `auth.primary`); the `cyber.` prefix is added on write and stripped on read,
 //! so the file can carry other features' tables beside Cyber's.
 //!
@@ -23,29 +23,128 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use cloudthinker_client::CyberMode;
 use serde::Serialize;
+use uuid::Uuid;
 
-use crate::engine::exit::{self, ExitCode};
-use crate::engine::output;
+use super::render_fetched;
+use crate::engine::exit::ExitCode;
+use crate::engine::{output, private_fs};
 
-/// The table Cyber owns inside the shared project config.
 const CYBER_PREFIX: &str = "cyber";
-
-/// The identities table. Every value beneath it names an env var holding an
-/// auth header, so the guard and the preflight both key on this one prefix.
 const AUTH_PREFIX: &str = "auth.";
-
-/// The context memo table. Every value beneath it names a path or URL of a
-/// context artifact (an OpenAPI spec, a Postman collection, a HAR, or prose).
 const CONTEXT_PREFIX: &str = "context.";
+const INVALID_KEY: &str = "config key must contain only letters, digits, `_`, `.`, or `-`";
 
-/// An authorization test needs at least this many identities: one to act as and
-/// one to be denied against. `cyber doctor` warns below it.
 pub const BOLA_MIN_IDENTITIES: usize = 2;
+
+#[derive(Debug, Clone)]
+pub struct CyberConfigSnapshot {
+    project_file: PathBuf,
+    user_file: PathBuf,
+    explicit: BTreeMap<String, String>,
+    derived: BTreeMap<String, String>,
+}
+
+impl CyberConfigSnapshot {
+    pub fn load() -> Self {
+        let (project_file, user_file) = (project_path(), user_path());
+        let mut explicit = read_values(&user_file);
+        explicit.extend(trusted_project_values(read_values(&project_file)));
+        let explicit = strip_cyber(&explicit);
+        let derived = if explicit.contains_key("repo_path") {
+            BTreeMap::new()
+        } else {
+            git_root()
+                .map(|root| BTreeMap::from([("repo_path".to_string(), root)]))
+                .unwrap_or_default()
+        };
+        Self {
+            project_file,
+            user_file,
+            explicit,
+            derived,
+        }
+    }
+
+    pub fn project_config_path(&self) -> String {
+        self.project_file.display().to_string()
+    }
+
+    pub fn resolved_values(&self) -> &BTreeMap<String, String> {
+        &self.explicit
+    }
+
+    pub fn effective_values(&self) -> BTreeMap<String, String> {
+        let mut effective = self.derived.clone();
+        effective.extend(self.explicit.clone());
+        effective
+    }
+
+    pub fn derived_mode(&self) -> (CyberMode, &'static str) {
+        let has_source = self
+            .effective_values()
+            .get("repo_path")
+            .is_some_and(|path| Path::new(path).is_dir());
+        mode_for(has_source, !self.auth_identities().is_empty())
+    }
+
+    pub fn auth_identities(&self) -> Vec<(String, String)> {
+        self.items(AUTH_PREFIX)
+    }
+
+    pub fn context_items(&self) -> Vec<(String, String)> {
+        self.items(CONTEXT_PREFIX)
+    }
+
+    fn items(&self, prefix: &str) -> Vec<(String, String)> {
+        self.explicit
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, value)| (key.trim_start_matches(prefix).to_string(), value.clone()))
+            .collect()
+    }
+
+    pub fn missing_secret_env_vars(&self) -> Vec<String> {
+        self.explicit
+            .iter()
+            .filter(|(key, env)| {
+                is_auth_key(key) && std::env::var_os(env).is_none_or(|value| value.is_empty())
+            })
+            .map(|(key, env)| format!("{key}={env}"))
+            .collect()
+    }
+
+    pub fn probe_auth_header(
+        &self,
+        identity: Option<&str>,
+    ) -> Result<Option<(String, String)>, String> {
+        if identity == Some("anonymous") {
+            return Ok(None);
+        }
+        let identities = self.auth_identities();
+        let chosen = match identity {
+            Some(role) => Some(
+                identities
+                    .iter()
+                    .find(|(name, _)| name == role)
+                    .ok_or_else(|| format!("Cyber identity `{role}` is not configured"))?,
+            ),
+            None => ["owner", "primary"]
+                .iter()
+                .find_map(|role| identities.iter().find(|(name, _)| name == role))
+                .or_else(|| identities.first()),
+        };
+        let Some((role, env)) = chosen else {
+            return Ok(None);
+        };
+        configured_probe_header(role, std::env::var(env).ok())
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CyberConfigView {
@@ -56,141 +155,284 @@ pub struct CyberConfigView {
 }
 
 pub fn show(json: bool) -> ExitCode {
-    let explicit = resolved_values();
-    let derived = derived_only(&explicit);
+    let snapshot = CyberConfigSnapshot::load();
+    let derived = snapshot
+        .derived
+        .into_iter()
+        .filter(|(key, _)| !snapshot.explicit.contains_key(key))
+        .collect();
     let view = CyberConfigView {
-        project_file: project_path().display().to_string(),
-        user_file: user_path().display().to_string(),
-        values: explicit,
+        project_file: snapshot.project_file.display().to_string(),
+        user_file: snapshot.user_file.display().to_string(),
         derived,
+        values: snapshot.explicit,
     };
-    let result = if json {
-        output::emit_json(&view)
-    } else {
-        print_view(&view)
-    };
-    exit::finish_output(result)
+    render_fetched(Ok(view), json, print_view)
 }
 
 pub fn get(key: &str, json: bool) -> ExitCode {
-    if !valid_key(key) {
-        output::eprintln_error("config key must contain only letters, digits, `_`, `.`, or `-`");
-        return ExitCode::Usage;
-    }
-    let leaf = strip_prefix(key);
-    let value = effective_values().get(leaf).cloned();
-    let result = if json {
-        output::emit_json(&serde_json::json!({"key": leaf, "value": value}))
-    } else {
-        match value {
-            Some(value) => output::print_config_value(leaf, &value),
-            None => {
-                output::eprintln_error(&format!("config key `{leaf}` is not set"));
-                return ExitCode::JobFailed;
-            }
-        }
+    let Some(leaf) = leaf_key(key) else {
+        return usage(INVALID_KEY);
     };
-    exit::finish_output(result)
+    let value = CyberConfigSnapshot::load().effective_values().remove(leaf);
+    let Some(text) = value.as_deref().or(json.then_some("")) else {
+        output::eprintln_error(&format!("config key `{leaf}` is not set"));
+        return ExitCode::JobFailed;
+    };
+    render_fetched(
+        Ok(serde_json::json!({"key": leaf, "value": value})),
+        json,
+        |_| output::print_config_value(leaf, text),
+    )
 }
 
 pub fn set(key: &str, value: &str, user: bool, json: bool) -> ExitCode {
-    if !valid_key(key) {
-        output::eprintln_error("config key must contain only letters, digits, `_`, `.`, or `-`");
-        return ExitCode::Usage;
-    }
-    let leaf = strip_prefix(key);
+    let Some(leaf) = leaf_key(key) else {
+        return usage(INVALID_KEY);
+    };
     if is_auth_key(leaf) && !valid_env_name(value) {
-        output::eprintln_error(
+        return usage(
             "an identity under [cyber.auth] stores an environment-variable name, not a secret",
         );
-        return ExitCode::Usage;
     }
     if is_auth_key(leaf) && !user && !project_auth_env(value) {
-        output::eprintln_error(
+        return usage(
             "a project identity must name a CYBER_<ROLE>_AUTH environment variable; use --user to save another name",
         );
-        return ExitCode::Usage;
     }
     let path = if user { user_path() } else { project_path() };
-    if let Err(error) = write_key(&path, leaf, value) {
+    let written = if user {
+        write_user_key(&path, leaf, value)
+    } else {
+        write_key(&path, leaf, value)
+    };
+    if let Err(error) = written {
         output::eprintln_error(&error);
         return ExitCode::JobFailed;
     }
-    let result = if json {
-        output::emit_json(&serde_json::json!({
-            "key": leaf,
-            "value": value,
-            "scope": if user { "user" } else { "project" },
-            "file": path,
-        }))
-    } else {
+    let receipt = serde_json::json!({
+        "key": leaf,
+        "value": value,
+        "scope": if user { "user" } else { "project" },
+        "file": path,
+    });
+    render_fetched(Ok(receipt), json, |_| {
         output::print_config_value(leaf, value)
-    };
-    exit::finish_output(result)
+    })
 }
 
-/// Write a Cyber leaf key to the project config without printing. The caller is
-/// a command that resolved the value itself, such as `cyber run open` saving
-/// the App mapping so the next run needs no `--app`.
 pub fn set_project_key(key: &str, value: &str) -> Result<(), String> {
     write_key(&project_path(), strip_prefix(key), value)
 }
 
-fn write_key(path: &Path, leaf: &str, value: &str) -> Result<(), String> {
-    let full_key = format!("{CYBER_PREFIX}.{leaf}");
-    if let Some(parent) = path.parent() {
-        if let Err(error) = fs::create_dir_all(parent) {
-            return Err(format!("cannot create {}: {error}", parent.display()));
-        }
-        if fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-            return Err(format!(
-                "refusing to write through symlink {}",
-                parent.display()
-            ));
-        }
-    }
-    if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-        return Err(format!(
-            "refusing to write {}: it is not a regular file",
-            path.display()
-        ));
-    }
-    let content = fs::read_to_string(path).unwrap_or_default();
-    let updated = upsert_line(&content, &full_key, value);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
+fn usage(message: &str) -> ExitCode {
+    output::eprintln_error(message);
+    ExitCode::Usage
+}
+
+fn leaf_key(key: &str) -> Option<&str> {
+    valid_key(key).then(|| strip_prefix(key))
+}
+
+fn write_user_key(path: &Path, leaf: &str, value: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
+        && let Ok(metadata) = fs::symlink_metadata(parent)
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+        check_parent(parent, path, &metadata)?;
     }
-    options
-        .open(path)
-        .and_then(|mut file| file.write_all(updated.as_bytes()))
+    reject_non_regular_target(path)?;
+    let content = read_existing_nofollow(path)?;
+    let updated = upsert_line(&content, &format!("{CYBER_PREFIX}.{leaf}"), value);
+    private_fs::write_private_file_atomic(path, updated.as_bytes())
+}
+
+fn write_key(path: &Path, leaf: &str, value: &str) -> Result<(), String> {
+    write_project_file_atomic(path, &format!("{CYBER_PREFIX}.{leaf}"), value)
+}
+
+fn check_parent(parent: &Path, target: &Path, metadata: &fs::Metadata) -> Result<(), String> {
+    if metadata.file_type().is_symlink() {
+        Err(format!(
+            "refusing to write through symlink {}",
+            parent.display()
+        ))
+    } else if !metadata.is_dir() {
+        Err(format!(
+            "refusing to write {}: parent is not a directory",
+            target.display()
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn ensure_project_dir(parent: &Path, target: &Path) -> Result<(), String> {
+    let inspect = |error: std::io::Error| format!("cannot inspect {}: {error}", parent.display());
+    match fs::symlink_metadata(parent) {
+        Ok(metadata) => check_parent(parent, target, &metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            check_parent(
+                parent,
+                target,
+                &fs::symlink_metadata(parent).map_err(inspect)?,
+            )
+        }
+        Err(error) => Err(inspect(error)),
+    }
+}
+
+fn not_regular(path: &Path) -> String {
+    format!(
+        "refusing to write {}: it is not a regular file",
+        path.display()
+    )
+}
+
+fn reject_non_regular_target(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => Err(not_regular(path)),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("cannot inspect {}: {error}", path.display())),
+    }
+}
+
+fn read_regular(mut file: fs::File, path: &Path) -> Result<String, String> {
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(not_regular(path));
+    }
+    let mut content = String::new();
+    file.read_to_string(&mut content)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    Ok(content)
+}
+
+fn read_existing_nofollow(path: &Path) -> Result<String, String> {
+    match private_fs::open_nofollow(fs::OpenOptions::new().read(true), path) {
+        Ok(file) => read_regular(file, path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+    }
+}
+
+#[cfg(unix)]
+fn check_target_entry(
+    dir_fd: &std::os::fd::OwnedFd,
+    file_name: &std::ffi::OsStr,
+    path: &Path,
+) -> Result<(), String> {
+    use rustix::fs::{AtFlags, FileType, statat};
+
+    match statat(dir_fd, file_name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile => {
+            Err(not_regular(path))
+        }
+        Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(error) => Err(format!("cannot inspect {}: {error}", path.display())),
+    }
+}
+
+#[cfg(unix)]
+fn write_project_file_atomic(path: &Path, full_key: &str, value: &str) -> Result<(), String> {
+    use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
+
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("cannot write {}: missing file name", path.display()))?;
+    ensure_project_dir(parent, path)?;
+    let dir_fd = open(
+        parent,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| format!("refusing to write through {}: {error}", parent.display()))?;
+    check_target_entry(&dir_fd, file_name, path)?;
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let content = match openat(&dir_fd, file_name, flags, Mode::empty()) {
+        Ok(fd) => read_regular(fs::File::from(fd), path)?,
+        Err(rustix::io::Errno::NOENT) => String::new(),
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    };
+    let updated = upsert_line(&content, full_key, value);
+    let temp_name = format!(".{}.tmp-{}", file_name.to_string_lossy(), Uuid::new_v4());
+    let temp_fd = openat(
+        &dir_fd,
+        &temp_name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH,
+    )
+    .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    let mut file = fs::File::from(temp_fd);
+    let installed = file
+        .write_all(updated.as_bytes())
+        .and_then(|()| file.sync_all())
         .map_err(|error| format!("cannot write {}: {error}", path.display()))
+        .and_then(|()| {
+            drop(file);
+            check_target_entry(&dir_fd, file_name, path)
+        })
+        .and_then(|()| {
+            renameat(&dir_fd, &temp_name, &dir_fd, file_name)
+                .map_err(|error| format!("cannot install {}: {error}", path.display()))
+        });
+    if installed.is_err() {
+        let _ = unlinkat(&dir_fd, &temp_name, AtFlags::empty());
+    }
+    installed
+}
+
+#[cfg(not(unix))]
+fn write_project_file_atomic(path: &Path, full_key: &str, value: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        ensure_project_dir(parent, path)?;
+    }
+    reject_non_regular_target(path)?;
+    let updated = upsert_line(&read_existing_nofollow(path)?, full_key, value);
+    let temporary = path.with_extension(format!("tmp-{}", Uuid::new_v4()));
+    let mut file = private_fs::open_nofollow(
+        fs::OpenOptions::new().write(true).create_new(true),
+        &temporary,
+    )
+    .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
+    let installed = file
+        .write_all(updated.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("cannot write {}: {error}", temporary.display()))
+        .and_then(|()| {
+            drop(file);
+            reject_non_regular_target(path)
+        })
+        .and_then(|()| {
+            fs::rename(&temporary, path)
+                .map_err(|error| format!("cannot install {}: {error}", path.display()))
+        });
+    if installed.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    installed
+}
+
+fn config_path(base: Option<PathBuf>) -> PathBuf {
+    base.unwrap_or_else(|| PathBuf::from("."))
+        .join(".cloudthinker")
+        .join("config.toml")
 }
 
 fn project_path() -> PathBuf {
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".cloudthinker")
-        .join("config.toml")
+    config_path(std::env::current_dir().ok())
 }
 
 fn user_path() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".cloudthinker")
-        .join("config.toml")
-}
-
-/// The Cyber facts written explicitly in either config file, project over user,
-/// keyed by leaf (`app`, `auth.primary`). Never carries a derived default.
-pub fn resolved_values() -> BTreeMap<String, String> {
-    let mut merged = read_values(&user_path());
-    merged.extend(trusted_project_values(read_values(&project_path())));
-    strip_cyber(&merged)
+    config_path(std::env::var_os("HOME").map(PathBuf::from))
 }
 
 fn trusted_project_values(values: BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -204,53 +446,16 @@ fn project_auth_env(name: &str) -> bool {
     name.starts_with("CYBER_") && name.ends_with("_AUTH") && valid_env_name(name)
 }
 
-/// The Cyber facts a run actually uses: an explicit value wins over the derived
-/// default beneath it. Credentials are never derived, only read.
-pub fn effective_values() -> BTreeMap<String, String> {
-    effective_from(resolved_values(), derived_defaults())
-}
-
-fn effective_from(
-    explicit: BTreeMap<String, String>,
-    derived: BTreeMap<String, String>,
-) -> BTreeMap<String, String> {
-    let mut effective = derived;
-    effective.extend(explicit);
-    effective
-}
-
-/// Defaults the CLI can compute from the machine, so the file need not carry
-/// them. `repo_path` is the git worktree root the gray-box source lives under.
-fn derived_defaults() -> BTreeMap<String, String> {
-    let mut derived = BTreeMap::new();
-    if let Some(root) = git_root() {
-        derived.insert("repo_path".to_string(), root);
-    }
-    derived
-}
-
-fn derived_only(explicit: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    derived_defaults()
-        .into_iter()
-        .filter(|(key, _)| !explicit.contains_key(key))
-        .collect()
-}
-
 fn git_root() -> Option<String> {
     let output = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .ok()?;
-    if !output.status.success() {
-        return None;
-    }
     let root = String::from_utf8(output.stdout).ok()?;
     let root = root.trim();
-    (!root.is_empty()).then(|| root.to_string())
+    (output.status.success() && !root.is_empty()).then(|| root.to_string())
 }
 
-/// Drop the `cyber.` prefix so callers speak leaf keys; a key in another table
-/// is not a Cyber fact and is excluded.
 fn strip_cyber(merged: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     merged
         .iter()
@@ -266,42 +471,11 @@ fn strip_prefix(key: &str) -> &str {
     key.strip_prefix(&format!("{CYBER_PREFIX}.")).unwrap_or(key)
 }
 
-/// A leaf under the identities table. Every such value names an env var, so the
-/// role and the auth method never appear as config structure.
 fn is_auth_key(leaf: &str) -> bool {
     leaf.starts_with(AUTH_PREFIX)
 }
 
-/// Every configured identity whose env var is unset or empty, as `key=ENV`. A
-/// local run blocks on this rather than degrading a gray/white-box mode to
-/// black-box; a run with no identities returns an empty list.
-pub fn missing_secret_env_vars() -> Vec<String> {
-    missing_from(&resolved_values(), |name| {
-        std::env::var_os(name).is_some_and(|value| !value.is_empty())
-    })
-}
-
-/// The auth posture a local run declares, derived from context, plus the reason
-/// to show the engineer. Prefer white; defer to what this machine can supply.
-/// White needs readable source and a configured identity; gray needs an
-/// identity; otherwise black. The backend clamps this to the App's allowed
-/// modes, and the missing-env preflight still blocks a run whose identity is
-/// unset.
-pub fn derived_mode() -> (cloudthinker_client::CyberMode, &'static str) {
-    let values = effective_values();
-    let has_source = values
-        .get("repo_path")
-        .is_some_and(|path| Path::new(path).is_dir());
-    let has_identity = !auth_identities().is_empty();
-    mode_for(has_source, has_identity)
-}
-
-fn mode_for(
-    has_source: bool,
-    has_identity: bool,
-) -> (cloudthinker_client::CyberMode, &'static str) {
-    use cloudthinker_client::CyberMode;
-
+fn mode_for(has_source: bool, has_identity: bool) -> (CyberMode, &'static str) {
     match (has_source, has_identity) {
         (true, true) => (CyberMode::White, "repo_path readable + identity configured"),
         (false, true) => (
@@ -310,58 +484,6 @@ fn mode_for(
         ),
         _ => (CyberMode::Black, "no identity configured"),
     }
-}
-
-/// Each configured identity as `(role, env-var-name)`. The role is the leaf
-/// under the identities table; the value names the env var holding its auth
-/// header. `cyber doctor` reports whether each env var is set.
-pub fn auth_identities() -> Vec<(String, String)> {
-    resolved_values()
-        .into_iter()
-        .filter(|(key, _)| is_auth_key(key))
-        .map(|(key, env)| (key.trim_start_matches(AUTH_PREFIX).to_string(), env))
-        .collect()
-}
-
-/// Each context memo as `(label, path-or-URL)`. The label is the leaf under the
-/// context table; the value points at a spec, a collection, a capture, or a
-/// prose doc. `cyber doctor` reports whether each one resolves on this machine.
-pub fn context_items() -> Vec<(String, String)> {
-    resolved_values()
-        .into_iter()
-        .filter(|(key, _)| is_context_key(key))
-        .map(|(key, source)| (key.trim_start_matches(CONTEXT_PREFIX).to_string(), source))
-        .collect()
-}
-
-/// A leaf under the context memo table. The value is a path or URL, not a
-/// secret, so it carries no env-var guard.
-fn is_context_key(leaf: &str) -> bool {
-    leaf.starts_with(CONTEXT_PREFIX)
-}
-
-/// Resolve an explicitly selected identity, `anonymous`, or the default role.
-pub fn probe_auth_header(identity: Option<&str>) -> Result<Option<(String, String)>, String> {
-    let identities = auth_identities();
-    if identity == Some("anonymous") {
-        return Ok(None);
-    }
-    let chosen = match identity {
-        Some(role) => Some(
-            identities
-                .iter()
-                .find(|(name, _)| name == role)
-                .ok_or_else(|| format!("Cyber identity `{role}` is not configured"))?,
-        ),
-        None => ["owner", "primary"]
-            .iter()
-            .find_map(|role| identities.iter().find(|(name, _)| name == role))
-            .or_else(|| identities.first()),
-    };
-    let Some((role, env)) = chosen else {
-        return Ok(None);
-    };
-    configured_probe_header(role, std::env::var(env).ok())
 }
 
 fn configured_probe_header(
@@ -373,50 +495,30 @@ fn configured_probe_header(
             "Cyber identity `{role}` environment value is missing"
         ));
     };
-    parse_header_line(&raw)
-        .map(Some)
+    raw.split_once(':')
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .filter(|(name, value)| !name.is_empty() && !value.is_empty())
+        .map(|(name, value)| Some((name.to_string(), value.to_string())))
         .ok_or_else(|| format!("Cyber identity `{role}` must contain a `Header-Name: value` line"))
 }
 
-/// Split a stored header line such as `Authorization: Bearer eyJ...` into its
-/// name and value.
-fn parse_header_line(raw: &str) -> Option<(String, String)> {
-    let (name, value) = raw.split_once(':')?;
-    let name = name.trim();
-    let value = value.trim();
-    (!name.is_empty() && !value.is_empty()).then(|| (name.to_string(), value.to_string()))
-}
-
-/// The project config path as a display string, for a readiness report.
-pub fn project_config_path() -> String {
-    project_path().display().to_string()
-}
-
-fn missing_from(values: &BTreeMap<String, String>, is_set: impl Fn(&str) -> bool) -> Vec<String> {
-    values
-        .iter()
-        .filter(|(key, _)| is_auth_key(key))
-        .filter(|(_, env)| !is_set(env))
-        .map(|(key, env)| format!("{key}={env}"))
-        .collect()
-}
-
 fn valid_key(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+    value.split('.').all(|segment| {
+        !segment.is_empty()
+            && segment
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+    })
 }
 
 fn valid_env_name(value: &str) -> bool {
-    !value.is_empty()
+    value
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_uppercase() || ch == '_')
         && value
             .chars()
             .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
-        && value
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_uppercase() || ch == '_')
 }
 
 fn read_values(path: &Path) -> BTreeMap<String, String> {
@@ -428,9 +530,7 @@ fn read_values(path: &Path) -> BTreeMap<String, String> {
     for line in content.lines() {
         if let Some(name) = parse_section(line) {
             section = Some(name);
-            continue;
-        }
-        if let Some((key, value)) = parse_line(line) {
+        } else if let Some((key, value)) = parse_line(line) {
             let full_key = section
                 .as_ref()
                 .map_or_else(|| key.clone(), |name| format!("{name}.{key}"));
@@ -440,25 +540,105 @@ fn read_values(path: &Path) -> BTreeMap<String, String> {
     values
 }
 
+fn split_inline_comment(line: &str) -> (&str, Option<&str>) {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            in_single = ch != '\'';
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '#' => return (&line[..idx], Some(&line[idx + 1..])),
+                _ => {}
+            }
+        }
+    }
+    (line, None)
+}
+
+fn unescape_basic_string(inner: &str) -> Option<String> {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            return None;
+        }
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        let esc = chars.next()?;
+        out.push(match esc {
+            '\\' => '\\',
+            '"' => '"',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'b' => '\u{0008}',
+            'f' => '\u{000C}',
+            'u' | 'U' => {
+                let digits = if esc == 'u' { 4 } else { 8 };
+                let hex: String = chars.by_ref().take(digits).collect();
+                if hex.chars().count() != digits {
+                    return None;
+                }
+                char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
+            }
+            _ => return None,
+        });
+    }
+    Some(out)
+}
+
+fn parse_toml_value(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    {
+        return unescape_basic_string(inner);
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
+        return (!inner.contains('\'')).then(|| inner.to_string());
+    }
+    Some(trimmed.to_string())
+}
+
 fn parse_section(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    trimmed
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-        .map(str::trim)
-        .filter(|value| valid_key(value))
-        .map(str::to_string)
+    let inner = split_inline_comment(line)
+        .0
+        .trim()
+        .strip_prefix('[')?
+        .strip_suffix(']')?
+        .trim();
+    Some(if valid_key(inner) {
+        inner.to_string()
+    } else {
+        String::new()
+    })
 }
 
 fn parse_line(line: &str) -> Option<(String, String)> {
-    let without_comment = line.split_once('#').map_or(line, |(left, _)| left).trim();
-    let (key, raw) = without_comment.split_once('=')?;
+    let (key, raw) = split_inline_comment(line).0.trim().split_once('=')?;
     let key = key.trim();
     if !valid_key(key) {
         return None;
     }
-    let value = raw.trim().trim_matches('"').trim_matches('\'');
-    Some((key.to_string(), value.to_string()))
+    Some((key.to_string(), parse_toml_value(raw)?))
 }
 
 fn upsert_line(content: &str, key: &str, value: &str) -> String {
@@ -472,59 +652,69 @@ fn upsert_line(content: &str, key: &str, value: &str) -> String {
     for line in &mut lines {
         if let Some(name) = parse_section(line) {
             active_section = Some(name);
-            continue;
-        }
-        let in_section = active_section.as_deref() == section;
-        if in_section && parse_line(line).is_some_and(|(existing, _)| existing == leaf) {
+        } else if active_section.as_deref() == section
+            && parse_line(line).is_some_and(|(existing, _)| existing == leaf)
+        {
             found = true;
-            *line = preserve_inline_comment(line, &encoded);
+            *line = match split_inline_comment(line).1 {
+                Some(comment) => format!("{encoded} #{comment}"),
+                None => encoded.clone(),
+            };
         }
     }
     if !found {
-        if let Some(section) = section {
-            let mut insert_at = lines.len();
-            let mut in_section = false;
-            for (index, line) in lines.iter().enumerate() {
-                if parse_section(line).as_deref() == Some(section) {
-                    in_section = true;
-                    continue;
-                }
-                if in_section && line.trim_start().starts_with('[') {
-                    insert_at = index;
-                    break;
-                }
-            }
-            if in_section {
-                lines.insert(insert_at, encoded);
-            } else {
-                if !lines.is_empty() && !lines.last().is_some_and(|line| line.is_empty()) {
-                    lines.push(String::new());
-                }
-                lines.push(format!("[{section}]"));
-                lines.push(encoded);
-            }
-        } else {
+        let Some(section) = section else {
             let insert_at = lines
                 .iter()
                 .position(|line| parse_section(line).is_some())
                 .unwrap_or(lines.len());
             lines.insert(insert_at, encoded);
+            return lines.join("\n") + "\n";
+        };
+        match lines
+            .iter()
+            .position(|line| parse_section(line).as_deref() == Some(section))
+        {
+            Some(start) => {
+                let insert_at = lines[start + 1..]
+                    .iter()
+                    .position(|line| line.trim_start().starts_with('['))
+                    .map_or(lines.len(), |offset| start + 1 + offset);
+                lines.insert(insert_at, encoded);
+            }
+            None => {
+                if lines.last().is_some_and(|line| !line.is_empty()) {
+                    lines.push(String::new());
+                }
+                lines.push(format!("[{section}]"));
+                lines.push(encoded);
+            }
         }
     }
-    let mut result = lines.join("\n");
-    result.push('\n');
-    result
-}
-
-fn preserve_inline_comment(original: &str, replacement: &str) -> String {
-    original.split_once('#').map_or_else(
-        || replacement.to_string(),
-        |(_, comment)| format!("{replacement} #{}", comment),
-    )
+    lines.join("\n") + "\n"
 }
 
 fn toml_quote(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
+            c if c <= '\u{001F}' || c == '\u{007F}' => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn print_view(view: &CyberConfigView) -> Result<(), String> {
@@ -548,9 +738,8 @@ fn print_view(view: &CyberConfigView) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        configured_probe_header, effective_from, is_auth_key, is_context_key, missing_from,
-        mode_for, parse_header_line, parse_line, parse_section, read_values, strip_cyber,
-        strip_prefix, trusted_project_values, upsert_line, valid_env_name, write_key,
+        configured_probe_header, is_auth_key, mode_for, parse_line, parse_section, read_values,
+        strip_cyber, strip_prefix, trusted_project_values, upsert_line, valid_env_name, write_key,
     };
     use cloudthinker_client::CyberMode;
     use std::collections::BTreeMap;
@@ -616,21 +805,6 @@ mod tests {
     }
 
     #[test]
-    fn a_header_line_splits_into_name_and_value() {
-        assert_eq!(
-            parse_header_line("Authorization: Bearer eyJ.abc"),
-            Some(("Authorization".to_string(), "Bearer eyJ.abc".to_string()))
-        );
-        assert_eq!(
-            parse_header_line("Cookie: session=xyz"),
-            Some(("Cookie".to_string(), "session=xyz".to_string()))
-        );
-        // A line with no colon or an empty side yields no header.
-        assert_eq!(parse_header_line("Bearer eyJ.abc"), None);
-        assert_eq!(parse_header_line(": value"), None);
-    }
-
-    #[test]
     fn a_configured_default_identity_must_have_a_valid_environment_header() {
         assert!(configured_probe_header("primary", None).is_err());
         assert!(configured_probe_header("primary", Some(String::new())).is_err());
@@ -639,15 +813,6 @@ mod tests {
             configured_probe_header("primary", Some("Authorization: Bearer token".into())).unwrap(),
             Some(("Authorization".into(), "Bearer token".into()))
         );
-    }
-
-    #[test]
-    fn a_context_key_is_neither_an_identity_nor_a_secret() {
-        assert!(is_context_key("context.api_spec"));
-        assert!(!is_context_key("app"));
-        assert!(!is_context_key("auth.primary"));
-        // A context value is a path or URL, so no env-name guard applies to it.
-        assert!(!is_auth_key("context.api_spec"));
     }
 
     #[test]
@@ -663,27 +828,6 @@ mod tests {
         // The value the guard checks is the env-var name, never the secret.
         assert!(!valid_env_name("Bearer eyJ..."));
         assert!(valid_env_name("CYBER_PRIMARY_AUTH"));
-    }
-
-    #[test]
-    fn preflight_reports_every_identity_whose_env_is_unset() {
-        let values = map(&[
-            ("auth.primary", "CYBER_PRIMARY_AUTH"),
-            ("auth.secondary", "CYBER_SECONDARY_AUTH"),
-            ("app", "APP-1"),
-        ]);
-        // Only `primary` is set in the environment; `app` is not an identity.
-        let missing = missing_from(&values, |name| name == "CYBER_PRIMARY_AUTH");
-        assert_eq!(
-            missing,
-            vec!["auth.secondary=CYBER_SECONDARY_AUTH".to_string()]
-        );
-    }
-
-    #[test]
-    fn preflight_is_empty_when_no_identity_is_configured() {
-        let values = map(&[("app", "APP-1"), ("repo_path", "./api")]);
-        assert!(missing_from(&values, |_| false).is_empty());
     }
 
     #[test]
@@ -781,28 +925,6 @@ mod tests {
         assert_eq!(
             strip_prefix("cyber.auth.test_user_env"),
             "auth.test_user_env"
-        );
-    }
-
-    #[test]
-    fn an_explicit_value_wins_over_the_derived_default() {
-        let explicit = map(&[("repo_path", "./services/api"), ("app", "APP-1")]);
-        let derived = map(&[("repo_path", "/home/dev/repo")]);
-        let effective = effective_from(explicit, derived);
-        assert_eq!(
-            effective.get("repo_path"),
-            Some(&"./services/api".to_string())
-        );
-        assert_eq!(effective.get("app"), Some(&"APP-1".to_string()));
-    }
-
-    #[test]
-    fn a_derived_default_fills_a_blank() {
-        let derived = map(&[("repo_path", "/home/dev/repo")]);
-        let effective = effective_from(BTreeMap::new(), derived);
-        assert_eq!(
-            effective.get("repo_path"),
-            Some(&"/home/dev/repo".to_string())
         );
     }
 }

@@ -10,3 +10,4 @@ patchedDependencies:
 overrides:
   cross-spawn@>=7.0.0 <7.1.2: ^7.1.2
   undici: 8.12.2
+  ws@>=8.0.0 <8.23.1: ^8.23.1

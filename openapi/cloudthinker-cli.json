@@ -1,6 +1,21 @@
 {
   "components": {
     "schemas": {
+      "AccessWarning": {
+        "enum": [
+          "k8s_pod_exec",
+          "k8s_pod_attach",
+          "k8s_pod_port_forward",
+          "k8s_secrets_read",
+          "k8s_node_proxy",
+          "k8s_impersonate",
+          "k8s_pod_create",
+          "k8s_service_account_token",
+          "k8s_rbac_escalate"
+        ],
+        "title": "AccessWarning",
+        "type": "string"
+      },
       "AddAccountBlock": {
         "enum": [
           "one_account_per_workspace",
@@ -657,6 +672,14 @@
             "title": "Default Jev Enabled",
             "type": "boolean"
           },
+          "default_pentest_mode": {
+            "$ref": "#/components/schemas/PentestMode",
+            "nullable": true
+          },
+          "default_safety_level": {
+            "$ref": "#/components/schemas/SafetyLevel",
+            "nullable": true
+          },
           "default_selection": {
             "$ref": "#/components/schemas/SavedSelection",
             "nullable": true
@@ -840,6 +863,12 @@
             "default": true,
             "title": "Default Jev Enabled",
             "type": "boolean"
+          },
+          "default_pentest_mode": {
+            "$ref": "#/components/schemas/PentestMode"
+          },
+          "default_safety_level": {
+            "$ref": "#/components/schemas/SafetyLevel"
           },
           "default_selection": {
             "$ref": "#/components/schemas/SavedSelection"
@@ -1058,6 +1087,14 @@
             "nullable": true,
             "title": "Default Jev Enabled",
             "type": "boolean"
+          },
+          "default_pentest_mode": {
+            "$ref": "#/components/schemas/PentestMode",
+            "nullable": true
+          },
+          "default_safety_level": {
+            "$ref": "#/components/schemas/SafetyLevel",
+            "nullable": true
           },
           "default_selection": {
             "$ref": "#/components/schemas/SavedSelection",
@@ -1408,6 +1445,13 @@
       "BuiltinConnectionDetail": {
         "description": "Detail response for a single connection \u2014 adds SSH-specific fields.\n\nFingerprints and the endpoint triple are server-computed from the decrypted\nenv (backend-kit/conventions.md); never exposed on the list tier because they\nare only needed on the single-connection view.",
         "properties": {
+          "access_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/AccessWarning"
+            },
+            "title": "Access Warnings",
+            "type": "array"
+          },
           "alias": {
             "nullable": true,
             "title": "Alias",
@@ -1633,6 +1677,13 @@
       },
       "BuiltinConnectionPublic": {
         "properties": {
+          "access_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/AccessWarning"
+            },
+            "title": "Access Warnings",
+            "type": "array"
+          },
           "alias": {
             "nullable": true,
             "title": "Alias",
@@ -1923,6 +1974,7 @@
             "type": "string"
           },
           "ms": {
+            "maximum": 86400000000,
             "minimum": 0,
             "nullable": true,
             "title": "Ms",
@@ -2005,6 +2057,7 @@
             "type": "string"
           },
           "ms": {
+            "maximum": 86400000000,
             "minimum": 0,
             "title": "Ms",
             "type": "integer"
@@ -2758,6 +2811,7 @@
             "type": "array"
           },
           "ms_to_crash": {
+            "maximum": 86400000000,
             "minimum": 0,
             "title": "Ms To Crash",
             "type": "integer"
@@ -3829,6 +3883,13 @@
             ],
             "title": "CompletionStopRule_kind",
             "type": "string"
+          },
+          "max_hours": {
+            "maximum": 168,
+            "minimum": 1,
+            "nullable": true,
+            "title": "Max Hours",
+            "type": "integer"
           }
         },
         "title": "CompletionStopRule",
@@ -4870,6 +4931,25 @@
         "title": "CreateOutpostRequest",
         "type": "object"
       },
+      "CustomAPIConfigPublic": {
+        "description": "Read-side Custom API summary; secret values are masked with HeaderRef.",
+        "properties": {
+          "base_url": {
+            "nullable": true,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HeaderRef"
+            },
+            "title": "Secrets",
+            "type": "object"
+          }
+        },
+        "title": "CustomAPIConfigPublic",
+        "type": "object"
+      },
       "CustomAgentPublic": {
         "description": "Response shape for a custom agent.\n\n``soul`` and ``config`` are typed projections of the underlying JSONB\ncolumns, mirroring ``AgentPublic`` (see ``rule-no-dict-dto.md``):\nexpose only what the client needs, never raw JSONB. Pydantic validates\nwhen reading via ``from_attributes=True`` and silently ignores extra\nkeys (default ``extra='ignore'``), so legacy rows pass through cleanly.",
         "properties": {
@@ -4908,6 +4988,26 @@
         ],
         "title": "CustomAgentPublic",
         "type": "object"
+      },
+      "CustomConnectionKind": {
+        "description": "Subtype stored inside `Connection.config[\"kind\"]` for `ConnectionType.MCP` rows.",
+        "enum": [
+          "mcp",
+          "custom_api",
+          "openapi"
+        ],
+        "title": "CustomConnectionKind",
+        "type": "string"
+      },
+      "CustomMCPAuthMode": {
+        "description": "Authentication mode for a remote Custom MCP server.",
+        "enum": [
+          "none",
+          "headers",
+          "oauth"
+        ],
+        "title": "CustomMCPAuthMode",
+        "type": "string"
       },
       "CyberDiscoveryTargetPublic": {
         "properties": {
@@ -6600,7 +6700,9 @@
         "enum": [
           "severity",
           "title",
-          "created_at"
+          "created_at",
+          "stage",
+          "last_seen_at"
         ],
         "title": "FindingSort",
         "type": "string"
@@ -6735,6 +6837,25 @@
           "kind"
         ],
         "title": "FlushOutput",
+        "type": "object"
+      },
+      "HeaderRef": {
+        "description": "Read-side reference to a stored header value. Cleartext never leaves the backend.\n\n``configured`` is True when a non-empty value is stored; ``last4`` is the\nlast 4 characters when the stored value is long enough that revealing them\ndoesn't materially leak the secret, ``None`` otherwise.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "last4": {
+            "nullable": true,
+            "title": "Last4",
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "HeaderRef",
         "type": "object"
       },
       "HeartbeatAssignmentRequest": {
@@ -6953,7 +7074,6 @@
         "type": "object"
       },
       "Intensity": {
-        "description": "Per-run probing intensity: safe|aggressive|full|ultra.\n\nConsolidates two legacy flags into one: the dead PentestRun.safe_mode\n(hardcoded True, never varied) and the live App.allow_active_probing\nconsent gate (destructive DELETE/data-changing probing). App carries a\ndefault_intensity that seeds new runs; PentestRun and CyberSchedule each\nfreeze their own chosen intensity at construction (a schedule's frozen\nintensity survives a later change to the App's default).\n\n``ultra`` has the same destructive-probing allowance as ``full`` but also\nturns on the saturation loop: the agent keeps hunting new attack surface in\nfurther passes until one complete pass adds no new finding or surface record (the `cyber-scan-modes-ultra`\ndepth leaf). It is the highest blast radius.",
         "enum": [
           "safe",
           "aggressive",
@@ -7415,6 +7535,9 @@
           "mode": {
             "$ref": "#/components/schemas/Mode"
           },
+          "pentest_mode": {
+            "$ref": "#/components/schemas/PentestMode"
+          },
           "report_preferences": {
             "$ref": "#/components/schemas/CyberReportPreferences"
           },
@@ -7432,6 +7555,9 @@
           },
           "run_scope": {
             "$ref": "#/components/schemas/ScopeSpec"
+          },
+          "safety_level": {
+            "$ref": "#/components/schemas/SafetyLevel"
           },
           "scan_mode": {
             "$ref": "#/components/schemas/ScanMode"
@@ -7699,6 +7825,16 @@
         "title": "LoupeReadinessState",
         "type": "string"
       },
+      "LoupeSetupCheck": {
+        "enum": [
+          "not_checked",
+          "checking",
+          "partial",
+          "full"
+        ],
+        "title": "LoupeSetupCheck",
+        "type": "string"
+      },
       "LoupeSetupConversationRequest": {
         "properties": {
           "restart": {
@@ -7834,6 +7970,9 @@
             "title": "Signed In Checked",
             "type": "boolean"
           },
+          "stage": {
+            "$ref": "#/components/schemas/LoupeSetupStage"
+          },
           "state": {
             "enum": [
               "not_checked",
@@ -7871,6 +8010,33 @@
         "title": "LoupeSetupReadinessView",
         "type": "object"
       },
+      "LoupeSetupStage": {
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/LoupeSetupCheck"
+          },
+          "step": {
+            "$ref": "#/components/schemas/LoupeSetupStep"
+          }
+        },
+        "required": [
+          "step",
+          "check"
+        ],
+        "title": "LoupeSetupStage",
+        "type": "object"
+      },
+      "LoupeSetupStep": {
+        "enum": [
+          "needs_setup",
+          "checking",
+          "checked",
+          "on",
+          "off"
+        ],
+        "title": "LoupeSetupStep",
+        "type": "string"
+      },
       "MCPConnectionDisconnectResponse": {
         "properties": {
           "connection": {
@@ -7893,6 +8059,13 @@
             "title": "Approval Tool Count",
             "type": "integer"
           },
+          "auth_mode": {
+            "$ref": "#/components/schemas/CustomMCPAuthMode"
+          },
+          "custom_api": {
+            "$ref": "#/components/schemas/CustomAPIConfigPublic",
+            "nullable": true
+          },
           "description": {
             "nullable": true,
             "title": "Description",
@@ -7902,10 +8075,18 @@
             "$ref": "#/components/schemas/ConnectFailureReason",
             "nullable": true
           },
+          "icon": {
+            "nullable": true,
+            "title": "Icon",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CustomConnectionKind"
           },
           "mcp_transport_type": {
             "$ref": "#/components/schemas/MCPTransportType"
@@ -7913,6 +8094,10 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "openapi": {
+            "$ref": "#/components/schemas/OpenAPIConfigPublic",
+            "nullable": true
           },
           "prefix": {
             "title": "Prefix",
@@ -8189,6 +8374,115 @@
           "observations"
         ],
         "title": "ObservationsIngestRequest",
+        "type": "object"
+      },
+      "OpenAPIAuthMode": {
+        "description": "Authentication mode for an OpenAPI / Swagger connection.",
+        "enum": [
+          "none",
+          "bearer",
+          "api_key",
+          "basic",
+          "headers"
+        ],
+        "title": "OpenAPIAuthMode",
+        "type": "string"
+      },
+      "OpenAPIConfigPublic": {
+        "description": "Read-side OpenAPI summary; auth credentials are never returned in cleartext.",
+        "properties": {
+          "api_key_in": {
+            "$ref": "#/components/schemas/OpenAPIKeyLocation"
+          },
+          "api_key_name": {
+            "nullable": true,
+            "title": "Api Key Name",
+            "type": "string"
+          },
+          "auth_configured": {
+            "default": false,
+            "title": "Auth Configured",
+            "type": "boolean"
+          },
+          "auth_mode": {
+            "$ref": "#/components/schemas/OpenAPIAuthMode"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HeaderRef"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/OpenAPIOperationPublic"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "spec_url": {
+            "nullable": true,
+            "title": "Spec Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url"
+        ],
+        "title": "OpenAPIConfigPublic",
+        "type": "object"
+      },
+      "OpenAPIKeyLocation": {
+        "description": "Where an OpenAPI API key credential is transmitted.",
+        "enum": [
+          "header",
+          "query"
+        ],
+        "title": "OpenAPIKeyLocation",
+        "type": "string"
+      },
+      "OpenAPIOperationPublic": {
+        "description": "Public summary of one parsed OpenAPI operation.",
+        "properties": {
+          "is_write": {
+            "default": false,
+            "title": "Is Write",
+            "type": "boolean"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "parameters_count": {
+            "default": 0,
+            "title": "Parameters Count",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "summary": {
+            "nullable": true,
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_name",
+          "method",
+          "path"
+        ],
+        "title": "OpenAPIOperationPublic",
         "type": "object"
       },
       "OperationEffect": {
@@ -8704,6 +8998,15 @@
           "execution_failed"
         ],
         "title": "PentestFailureCode",
+        "type": "string"
+      },
+      "PentestMode": {
+        "enum": [
+          "standard",
+          "deep_dive",
+          "fortress"
+        ],
+        "title": "PentestMode",
         "type": "string"
       },
       "PentestMomentumAssessment": {
@@ -9638,6 +9941,11 @@
             "title": "Dir Patterns",
             "type": "array"
           },
+          "exclusive": {
+            "nullable": true,
+            "title": "Exclusive",
+            "type": "boolean"
+          },
           "expected_sandbox_id": {
             "nullable": true,
             "title": "Expected Sandbox Id",
@@ -9650,6 +9958,11 @@
             "nullable": true,
             "title": "File Patterns",
             "type": "array"
+          },
+          "is_prewarm": {
+            "nullable": true,
+            "title": "Is Prewarm",
+            "type": "boolean"
           },
           "kind": {
             "enum": [
@@ -9688,6 +10001,12 @@
           "pr_number": {
             "nullable": true,
             "title": "Pr Number",
+            "type": "string"
+          },
+          "preferred_slot_id": {
+            "nullable": true,
+            "pattern": "^s[0-9]{2,4}$",
+            "title": "RepositoryOperation_preferred_slot_id",
             "type": "string"
           },
           "provider": {
@@ -10197,7 +10516,7 @@
         "description": "Request body for POST /appsec/apps/{app_id}/runs.\n\nrun_scope narrows the App's scope for this run \u2014 MUST be \u2286 app.scope.\nOmit or pass null for a full-scope run. mode and intensity are\noptional \u2014 when omitted (None), the use case applies the backend default\n(Mode.BLACK / app.default_intensity). The default lives in\nlaunch_run only, not here. scan_mode is optional too \u2014 omitted (None)\ncoalesces to incremental in the use case (the single default source); pass\n\"full\" for a deep whole-worktree sweep (moot for gray/black).\n\nNote an App with NO prior SUCCESS run always runs \"full\": the use case\ncoerces scan_mode on a first run, so an explicit \"incremental\" here is\nhonoured only once a successful run exists to diff against.",
         "properties": {
           "credit_limit": {
-            "description": "Optional soft credit limit for a manual cloud Deep dive or Fortress run. Testing stops at the first pass checkpoint at or above 90% of it; reporting can exceed it.",
+            "description": "Optional soft credit limit for a cloud Deep dive or Fortress run. Testing stops at the first pass checkpoint at or above 90% of it; reporting can exceed it. Omit to use the mode default; pass null for no limit.",
             "exclusiveMinimum": true,
             "maximum": 1000000000,
             "minimum": 0,
@@ -10222,6 +10541,10 @@
             "$ref": "#/components/schemas/Mode",
             "nullable": true
           },
+          "pentest_mode": {
+            "$ref": "#/components/schemas/PentestMode",
+            "nullable": true
+          },
           "run_directives": {
             "maxLength": 2000,
             "nullable": true,
@@ -10230,6 +10553,10 @@
           },
           "run_scope": {
             "$ref": "#/components/schemas/ScopeSpec",
+            "nullable": true
+          },
+          "safety_level": {
+            "$ref": "#/components/schemas/SafetyLevel",
             "nullable": true
           },
           "scan_mode": {
@@ -10414,6 +10741,9 @@
           "mode": {
             "$ref": "#/components/schemas/Mode"
           },
+          "pentest_mode": {
+            "$ref": "#/components/schemas/PentestMode"
+          },
           "report_preferences": {
             "$ref": "#/components/schemas/CyberReportPreferences"
           },
@@ -10445,6 +10775,9 @@
           },
           "run_scope": {
             "$ref": "#/components/schemas/ScopeSpec"
+          },
+          "safety_level": {
+            "$ref": "#/components/schemas/SafetyLevel"
           },
           "scan_mode": {
             "$ref": "#/components/schemas/ScanMode"
@@ -10510,7 +10843,6 @@
         "type": "object"
       },
       "RunResult": {
-        "description": "Pentest run lifecycle result: running | success | failed | cancelled.\n\nLifecycle only \u2014 NOT a verdict. A finished run is SUCCESS whether or not it\nfound vulnerabilities; the \"found something\" signal lives in the run's\nfinding counts (FE colors the count), never a distinct result value. FAILED\nmeans the run could not complete honestly (sync failure, missing owner,\nunexpected error) \u2014 its findings may be unwritten, so it must not read SUCCESS.",
         "enum": [
           "running",
           "success",
@@ -10579,6 +10911,15 @@
         ],
         "title": "RunStorageOperation",
         "type": "object"
+      },
+      "SafetyLevel": {
+        "enum": [
+          "safe",
+          "aggressive",
+          "full"
+        ],
+        "title": "SafetyLevel",
+        "type": "string"
       },
       "SavedConnectionSection": {
         "enum": [
@@ -11246,6 +11587,7 @@
         "description": "Sortable columns for the surface list endpoint.",
         "enum": [
           "locator",
+          "asset_type",
           "created_at",
           "open_issues",
           "status",
@@ -12823,1758 +13165,6 @@
         ]
       }
     },
-    "/api/v1/appsec/apps/": {
-      "get": {
-        "operationId": "appsec-list_apps",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/AppListSort"
-            }
-          },
-          {
-            "in": "query",
-            "name": "archived",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Archived",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "minimum": 1,
-              "nullable": true,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "take",
-            "required": false,
-            "schema": {
-              "maximum": 100,
-              "minimum": 1,
-              "nullable": true,
-              "title": "Take",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "maxLength": 256,
-              "nullable": true,
-              "title": "Search",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "roster_sort",
-            "required": false,
-            "schema": {
-              "enum": [
-                "app",
-                "status",
-                "risk",
-                "last",
-                "added"
-              ],
-              "nullable": true,
-              "title": "Roster Sort",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "order",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SortOrder"
-            }
-          },
-          {
-            "in": "query",
-            "name": "running_first",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Running First",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "app_status",
-            "required": false,
-            "schema": {
-              "enum": [
-                "ready",
-                "running",
-                "pending",
-                "stale"
-              ],
-              "nullable": true,
-              "title": "App Status",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "target_type",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/TargetType",
-              "nullable": true,
-              "title": "Target Type"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Apps",
-        "tags": [
-          "appsec"
-        ]
-      },
-      "post": {
-        "operationId": "appsec-create_app",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AppCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Create App",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}": {
-      "delete": {
-        "operationId": "appsec-archive_app",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Archive App",
-        "tags": [
-          "appsec"
-        ]
-      },
-      "get": {
-        "operationId": "appsec-get_app",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get App",
-        "tags": [
-          "appsec"
-        ]
-      },
-      "patch": {
-        "operationId": "appsec-update_app",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AppUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Update App",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}/context": {
-      "get": {
-        "operationId": "appsec-list_context",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ContextSourceListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Context",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}/context/{source_id}/content-url": {
-      "get": {
-        "operationId": "appsec-get_context_content_url",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "source_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Source Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ContextSourceContentUrl"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Context Content Url",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}/domain-verification": {
-      "get": {
-        "operationId": "appsec-get_domain_verification",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppDomainVerificationPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Domain Verification",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}/findings": {
-      "get": {
-        "description": "One filtered page of an App's findings.\n\n`status` is repeatable (`?status=confirmed&status=needs_verification`). The table\nsends one value; the triage board's `In progress` and `Awaiting retest`\ncolumns send two, because a human may work a parked lead on the triage axis\nwhile its agent-owned `status` stays `needs_verification`.",
-        "operationId": "appsec-list_findings",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "take",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Take",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "severity",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Severity",
-              "nullable": true,
-              "title": "Severity"
-            }
-          },
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "items": {
-                "$ref": "#/components/schemas/FindingStatus"
-              },
-              "nullable": true,
-              "title": "Status",
-              "type": "array"
-            }
-          },
-          {
-            "in": "query",
-            "name": "triage_state",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/TriageState",
-              "nullable": true,
-              "title": "Triage State"
-            }
-          },
-          {
-            "in": "query",
-            "name": "owasp",
-            "required": false,
-            "schema": {
-              "maxLength": 128,
-              "nullable": true,
-              "title": "Owasp",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "nullable": true,
-              "title": "Search",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/FindingSort"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort_dir",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SortOrder"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tab",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/FindingTab",
-              "nullable": true,
-              "title": "Tab"
-            }
-          },
-          {
-            "in": "query",
-            "name": "run_id",
-            "required": false,
-            "schema": {
-              "format": "uuid",
-              "nullable": true,
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "change",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/RunChangeGroup",
-              "nullable": true,
-              "title": "Change"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CyberFindingListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Findings",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}/findings/export-pdf": {
-      "post": {
-        "description": "Export matching findings, or an exact selected subset, as one PDF.\n\nDeliberately takes no `page`/`take`: the export covers the whole filtered\nset, not the page the client happens to have loaded. Board view omits\n`status` (each board column IS a status set), which reads here as \"all\".\n\n`status` is repeatable, matching the list endpoint exactly. The table sends\nthe one status it is filtered by; keeping the two endpoints on the same\nshape is what lets the workspace hand its list filters straight to the\nexport without translating them.\n\nOptional finding_ids intersect those filters before paging. Every selected\nID must belong to this App and match the filters, or the export is refused.",
-        "operationId": "appsec-export_findings_pdf",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "severity",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Severity",
-              "nullable": true,
-              "title": "Severity"
-            }
-          },
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "items": {
-                "$ref": "#/components/schemas/FindingStatus"
-              },
-              "nullable": true,
-              "title": "Status",
-              "type": "array"
-            }
-          },
-          {
-            "in": "query",
-            "name": "triage_state",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/TriageState",
-              "nullable": true,
-              "title": "Triage State"
-            }
-          },
-          {
-            "in": "query",
-            "name": "owasp",
-            "required": false,
-            "schema": {
-              "maxLength": 128,
-              "nullable": true,
-              "title": "Owasp",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "nullable": true,
-              "title": "Search",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/FindingSort"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort_dir",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SortOrder"
-            }
-          },
-          {
-            "in": "query",
-            "name": "finding_ids",
-            "required": false,
-            "schema": {
-              "items": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "maxItems": 200,
-              "minItems": 1,
-              "nullable": true,
-              "title": "Finding Ids",
-              "type": "array"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FilePdfDownloadResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Export Findings Pdf",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}/runs": {
-      "get": {
-        "operationId": "appsec-list_runs",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "take",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Take",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunHistoryPagePublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Runs",
-        "tags": [
-          "appsec"
-        ]
-      },
-      "post": {
-        "operationId": "appsec-launch_run",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunLaunchRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Launch Run",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/apps/{app_id}/surface": {
-      "get": {
-        "operationId": "appsec-list_surface",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "take",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Take",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "nullable": true,
-              "title": "Search",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SurfaceSort"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort_dir",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SortOrder"
-            }
-          },
-          {
-            "in": "query",
-            "name": "surface_status",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SurfaceStatus",
-              "nullable": true,
-              "title": "Surface Status"
-            }
-          },
-          {
-            "in": "query",
-            "name": "run_id",
-            "required": false,
-            "schema": {
-              "format": "uuid",
-              "nullable": true,
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "change",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/RunChangeGroup",
-              "nullable": true,
-              "title": "Change"
-            }
-          },
-          {
-            "in": "query",
-            "name": "undocumented",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Undocumented",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "asset_type",
-            "required": false,
-            "schema": {
-              "maxLength": 64,
-              "nullable": true,
-              "title": "Asset Type",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SurfaceSource",
-              "nullable": true,
-              "title": "Source"
-            }
-          },
-          {
-            "in": "query",
-            "name": "include_options",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Include Options",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SurfaceItemListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Surface",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/domains": {
-      "get": {
-        "operationId": "appsec-list_domains",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CyberDomainListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Domains",
-        "tags": [
-          "appsec"
-        ]
-      },
-      "post": {
-        "operationId": "appsec-create_domain",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CyberDomainCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CyberDomainPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Create Domain",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/domains/{domain_id}/check": {
-      "post": {
-        "operationId": "appsec-check_domain",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "domain_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Domain Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CyberDomainPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Check Domain",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/findings/{finding_id}": {
-      "get": {
-        "operationId": "appsec-get_finding",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "finding_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Finding Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FindingPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Finding",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/findings/{finding_id}/download-pdf": {
-      "post": {
-        "operationId": "appsec-download_finding_pdf",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "finding_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Finding Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FilePdfDownloadResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Download Finding Pdf",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}": {
-      "get": {
-        "operationId": "appsec-get_run",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Run",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/bind": {
-      "post": {
-        "operationId": "appsec-bind_local_run",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunBindRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocalRunBriefPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Bind Local Run",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/cancel": {
-      "post": {
-        "operationId": "appsec-cancel_run",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Cancel Run",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/checkpoint": {
-      "post": {
-        "operationId": "appsec-checkpoint_local_run_api",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LocalCheckpointRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocalCheckpointResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Checkpoint Local Run Api",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/coverage": {
-      "get": {
-        "operationId": "appsec-get_run_coverage",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CoverageReportPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Run Coverage",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/evidence": {
-      "post": {
-        "operationId": "appsec-submit_local_evidence",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EvidenceSubmitRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvidenceReceiptPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Submit Local Evidence",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/partition": {
-      "post": {
-        "operationId": "appsec-partition_work_plan",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PartitionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PartitionPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Partition Work Plan",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/plan": {
-      "post": {
-        "operationId": "appsec-issue_work_plan",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkPlanPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Issue Work Plan",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/plan/{plan_id}/observations": {
-      "post": {
-        "operationId": "appsec-ingest_observations",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "plan_id",
-            "required": true,
-            "schema": {
-              "title": "Plan Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ObservationsIngestRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CoverageReportPublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Ingest Observations",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/settle": {
-      "post": {
-        "operationId": "appsec-settle_local_run",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SettleLocalRunRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SettleLocalRunResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Settle Local Run",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
-    "/api/v1/appsec/runs/{run_id}/surface": {
-      "get": {
-        "operationId": "appsec-get_run_surface",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": false,
-            "schema": {
-              "nullable": true,
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SurfacePublic"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Run Surface",
-        "tags": [
-          "appsec"
-        ]
-      }
-    },
     "/api/v1/builtin-connection": {
       "get": {
         "description": "Get all available builtin connections.",
@@ -15148,6 +13738,1758 @@
         "summary": "Check Loupe prerequisites on a shared Worker",
         "tags": [
           "code-review"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/": {
+      "get": {
+        "operationId": "cyber-list_apps",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AppListSort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "nullable": true,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "take",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "nullable": true,
+              "title": "Take",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "nullable": true,
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "roster_sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "app",
+                "status",
+                "risk",
+                "last",
+                "added"
+              ],
+              "nullable": true,
+              "title": "Roster Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SortOrder"
+            }
+          },
+          {
+            "in": "query",
+            "name": "running_first",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Running First",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "ready",
+                "running",
+                "pending",
+                "stale"
+              ],
+              "nullable": true,
+              "title": "App Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TargetType",
+              "nullable": true,
+              "title": "Target Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Apps",
+        "tags": [
+          "cyber"
+        ]
+      },
+      "post": {
+        "operationId": "cyber-create_app",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create App",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}": {
+      "delete": {
+        "operationId": "cyber-archive_app",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Archive App",
+        "tags": [
+          "cyber"
+        ]
+      },
+      "get": {
+        "operationId": "cyber-get_app",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get App",
+        "tags": [
+          "cyber"
+        ]
+      },
+      "patch": {
+        "operationId": "cyber-update_app",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Update App",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}/context": {
+      "get": {
+        "operationId": "cyber-list_context",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextSourceListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Context",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}/context/{source_id}/content-url": {
+      "get": {
+        "operationId": "cyber-get_context_content_url",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextSourceContentUrl"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Context Content Url",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}/domain-verification": {
+      "get": {
+        "operationId": "cyber-get_domain_verification",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDomainVerificationPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Domain Verification",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}/findings": {
+      "get": {
+        "description": "One filtered page of an App's findings.\n\n`status` is repeatable (`?status=confirmed&status=needs_verification`). The table\nsends one value; the triage board's `In progress` and `Awaiting retest`\ncolumns send two, because a human may work a parked lead on the triage axis\nwhile its agent-owned `status` stays `needs_verification`.",
+        "operationId": "cyber-list_findings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "take",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Take",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Severity",
+              "nullable": true,
+              "title": "Severity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FindingStatus"
+              },
+              "nullable": true,
+              "title": "Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "triage_state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TriageState",
+              "nullable": true,
+              "title": "Triage State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owasp",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "nullable": true,
+              "title": "Owasp",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "nullable": true,
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FindingSort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_dir",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SortOrder"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FindingTab",
+              "nullable": true,
+              "title": "Tab"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "nullable": true,
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "change",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunChangeGroup",
+              "nullable": true,
+              "title": "Change"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CyberFindingListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Findings",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}/findings/export-pdf": {
+      "post": {
+        "description": "Export matching findings, or an exact selected subset, as one PDF.\n\nDeliberately takes no `page`/`take`: the export covers the whole filtered\nset, not the page the client happens to have loaded. Board view omits\n`status` (each board column IS a status set), which reads here as \"all\".\n\n`status` is repeatable, matching the list endpoint exactly. The table sends\nthe one status it is filtered by; keeping the two endpoints on the same\nshape is what lets the workspace hand its list filters straight to the\nexport without translating them.\n\nOptional finding_ids intersect those filters before paging. Every selected\nID must belong to this App and match the filters, or the export is refused.",
+        "operationId": "cyber-export_findings_pdf",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Severity",
+              "nullable": true,
+              "title": "Severity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FindingStatus"
+              },
+              "nullable": true,
+              "title": "Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "triage_state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TriageState",
+              "nullable": true,
+              "title": "Triage State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owasp",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "nullable": true,
+              "title": "Owasp",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "nullable": true,
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FindingSort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_dir",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SortOrder"
+            }
+          },
+          {
+            "in": "query",
+            "name": "finding_ids",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "nullable": true,
+              "title": "Finding Ids",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePdfDownloadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Findings Pdf",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}/runs": {
+      "get": {
+        "operationId": "cyber-list_runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "take",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Take",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunHistoryPagePublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "cyber"
+        ]
+      },
+      "post": {
+        "operationId": "cyber-launch_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunLaunchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Launch Run",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/apps/{app_id}/surface": {
+      "get": {
+        "operationId": "cyber-list_surface",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "take",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Take",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "nullable": true,
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SurfaceSort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_dir",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SortOrder"
+            }
+          },
+          {
+            "in": "query",
+            "name": "surface_status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SurfaceStatus",
+              "nullable": true,
+              "title": "Surface Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "nullable": true,
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "change",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunChangeGroup",
+              "nullable": true,
+              "title": "Change"
+            }
+          },
+          {
+            "in": "query",
+            "name": "undocumented",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Undocumented",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset_type",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "nullable": true,
+              "title": "Asset Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SurfaceSource",
+              "nullable": true,
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_options",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Options",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SurfaceItemListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Surface",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/domains": {
+      "get": {
+        "operationId": "cyber-list_domains",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CyberDomainListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Domains",
+        "tags": [
+          "cyber"
+        ]
+      },
+      "post": {
+        "operationId": "cyber-create_domain",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CyberDomainCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CyberDomainPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create Domain",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/domains/{domain_id}/check": {
+      "post": {
+        "operationId": "cyber-check_domain",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "domain_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Domain Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CyberDomainPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Check Domain",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/findings/{finding_id}": {
+      "get": {
+        "operationId": "cyber-get_finding",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Finding",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/findings/{finding_id}/download-pdf": {
+      "post": {
+        "operationId": "cyber-download_finding_pdf",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePdfDownloadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Download Finding Pdf",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}": {
+      "get": {
+        "operationId": "cyber-get_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/bind": {
+      "post": {
+        "operationId": "cyber-bind_local_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunBindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRunBriefPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Bind Local Run",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/cancel": {
+      "post": {
+        "operationId": "cyber-cancel_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cancel Run",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/checkpoint": {
+      "post": {
+        "operationId": "cyber-checkpoint_local_run_api",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalCheckpointRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalCheckpointResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Checkpoint Local Run Api",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/coverage": {
+      "get": {
+        "operationId": "cyber-get_run_coverage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageReportPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Run Coverage",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/evidence": {
+      "post": {
+        "operationId": "cyber-submit_local_evidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceReceiptPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Submit Local Evidence",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/partition": {
+      "post": {
+        "operationId": "cyber-partition_work_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartitionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartitionPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Partition Work Plan",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/plan": {
+      "post": {
+        "operationId": "cyber-issue_work_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPlanPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Issue Work Plan",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/plan/{plan_id}/observations": {
+      "post": {
+        "operationId": "cyber-ingest_observations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObservationsIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageReportPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ingest Observations",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/settle": {
+      "post": {
+        "operationId": "cyber-settle_local_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleLocalRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettleLocalRunResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settle Local Run",
+        "tags": [
+          "cyber"
+        ]
+      }
+    },
+    "/api/v1/cyber/runs/{run_id}/surface": {
+      "get": {
+        "operationId": "cyber-get_run_surface",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "nullable": true,
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SurfacePublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Run Surface",
+        "tags": [
+          "cyber"
         ]
       }
     },

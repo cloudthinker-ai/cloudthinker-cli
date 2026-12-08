@@ -67,20 +67,21 @@ pub use client::{
     CyberDiscoveryTarget, CyberDomain, CyberExecutionHost, CyberExport, CyberFinding,
     CyberFindingPage, CyberFindingStatus, CyberIntensity, CyberMemoryContextSource,
     CyberMemoryFile, CyberMemorySnapshot, CyberMode, CyberRun, CyberRunBrief, CyberRunResult,
-    CyberSessionEntry, CyberSeverity, CyberTriageState, DEFAULT_BASE_URL, DeviceAuthorization,
-    DeviceTokenPoll, EvidenceFile, EvidenceReceipt, EvidenceSkipped, FindingFilter, IncidentStatus,
-    IncidentView, LocalCyberWorkspace, LogoutOutcome, LoupeReadiness, LoupeReadinessCheck,
-    LoupeReadinessCheckName, LoupeReadinessState, LoupeSetupConversation, LoupeSetupObservation,
-    LoupeSetupScope, LoupeSetupState, Observation, Partition, PlanCheck, ProbeOutcome,
-    RecommendationStatus, RecommendationView, ReviewFinding, ReviewSeverityCounts, ReviewStatus,
-    ReviewVerdict, ReviewView, RunApproval, RunApprovalDecision, RunListItem, RunPendingApproval,
-    RunStatus, RunView, SettleResult, Shard, SubmittedRun, Surface, WorkPlan, WorkspaceView,
-    Workspaces, display_origin, explicit_url, login_command, origin_of, other_origin,
-    persistent_store, resolve_store, valid_setup_web_url, validate_connect_prefix,
+    CyberSessionEntry, CyberSessionTranscript, CyberSeverity, CyberTriageState, DEFAULT_BASE_URL,
+    DeviceAuthorization, DeviceTokenPoll, EvidenceFile, EvidenceReceipt, EvidenceSkipped,
+    FindingFilter, IncidentStatus, IncidentView, LocalCyberWorkspace, LogoutOutcome,
+    LoupeReadiness, LoupeReadinessCheck, LoupeReadinessCheckName, LoupeReadinessState,
+    LoupeSetupConversation, LoupeSetupObservation, LoupeSetupScope, LoupeSetupState, Observation,
+    Partition, PlanCheck, ProbeOutcome, RecommendationStatus, RecommendationView, ReviewFinding,
+    ReviewSeverityCounts, ReviewStatus, ReviewVerdict, ReviewView, RunApproval,
+    RunApprovalDecision, RunListItem, RunPendingApproval, RunStatus, RunView, SettleResult, Shard,
+    SubmittedRun, Surface, WorkPlan, WorkspaceView, Workspaces, display_origin, explicit_url,
+    login_command, origin_of, other_origin, persistent_store, resolve_store, valid_setup_web_url,
+    validate_connect_prefix,
 };
 pub use client::{
     BodyField, BodyInput, JsonDocument, PublicCall, PublicReply, PublicSpec, QueryValue,
-    SpecFreshness, TokenView, cached_public_spec, check_personal_token, operation_summary,
+    SpecFreshness, TokenView, cached_public_spec, check_access_token, operation_summary,
     read_public_spec_file,
 };
 pub use client::{
@@ -105,7 +106,7 @@ pub use client::{
     PolicyImportOptions, PolicyImportReport, PolicyImportRule, PolicyImportSection,
 };
 pub use cloudthinker_spec as spec;
-pub use cyber_run_guard::{wait_for_run_stop, while_run_running};
+pub use cyber_run_guard::{ensure_run_running, wait_for_run_stop, while_run_running};
 pub use discovery::{
     CyberDiscoveryArtifacts, CyberDiscoveryCollectorHealth, CyberDiscoveryHealth,
     CyberDiscoveryManifest, cyber_discovery_artifacts, cyber_discovery_auth_value,

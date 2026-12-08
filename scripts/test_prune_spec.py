@@ -5,7 +5,7 @@ from prune_spec import ALLOWED_PATHS, prune
 
 class PruneSpecTests(unittest.TestCase):
     def test_context_read_allowlist_drops_multipart_upload_operation(self):
-        context_path = "/api/v1/appsec/apps/{app_id}/context"
+        context_path = "/api/v1/cyber/apps/{app_id}/context"
         spec = {
             "paths": {
                 path: (

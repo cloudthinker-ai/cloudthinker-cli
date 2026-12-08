@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Write};
 use std::time::Duration;
 
 use cloudthinker_client::{
-    CliConfig, CtClient, Loopback, PkceChallenge, StoredToken, TokenStore, check_personal_token,
+    CliConfig, CtClient, Loopback, PkceChallenge, StoredToken, TokenStore, check_access_token,
     cli_config_path, consent_url, persistent_store, wait_for_device_token,
 };
 use cloudthinker_client::{CtError, CtResult};
@@ -63,7 +63,7 @@ async fn log_in_token(base_url: &str) -> ExitCode {
         return ExitCode::Usage;
     }
     let token = input.trim();
-    if let Err(err) = check_personal_token(token) {
+    if let Err(err) = check_access_token(token) {
         return report_login(&err, base_url);
     }
     let store = match persistent_store(base_url, None) {

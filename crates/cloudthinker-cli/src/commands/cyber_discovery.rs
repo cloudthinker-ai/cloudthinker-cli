@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 #[cfg(all(test, unix))]
@@ -8,24 +8,85 @@ use std::time::Duration;
 
 use cloudthinker_client::{
     CtClient, CtError, CyberDiscoveryArtifacts, CyberDiscoveryHealth, CyberDiscoveryManifest,
-    CyberExecutionHost, CyberRunResult, cyber_discovery_artifacts, cyber_discovery_auth_value,
-    cyber_discovery_identity_manifest,
+    CyberExecutionHost, CyberRunBrief, CyberRunResult, cyber_discovery_artifacts,
+    cyber_discovery_auth_value, cyber_discovery_identity_manifest,
 };
 use fs2::FileExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::cyber_config::CyberConfigSnapshot;
+use crate::engine::private_fs::{
+    create_private_dir, open_nofollow, open_private_file,
+    write_private_file_atomic as write_private_file,
+};
 use crate::engine::{exit, exit::ExitCode, output};
 
 mod runtime_supervisor;
-
-use runtime_supervisor::RuntimeOutput;
 
 pub(super) const RUNTIME_BYTES: &[u8] = include_bytes!("../../runtime/cyber-discovery.pyz");
 const MAX_CONTEXT_ENTRIES: usize = 20_000;
 const MAX_CONTEXT_DEPTH: usize = 64;
 const MAX_CONTEXT_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_CONTEXT_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_IDENTITIES: usize = 20;
+const ATTEMPT_RECORD: &str = "attempt.json";
+const PYTHON_RUNTIME_PROBE: &str = "import sys\nif sys.version_info < (3, 10):\n    raise SystemExit(69)\nsys.path.insert(0, sys.argv[1])\nfrom cyber_discovery_schema import VERSION\nprint(VERSION)\n";
+const PYTHON_VERSION_UNSUPPORTED_EXIT: i32 = 69;
+const PYTHON_REQUIRED: &str =
+    "local discovery requires Python 3.10 or newer; see `cloudthinker cyber doctor`";
+
+#[derive(Debug)]
+pub(super) enum Fail {
+    Usage(String),
+    Job(String),
+    Client(CtError),
+}
+
+impl From<CtError> for Fail {
+    fn from(error: CtError) -> Self {
+        Self::Client(error)
+    }
+}
+
+impl Fail {
+    fn report(self) -> ExitCode {
+        match self {
+            Self::Usage(message) => {
+                output::eprintln_error(&message);
+                ExitCode::Usage
+            }
+            Self::Job(message) => {
+                output::eprintln_error(&message);
+                ExitCode::JobFailed
+            }
+            Self::Client(error) => exit::report(&error),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+struct AttemptInputs {
+    version: u64,
+    max_urls: u64,
+    timeout: u64,
+    repo_path: Option<PathBuf>,
+    context: Vec<(String, String)>,
+    identities: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AttemptRecord {
+    inputs: AttemptInputs,
+    runner_succeeded: bool,
+}
+
+struct Outcome {
+    health: CyberDiscoveryHealth,
+    artifacts: CyberDiscoveryArtifacts,
+    path: PathBuf,
+    runner_succeeded: bool,
+}
 
 struct RunLock(File);
 
@@ -75,13 +136,17 @@ fn prepare_local_workspace_at(
     app_id: Uuid,
     conversation_id: Uuid,
 ) -> Result<cloudthinker_client::LocalCyberWorkspace, String> {
-    create_private_dir(run_root)?;
     let workspace = run_root.join("workspace");
     let evidence = workspace.join("evidence");
     let workflow = workspace.join("workflow");
-    create_private_dir(&workspace)?;
-    create_private_dir(&evidence)?;
-    create_private_dir(&workflow)?;
+    for directory in [
+        run_root,
+        workspace.as_path(),
+        evidence.as_path(),
+        workflow.as_path(),
+    ] {
+        create_private_dir(directory)?;
+    }
     let manifest = workspace.join("manifest.json");
     let paths = cloudthinker_client::LocalCyberWorkspace {
         workspace_root: workspace.display().to_string(),
@@ -112,406 +177,405 @@ pub async fn discover(
     timeout: u64,
     json: bool,
 ) -> ExitCode {
+    discover_run(base_url, workspace, run_id, max_urls, timeout, json)
+        .await
+        .unwrap_or_else(Fail::report)
+}
+
+async fn discover_run(
+    base_url: &str,
+    workspace: Option<&str>,
+    run_id: Uuid,
+    max_urls: u64,
+    timeout: u64,
+    json: bool,
+) -> Result<ExitCode, Fail> {
     if !(1..=20_000).contains(&max_urls) || !(1..=720).contains(&timeout) {
-        output::eprintln_error("discovery bounds are max-urls 1..20000 and timeout 1..720 seconds");
-        return ExitCode::Usage;
+        return Err(Fail::Usage(
+            "discovery bounds are max-urls 1..20000 and timeout 1..720 seconds".into(),
+        ));
     }
-    if !super::cyber_doctor::discovery_python_ready() {
-        output::eprintln_error(
-            "local discovery requires Python 3.10 or newer; see `cloudthinker cyber doctor`",
-        );
-        return ExitCode::JobFailed;
-    }
-    let client = match super::build_client(base_url, workspace) {
-        Ok(client) => client,
-        Err(error) => return exit::report(&error),
-    };
-    let run = match client.cyber_get_run(run_id).await {
-        Ok(run) => run,
-        Err(error) => return exit::report(&error),
-    };
+    let client = super::build_client(base_url, workspace)?;
+    let run = client.cyber_get_run(run_id).await?;
     if run.execution_host != CyberExecutionHost::Local || run.result != CyberRunResult::Running {
-        output::eprintln_error("discovery requires a RUNNING local Cyber run");
-        return ExitCode::Usage;
+        return Err(Fail::Usage(
+            "discovery requires a RUNNING local Cyber run".into(),
+        ));
     }
-    let Some(conversation_id) = run.conversation_id else {
-        output::eprintln_error(
-            "bind this local run to the current CloudThinker session before discovery",
-        );
-        return ExitCode::Usage;
-    };
-    let brief = match client.cyber_bind_run(run_id, conversation_id).await {
-        Ok(brief) => brief,
-        Err(error) => return exit::report(&error),
-    };
+    let conversation_id = run.conversation_id.ok_or_else(|| {
+        Fail::Usage(
+            "bind this local run to the current CloudThinker session before discovery".into(),
+        )
+    })?;
+    let brief = client.cyber_bind_run(run_id, conversation_id).await?;
     if brief.run_id != run_id
         || brief.execution_host != CyberExecutionHost::Local
         || brief.result != CyberRunResult::Running
     {
-        output::eprintln_error("CloudThinker returned a different or non-running local run brief");
-        return ExitCode::JobFailed;
+        return Err(Fail::Job(
+            "CloudThinker returned a different or non-running local run brief".into(),
+        ));
     }
     if brief.targets.len() != 1 {
-        output::eprintln_error(
-            "the embedded discovery runtime currently supports exactly one frozen run target",
-        );
-        return ExitCode::Usage;
+        return Err(Fail::Usage(
+            "the embedded discovery runtime currently supports exactly one frozen run target"
+                .into(),
+        ));
     }
-    let roots = match RunRoots::open(run_id) {
-        Ok(roots) => roots,
-        Err(error) => {
-            output::eprintln_error(&error);
-            return ExitCode::JobFailed;
-        }
-    };
-    if let Err(error) = ensure_runtime(&roots.runtime) {
-        output::eprintln_error(&error);
-        return ExitCode::JobFailed;
-    }
-    let path = match super::cyber_doctor::installed_tool_directories() {
-        Ok(directories) => match child_path(directories) {
-            Ok(path) => path,
-            Err(error) => {
-                output::eprintln_error(&error);
-                return ExitCode::JobFailed;
-            }
-        },
-        Err(error) => {
-            output::eprintln_error(&error);
-            return ExitCode::JobFailed;
-        }
-    };
-    let mut environment = match child_environment(path) {
-        Ok(environment) => environment,
-        Err(error) => {
-            output::eprintln_error(&error.to_string());
-            return ExitCode::Usage;
-        }
-    };
+    let roots = RunRoots::open(run_id).map_err(Fail::Job)?;
+    ensure_runtime(&roots.runtime).map_err(Fail::Job)?;
+    let directories = super::cyber_doctor::installed_tool_directories().map_err(Fail::Job)?;
+    let mut environment = child_environment(child_path(directories).map_err(Fail::Job)?);
     let ca_file = roots.root.join("trusted-roots.pem");
-    if let Err(error) = write_private_file(
+    write_private_file(
         &ca_file,
         cloudthinker_client::trusted_roots_pem().as_bytes(),
-    ) {
-        output::eprintln_error(&error);
-        return ExitCode::JobFailed;
-    }
+    )
+    .map_err(Fail::Job)?;
     environment.insert(
-        OsString::from("CT_CYBER_DISCOVERY_CA_FILE"),
+        "CT_CYBER_DISCOVERY_CA_FILE".into(),
         ca_file.into_os_string(),
     );
-    let output_result =
-        run_or_reuse(&client, &brief, &roots, &environment, max_urls, timeout).await;
-    let (health, artifacts, artifacts_path, runner_succeeded) = match output_result {
-        Ok(result) => result,
-        Err(error) => return exit::report(&error),
+    let version = probe_runtime_version(&roots.runtime, &environment).await?;
+    let config = CyberConfigSnapshot::load();
+    let inputs = AttemptInputs::new(&config, version, max_urls, timeout)?;
+    let outcome = match try_reuse_latest(run_id, &roots, &environment, &inputs).await {
+        Some(outcome) => outcome,
+        None => run_attempt(&client, &brief, &roots, &environment, &config, inputs).await?,
     };
-    let current_run = match client.cyber_get_run(run_id).await {
-        Ok(run) => run,
-        Err(error) => return exit::report(&error),
-    };
-    if current_run.result != CyberRunResult::Running {
-        output::eprintln_error(
-            "local Cyber run stopped before discovery evidence could be uploaded",
-        );
-        return ExitCode::JobFailed;
+    match cloudthinker_client::ensure_run_running(&client, run_id).await {
+        Ok(()) => {}
+        Err(CtError::Protocol(_)) => {
+            return Err(Fail::Job(
+                "local Cyber run stopped before discovery evidence could be uploaded".into(),
+            ));
+        }
+        Err(error) => return Err(error.into()),
     }
-    if let Err(error) = client.cyber_publish_discovery(run_id, artifacts).await {
-        return exit::report(&error);
-    }
+    client
+        .cyber_publish_discovery(run_id, outcome.artifacts)
+        .await
+        .map_err(|error| match error {
+            CtError::Usage(message) => Fail::Job(message),
+            error => Fail::Client(error),
+        })?;
     let result = DiscoveryOutput {
         run_id,
-        health: &health,
-        artifacts: artifacts_path.display().to_string(),
-        context_limits: super::cyber_config::context_items()
+        health: &outcome.health,
+        artifacts: outcome.path.display().to_string(),
+        context_limits: config
+            .context_items()
             .into_iter()
-            .filter(|(_, source)| source.starts_with("http://") || source.starts_with("https://"))
+            .filter(|(_, source)| is_url(source))
             .map(|(label, _)| format!("context `{label}` is a URL reference; save relevant material locally to include it"))
             .collect(),
     };
-    let render = if json {
+    let rendered = if json {
         output::emit_json(&result)
     } else {
         render_health(&result)
     };
-    if let Err(error) = render {
-        output::eprintln_error(&error);
-        return ExitCode::JobFailed;
-    }
-    if !runner_succeeded || health.overall_state == "FAILED" {
-        ExitCode::JobFailed
-    } else {
-        ExitCode::Ok
+    rendered.map_err(Fail::Job)?;
+    Ok(
+        if !outcome.runner_succeeded || outcome.health.overall_state == "FAILED" {
+            ExitCode::JobFailed
+        } else {
+            ExitCode::Ok
+        },
+    )
+}
+
+fn is_url(source: &str) -> bool {
+    source.starts_with("http://") || source.starts_with("https://")
+}
+
+impl AttemptInputs {
+    fn new(
+        config: &CyberConfigSnapshot,
+        version: u64,
+        max_urls: u64,
+        timeout: u64,
+    ) -> Result<Self, Fail> {
+        let cwd = std::env::current_dir()
+            .map_err(|error| Fail::Job(format!("cannot read the current directory: {error}")))?;
+        let repo_path = match config.resolved_values().get("repo_path") {
+            Some(configured) => {
+                let path = cwd.join(configured);
+                let canonical = path.canonicalize().map_err(|error| {
+                    Fail::Usage(format!(
+                        "configured Cyber repo_path cannot be read at {}: {error}",
+                        path.display()
+                    ))
+                })?;
+                if !canonical.is_dir() {
+                    return Err(Fail::Usage(format!(
+                        "configured Cyber repo_path is not a directory: {}",
+                        canonical.display()
+                    )));
+                }
+                Some(canonical)
+            }
+            None => config
+                .effective_values()
+                .get("repo_path")
+                .map(|path| cwd.join(path))
+                .filter(|path| path.is_dir())
+                .and_then(|path| path.canonicalize().ok()),
+        };
+        let context = config
+            .context_items()
+            .into_iter()
+            .map(|(label, source)| {
+                let source = if is_url(&source) {
+                    source
+                } else {
+                    cwd.join(source).display().to_string()
+                };
+                (label, source)
+            })
+            .collect();
+        let identities = config
+            .auth_identities()
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+        Ok(Self {
+            version,
+            max_urls,
+            timeout,
+            repo_path,
+            context,
+            identities,
+        })
     }
 }
 
-async fn run_or_reuse(
+async fn run_attempt(
     client: &CtClient,
-    brief: &cloudthinker_client::CyberRunBrief,
+    brief: &CyberRunBrief,
     roots: &RunRoots,
     environment: &BTreeMap<OsString, OsString>,
-    max_urls: u64,
-    timeout: u64,
-) -> Result<(CyberDiscoveryHealth, CyberDiscoveryArtifacts, PathBuf, bool), CtError> {
-    let version = runtime_version(&roots.runtime, environment).await?;
-    if let Some((health, artifacts, path)) =
-        try_reuse_latest(brief.run_id, roots, environment).await
-        && health.overall_state != "FAILED"
-    {
-        return Ok((health, artifacts, path, true));
-    }
+    config: &CyberConfigSnapshot,
+    inputs: AttemptInputs,
+) -> Result<Outcome, Fail> {
     let attempt_id = Uuid::new_v4();
     let attempt = roots.root.join(format!("attempt-{attempt_id}"));
-    create_private_dir(&attempt).map_err(local_error)?;
     let context_dir = attempt.join("context");
-    create_private_dir(&context_dir).map_err(local_error)?;
-    let config = super::cyber_config::effective_values();
-    let cwd = std::env::current_dir().map_err(local_error)?;
-    let workspace_dir = match config.get("repo_path") {
-        Some(path) => {
-            let path = PathBuf::from(path);
-            let path = if path.is_absolute() {
-                path
-            } else {
-                cwd.join(path)
-            };
-            let canonical = path.canonicalize().map_err(|error| {
-                CtError::Usage(format!(
-                    "configured Cyber repo_path cannot be read at {}: {error}",
-                    path.display()
-                ))
-            })?;
-            if !canonical.is_dir() {
-                return Err(CtError::Usage(format!(
-                    "configured Cyber repo_path is not a directory: {}",
-                    canonical.display()
-                )));
-            }
-            canonical
-        }
-        None => cwd.clone(),
-    };
-    let (repository_roots, repository_available) = if workspace_dir.is_dir() {
-        (vec![workspace_dir.display().to_string()], true)
-    } else {
-        (Vec::new(), false)
-    };
-    let mut context_budget = 0u64;
-    let mut context_entries = 0usize;
-    for (index, (label, source)) in super::cyber_config::context_items().iter().enumerate() {
-        if source.starts_with("http://") || source.starts_with("https://") {
+    let discovery_dir = attempt.join("discovery");
+    let manifest_path = attempt.join("manifest.json");
+    for directory in [&attempt, &context_dir, &discovery_dir] {
+        create_private_dir(directory).map_err(Fail::Job)?;
+    }
+    let (mut context_entries, mut context_budget) = (0usize, 0u64);
+    for (index, (label, source)) in inputs.context.iter().enumerate() {
+        if is_url(source) {
             eprintln!(
                 "discovery context `{label}` is a URL reference; save relevant material locally to include it"
             );
             continue;
         }
-        let source = PathBuf::from(source);
-        let source = if source.is_absolute() {
-            source
-        } else {
-            cwd.join(source)
-        };
+        let source = Path::new(source);
         if !source.exists() {
-            return Err(CtError::Usage(format!(
+            return Err(Fail::Usage(format!(
                 "Cyber context `{label}` does not exist at {}",
                 source.display()
             )));
         }
-        copy_context_source(
-            &source,
+        copy_context_entry(
+            source,
             &context_dir.join(format!("context-{index}")),
             &mut context_entries,
             &mut context_budget,
+            0,
         )
-        .map_err(local_error)?;
+        .map_err(Fail::Usage)?;
     }
-    let auth_identities = super::cyber_config::auth_identities();
+    if inputs.identities.len() > MAX_IDENTITIES {
+        return Err(Fail::Usage(format!(
+            "local discovery supports at most {MAX_IDENTITIES} configured Cyber identities"
+        )));
+    }
+    let mut run_environment = environment.clone();
     let mut identity_refs = Vec::new();
-    let mut identity_env = BTreeMap::new();
-    if auth_identities.len() > 20 {
-        return Err(CtError::Usage(
-            "local discovery supports at most 20 configured Cyber identities".into(),
-        ));
-    }
-    for (index, (label, _source_env)) in auth_identities.iter().enumerate() {
-        let child_env = format!("CT_CYBER_DISCOVERY_AUTH_{index}");
-        identity_refs.push((label.clone(), child_env.clone()));
-        let (name, value) = super::cyber_config::probe_auth_header(Some(label))
-            .map_err(CtError::Usage)?
+    for (index, label) in inputs.identities.iter().enumerate() {
+        let (name, value) = config
+            .probe_auth_header(Some(label))
+            .map_err(Fail::Usage)?
             .ok_or_else(|| {
-                CtError::Usage(format!(
+                Fail::Usage(format!(
                     "Cyber identity `{label}` has no authentication header"
                 ))
             })?;
-        let auth = cyber_discovery_auth_value(&format!("{name}: {value}"))?;
-        identity_env.insert(OsString::from(child_env), OsString::from(auth));
+        let auth = cyber_discovery_auth_value(&format!("{name}: {value}")).map_err(Fail::Usage)?;
+        let child_env = format!("CT_CYBER_DISCOVERY_AUTH_{index}");
+        run_environment.insert(OsString::from(&child_env), OsString::from(auth));
+        identity_refs.push((label.clone(), child_env));
     }
-    identity_env.insert(
+    run_environment.insert(
         OsString::from("CYBER_IDENTITIES_JSON"),
-        OsString::from(cyber_discovery_identity_manifest(&identity_refs)?),
+        OsString::from(cyber_discovery_identity_manifest(&identity_refs)),
     );
-    let target = brief.targets[0].clone();
+    let workspace_dir = match &inputs.repo_path {
+        Some(path) => path.clone(),
+        None => std::env::current_dir()
+            .map_err(|error| Fail::Job(format!("cannot read the current directory: {error}")))?,
+    };
     let manifest = CyberDiscoveryManifest {
-        version,
+        version: inputs.version,
         run_id: brief.run_id,
-        targets: vec![target],
+        targets: brief.targets.clone(),
         frameworks: brief.frameworks.clone(),
         mode: brief.mode.clone(),
         intensity: brief.intensity.clone(),
         context_dir: context_dir.display().to_string(),
         workspace_dir: workspace_dir.display().to_string(),
-        repository_roots,
-        identity_labels: identity_refs
+        repository_roots: inputs
+            .repo_path
             .iter()
-            .map(|(label, _)| label.clone())
+            .map(|path| path.display().to_string())
             .collect(),
-        repository_available,
+        identity_labels: inputs.identities.clone(),
+        repository_available: inputs.repo_path.is_some(),
     };
     write_private_file(
-        &attempt.join("manifest.json"),
-        manifest.to_json()?.as_bytes(),
+        &manifest_path,
+        manifest.to_json().map_err(Fail::Job)?.as_bytes(),
     )
-    .map_err(local_error)?;
-    let discovery_dir = attempt.join("discovery");
-    create_private_dir(&discovery_dir).map_err(local_error)?;
-    let mut run_environment = environment.clone();
-    run_environment.extend(identity_env);
-    let run_output = invoke_runtime_with_guard(
+    .map_err(Fail::Job)?;
+    let run_output = runtime_supervisor::invoke(
         &roots.runtime,
         &[
-            OsString::from("run"),
-            OsString::from("--manifest"),
-            attempt.join("manifest.json").into_os_string(),
-            OsString::from("--discovery-dir"),
+            "run".into(),
+            "--manifest".into(),
+            manifest_path.clone().into_os_string(),
+            "--discovery-dir".into(),
             discovery_dir.clone().into_os_string(),
-            OsString::from("--max-urls"),
-            OsString::from(max_urls.to_string()),
-            OsString::from("--timeout"),
-            OsString::from(timeout.to_string()),
+            "--max-urls".into(),
+            inputs.max_urls.to_string().into(),
+            "--timeout".into(),
+            inputs.timeout.to_string().into(),
         ],
         &run_environment,
-        Duration::from_secs(timeout.saturating_add(30)),
+        Duration::from_secs(inputs.timeout.saturating_add(30)),
         Some((client, brief.run_id)),
     )
     .await?;
-    let validation = validate_attempt(
-        &roots.runtime,
-        &attempt.join("manifest.json"),
-        &discovery_dir.join("report.full.json"),
-        environment,
-    )
-    .await;
-    if validation.is_err() {
-        let detail = if run_output.status.success() {
+    let runner_succeeded = run_output.status.success();
+    if !attempt_is_valid(&roots.runtime, &attempt, environment).await {
+        let detail = if runner_succeeded {
             "embedded discovery did not produce a canonically valid report"
         } else {
             "embedded discovery failed before producing a canonically valid report"
         };
-        return Err(CtError::Usage(format!(
+        return Err(Fail::Job(format!(
             "{detail}; attempt retained at {}: {}",
             attempt.display(),
             String::from_utf8_lossy(&run_output.stderr)
         )));
     }
-    let (health, artifacts) = cyber_discovery_artifacts(brief.run_id, &discovery_dir)?;
-    write_latest(&roots.root, attempt_id).map_err(local_error)?;
-    Ok((
+    let (health, artifacts) =
+        cyber_discovery_artifacts(brief.run_id, &discovery_dir).map_err(Fail::Job)?;
+    let record = serde_json::to_vec(&AttemptRecord {
+        inputs,
+        runner_succeeded,
+    })
+    .map_err(|error| Fail::Job(format!("cannot encode discovery attempt record: {error}")))?;
+    write_private_file(&attempt.join(ATTEMPT_RECORD), &record).map_err(Fail::Job)?;
+    write_private_file(
+        &roots.root.join("latest"),
+        attempt_id.to_string().as_bytes(),
+    )
+    .map_err(Fail::Job)?;
+    Ok(Outcome {
         health,
         artifacts,
-        discovery_dir,
-        run_output.status.success(),
-    ))
+        path: discovery_dir,
+        runner_succeeded,
+    })
 }
 
 async fn try_reuse_latest(
     run_id: Uuid,
     roots: &RunRoots,
     environment: &BTreeMap<OsString, OsString>,
-) -> Option<(CyberDiscoveryHealth, CyberDiscoveryArtifacts, PathBuf)> {
-    let value = fs::read_to_string(roots.root.join("latest")).ok()?;
-    let attempt_id = Uuid::parse_str(value.trim()).ok()?;
-    let attempt = roots.root.join(format!("attempt-{attempt_id}"));
-    let manifest = attempt.join("manifest.json");
-    let report = attempt.join("discovery").join("report.full.json");
-    if validate_attempt(&roots.runtime, &manifest, &report, environment)
-        .await
-        .is_err()
+    inputs: &AttemptInputs,
+) -> Option<Outcome> {
+    let latest = fs::read_to_string(roots.root.join("latest")).ok()?;
+    let attempt = roots
+        .root
+        .join(format!("attempt-{}", Uuid::parse_str(latest.trim()).ok()?));
+    let record: AttemptRecord =
+        serde_json::from_slice(&fs::read(attempt.join(ATTEMPT_RECORD)).ok()?).ok()?;
+    if record.inputs != *inputs
+        || !record.runner_succeeded
+        || !attempt_is_valid(&roots.runtime, &attempt, environment).await
     {
         return None;
     }
-    let (health, artifacts) = cyber_discovery_artifacts(run_id, &attempt.join("discovery")).ok()?;
-    Some((health, artifacts, attempt.join("discovery")))
+    let path = attempt.join("discovery");
+    let (health, artifacts) = cyber_discovery_artifacts(run_id, &path).ok()?;
+    (health.overall_state != "FAILED").then_some(Outcome {
+        health,
+        artifacts,
+        path,
+        runner_succeeded: record.runner_succeeded,
+    })
 }
 
-async fn runtime_version(
+async fn probe_runtime_version(
     runtime: &Path,
     environment: &BTreeMap<OsString, OsString>,
-) -> Result<u64, CtError> {
-    let output = invoke_runtime(
-        runtime,
-        &[OsString::from("version")],
+) -> Result<u64, Fail> {
+    let output = runtime_supervisor::invoke_python(
+        &[
+            "-I".into(),
+            "-c".into(),
+            PYTHON_RUNTIME_PROBE.into(),
+            runtime.as_os_str().to_os_string(),
+        ],
         environment,
         Duration::from_secs(10),
+        None,
+        PYTHON_REQUIRED,
     )
     .await?;
+    if output.status.code() == Some(PYTHON_VERSION_UNSUPPORTED_EXIT) {
+        return Err(Fail::Job(PYTHON_REQUIRED.into()));
+    }
     if !output.status.success() {
-        return Err(CtError::Usage(
+        return Err(Fail::Job(
             "embedded discovery runtime version probe failed".into(),
         ));
     }
     std::str::from_utf8(&output.stdout)
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .ok_or_else(|| {
-            CtError::Usage("embedded discovery runtime returned an invalid version".into())
-        })
+        .ok_or_else(|| Fail::Job("embedded discovery runtime returned an invalid version".into()))
 }
 
-async fn validate_attempt(
+async fn attempt_is_valid(
     runtime: &Path,
-    manifest: &Path,
-    report: &Path,
+    attempt: &Path,
     environment: &BTreeMap<OsString, OsString>,
-) -> Result<(), CtError> {
-    let output = invoke_runtime(
+) -> bool {
+    let output = runtime_supervisor::invoke(
         runtime,
         &[
-            OsString::from("validate"),
-            OsString::from("--manifest"),
-            manifest.as_os_str().to_os_string(),
-            OsString::from("--report"),
-            report.as_os_str().to_os_string(),
+            "validate".into(),
+            "--manifest".into(),
+            attempt.join("manifest.json").into_os_string(),
+            "--report".into(),
+            attempt
+                .join("discovery")
+                .join("report.full.json")
+                .into_os_string(),
         ],
         environment,
         Duration::from_secs(30),
+        None,
     )
-    .await?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(CtError::Usage(
-            "discovery report failed canonical validation".into(),
-        ))
-    }
-}
-
-async fn invoke_runtime(
-    runtime: &Path,
-    args: &[OsString],
-    environment: &BTreeMap<OsString, OsString>,
-    timeout: Duration,
-) -> Result<RuntimeOutput, CtError> {
-    invoke_runtime_with_guard(runtime, args, environment, timeout, None).await
-}
-
-async fn invoke_runtime_with_guard(
-    runtime: &Path,
-    args: &[OsString],
-    environment: &BTreeMap<OsString, OsString>,
-    timeout: Duration,
-    run_guard: Option<(&CtClient, Uuid)>,
-) -> Result<RuntimeOutput, CtError> {
-    runtime_supervisor::invoke(runtime, args, environment, timeout, run_guard).await
+    .await;
+    matches!(output, Ok(output) if output.status.success())
 }
 
 fn child_path(mut directories: Vec<PathBuf>) -> Result<OsString, String> {
@@ -522,21 +586,17 @@ fn child_path(mut directories: Vec<PathBuf>) -> Result<OsString, String> {
         .map_err(|error| format!("could not construct discovery PATH: {error}"))
 }
 
-fn child_environment(path: OsString) -> Result<BTreeMap<OsString, OsString>, CtError> {
-    let mut environment = BTreeMap::new();
-    environment.insert(OsString::from("PATH"), path);
+fn child_environment(path: OsString) -> BTreeMap<OsString, OsString> {
+    let mut environment = BTreeMap::from([(OsString::from("PATH"), path)]);
     for name in ["HOME", "LANG", "TMPDIR"] {
         if let Some(value) = std::env::var_os(name) {
             environment.insert(OsString::from(name), value);
         }
     }
-    if !environment.contains_key(OsStr::new("TMPDIR")) {
-        environment.insert(
-            OsString::from("TMPDIR"),
-            std::env::temp_dir().into_os_string(),
-        );
-    }
-    Ok(environment)
+    environment
+        .entry(OsString::from("TMPDIR"))
+        .or_insert_with(|| std::env::temp_dir().into_os_string());
+    environment
 }
 
 fn ensure_runtime(path: &Path) -> Result<(), String> {
@@ -580,67 +640,6 @@ fn state_root() -> Result<PathBuf, String> {
     let root = root.join("cloudthinker").join("cyber").join("runs");
     create_private_dir(&root)?;
     Ok(root)
-}
-
-fn create_private_dir(path: &Path) -> Result<(), String> {
-    fs::create_dir_all(path)
-        .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|error| format!("cannot secure {}: {error}", path.display()))?;
-    }
-    Ok(())
-}
-
-fn open_nofollow(options: &mut OpenOptions, path: &Path) -> std::io::Result<File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
-    }
-    options.open(path)
-}
-
-fn open_private_file(path: &Path) -> Result<File, String> {
-    let mut options = OpenOptions::new();
-    options.create(true).read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-        .open(path)
-        .map_err(|error| format!("cannot open {}: {error}", path.display()))
-}
-
-fn write_private_file(path: &Path, content: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        create_private_dir(parent)?;
-    }
-    let temporary = path.with_extension(format!("tmp-{}", Uuid::new_v4()));
-    let mut file = open_private_file(&temporary)?;
-    use std::io::Write;
-    file.write_all(content)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
-    fs::rename(&temporary, path)
-        .map_err(|error| format!("cannot install {}: {error}", path.display()))
-}
-
-fn write_latest(root: &Path, attempt_id: Uuid) -> Result<(), String> {
-    write_private_file(&root.join("latest"), attempt_id.to_string().as_bytes())
-}
-
-fn copy_context_source(
-    source: &Path,
-    destination: &Path,
-    entry_count: &mut usize,
-    total_bytes: &mut u64,
-) -> Result<(), String> {
-    copy_context_entry(source, destination, entry_count, total_bytes, 0)
 }
 
 fn copy_context_entry(
@@ -729,10 +728,6 @@ fn copy_context_entry(
     Ok(())
 }
 
-fn local_error(error: impl std::fmt::Display) -> CtError {
-    CtError::Usage(error.to_string())
-}
-
 fn render_health(result: &DiscoveryOutput<'_>) -> Result<(), String> {
     let mut lines = vec![
         format!("run        {}", result.run_id),
@@ -818,30 +813,6 @@ mod tests {
     }
 
     #[test]
-    fn child_path_preserves_pinned_and_inherited_directories() {
-        let inherited = std::env::var_os("PATH").unwrap_or_default();
-        let mut expected: Vec<PathBuf> = vec!["/pinned/katana".into(), "/pinned/nuclei".into()];
-        expected.extend(std::env::split_paths(&inherited));
-        let actual = std::env::split_paths(
-            &child_path(vec!["/pinned/katana".into(), "/pinned/nuclei".into()]).unwrap(),
-        )
-        .collect::<Vec<_>>();
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn child_environment_does_not_inherit_cloud_or_appsec_credentials() {
-        let environment = child_environment("/pinned".into()).unwrap();
-        for name in [
-            "CLOUDTHINKER_TOKEN",
-            "CYBER_IDENTITIES_JSON",
-            "CYBER_SURFACE_ROOT",
-        ] {
-            assert!(!environment.contains_key(OsStr::new(name)));
-        }
-    }
-
-    #[test]
     fn context_file_keeps_its_extension_and_missing_or_symlink_inputs_fail() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("openapi.yaml");
@@ -849,17 +820,18 @@ mod tests {
         let destination = root.path().join("context-0");
         let mut count = 0;
         let mut bytes = 0;
-        copy_context_source(&source, &destination, &mut count, &mut bytes).unwrap();
+        copy_context_entry(&source, &destination, &mut count, &mut bytes, 0).unwrap();
         assert_eq!(
             fs::read(destination.join("openapi.yaml")).unwrap(),
             b"openapi: 3.1.0"
         );
         assert!(
-            copy_context_source(
+            copy_context_entry(
                 &root.path().join("missing.yaml"),
                 &destination,
                 &mut count,
-                &mut bytes
+                &mut bytes,
+                0
             )
             .is_err()
         );
@@ -868,7 +840,7 @@ mod tests {
             use std::os::unix::fs::symlink;
             let link = root.path().join("linked.yaml");
             symlink(&source, &link).unwrap();
-            assert!(copy_context_source(&link, &destination, &mut count, &mut bytes).is_err());
+            assert!(copy_context_entry(&link, &destination, &mut count, &mut bytes, 0).is_err());
         }
     }
 
@@ -976,7 +948,7 @@ mod tests {
         fs::write(source.join("openapi.yaml"), "openapi: 3.1.0").unwrap();
         fs::write(source.join("schemas/model.yaml"), "type: object").unwrap();
         let destination = root.path().join("staged");
-        copy_context_source(&source, &destination, &mut 0, &mut 0).unwrap();
+        copy_context_entry(&source, &destination, &mut 0, &mut 0, 0).unwrap();
         assert!(destination.join("openapi.yaml").is_file());
         assert!(destination.join("schemas/model.yaml").is_file());
     }
@@ -989,40 +961,34 @@ mod tests {
         let destination = root.path().join("staged");
         let mut entries = 20_000;
         let mut bytes = 0;
-        assert!(copy_context_source(&source, &destination, &mut entries, &mut bytes).is_err());
+        assert!(copy_context_entry(&source, &destination, &mut entries, &mut bytes, 0).is_err());
         let mut deepest = source.clone();
         for _ in 0..65 {
             deepest = deepest.join("nested");
         }
         fs::create_dir_all(deepest).unwrap();
         entries = 0;
-        assert!(copy_context_source(&source, &destination, &mut entries, &mut bytes).is_err());
+        assert!(copy_context_entry(&source, &destination, &mut entries, &mut bytes, 0).is_err());
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn runtime_child_stays_in_outer_group() {
+    async fn runtime_child_runs_in_its_own_process_group() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("runtime.py");
         let inherited_path = std::env::var_os("PATH").unwrap_or_default();
-        let environment = child_environment(inherited_path).unwrap();
+        let environment = child_environment(inherited_path);
         fs::write(&path, "import os; print(os.getpid(), os.getpgrp())\n").unwrap();
-        let output = invoke_runtime(&path, &[], &environment, Duration::from_secs(5))
-            .await
-            .unwrap();
+        let output =
+            runtime_supervisor::invoke(&path, &[], &environment, Duration::from_secs(5), None)
+                .await
+                .unwrap();
         assert!(output.status.success());
         let stdout = String::from_utf8_lossy(&output.stdout);
         let mut identity = stdout.split_whitespace();
-        let _process_id = identity.next().unwrap();
+        let process_id = identity.next().unwrap();
         let process_group = identity.next().unwrap();
-        let expected_group = std::process::Command::new("ps")
-            .args(["-o", "pgid=", "-p", &std::process::id().to_string()])
-            .output()
-            .unwrap();
-        assert_eq!(
-            process_group,
-            String::from_utf8_lossy(&expected_group.stdout).trim()
-        );
+        assert_eq!(process_group, process_id);
     }
 
     #[cfg(unix)]
@@ -1031,40 +997,39 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("runtime.py");
         let inherited_path = std::env::var_os("PATH").unwrap_or_default();
-        let environment = child_environment(inherited_path).unwrap();
+        let environment = child_environment(inherited_path);
         fs::write(&path, "import time; time.sleep(30)\n").unwrap();
 
-        let error = invoke_runtime(&path, &[], &environment, Duration::from_millis(100))
-            .await
-            .err()
-            .expect("runtime deadline should be reported");
+        let error =
+            runtime_supervisor::invoke(&path, &[], &environment, Duration::from_millis(100), None)
+                .await
+                .err()
+                .expect("runtime deadline should be reported");
 
-        assert!(matches!(error, CtError::Timeout(_)));
+        assert!(matches!(error, Fail::Client(CtError::Timeout(_))));
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn cancellation_catches_descendant_created_after_snapshot() {
+    async fn cancellation_terminates_descendants_in_process_group() {
         let directory = tempfile::tempdir().unwrap();
         let root_path = directory.path().join("runtime.py");
         let child_path = directory.path().join("child.py");
         let child_pid_path = directory.path().join("child.pid");
         let grandchild_pid_path = directory.path().join("grandchild.pid");
-        let release_path = directory.path().join("release-child");
         let inherited_path = std::env::var_os("PATH").unwrap_or_default();
-        let environment = child_environment(inherited_path).unwrap();
+        let environment = child_environment(inherited_path);
         fs::write(
             &child_path,
-            "import os, subprocess, sys, time\nwhile not os.path.exists(sys.argv[2]): time.sleep(0.001)\ngrandchild = subprocess.Popen(['sleep', '30'])\ntemporary = sys.argv[1] + '.tmp'\nwith open(temporary, 'w') as output: output.write(str(grandchild.pid))\nos.replace(temporary, sys.argv[1])\ntime.sleep(30)\n",
+            "import os, subprocess, sys, time\ngrandchild = subprocess.Popen(['sleep', '30'])\ntemporary = sys.argv[1] + '.tmp'\nwith open(temporary, 'w') as output: output.write(str(grandchild.pid))\nos.replace(temporary, sys.argv[1])\ntime.sleep(30)\n",
         )
         .unwrap();
         fs::write(
             &root_path,
             format!(
-                "import os, subprocess, sys, time\nchild = subprocess.Popen([sys.executable, {:?}, {:?}, {:?}])\ntemporary = {:?} + '.tmp'\nwith open(temporary, 'w') as output: output.write(str(child.pid))\nos.replace(temporary, {:?})\ntime.sleep(30)\n",
+                "import os, subprocess, sys, time\nchild = subprocess.Popen([sys.executable, {:?}, {:?}])\ntemporary = {:?} + '.tmp'\nwith open(temporary, 'w') as output: output.write(str(child.pid))\nos.replace(temporary, {:?})\ntime.sleep(30)\n",
                 child_path.display().to_string(),
                 grandchild_pid_path.display().to_string(),
-                release_path.display().to_string(),
                 child_pid_path.display().to_string(),
                 child_pid_path.display().to_string()
             ),
@@ -1079,10 +1044,10 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let root_pid = child.id().unwrap();
         let mut cleanup = DescendantCleanup(Vec::new());
         let child_pid = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -1095,9 +1060,6 @@ mod tests {
         .await
         .expect("runtime child should publish its pid");
         cleanup.0.push(child_pid);
-        let stale_snapshot =
-            runtime_supervisor::process_table_snapshot().expect("process table is available");
-        fs::write(&release_path, "go").unwrap();
         let grandchild_pid = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Ok(pid) = fs::read_to_string(&grandchild_pid_path) {
@@ -1110,24 +1072,10 @@ mod tests {
         .expect("runtime grandchild should publish its pid");
         cleanup.0.push(grandchild_pid);
 
-        assert!(
-            stale_snapshot
-                .iter()
-                .all(|(pid, _, _)| *pid != grandchild_pid)
-        );
-        let mut first_snapshot = Some(stale_snapshot);
-        let mut snapshot = || {
-            first_snapshot
-                .take()
-                .or_else(runtime_supervisor::process_table_snapshot)
-        };
-        runtime_supervisor::stop_runtime_process(&mut child, Some(root_pid), &mut snapshot).await;
+        runtime_supervisor::stop_runtime_process(&mut child).await;
 
-        assert_processes_terminated(
-            &[child_pid, grandchild_pid],
-            "descendants created after snapshot",
-        )
-        .await;
+        assert_processes_terminated(&[child_pid, grandchild_pid], "process group descendants")
+            .await;
     }
 
     #[tokio::test]

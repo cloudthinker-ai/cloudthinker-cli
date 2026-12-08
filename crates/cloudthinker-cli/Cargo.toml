@@ -1,6 +1,6 @@
 [package]
 name = "cloudthinker-cli"
-version = "0.13.9"
+version = "0.13.10"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -39,6 +39,7 @@ fs2 = "0.4"
 
 unicode-width = "0.2"
 url.workspace = true
+regex = "1"
 
 [target.'cfg(unix)'.dependencies]
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
@@ -50,7 +51,6 @@ tokio-util = { version = "0.7", features = ["rt"] }
 globset = "0.4"
 hcl-rs = "=0.19.8"
 httparse = "1.10.1"
-regex = "1"
 rustix = { version = "1", features = ["process", "fs", "termios", "pty"] }
 portable-pty = "0.9"
 

@@ -159,122 +159,131 @@ impl From<std::io::Error> for WireError {
 
 impl Frame {
     pub fn encode(&self) -> Vec<u8> {
-        let mut body = Vec::new();
+        let payload_hint = match self {
+            Self::Input(bytes) | Self::Output(bytes) => bytes.len(),
+            Self::Upload(upload) => 5 + upload.name.len() + upload.bytes.len(),
+            Self::Notice(text) => text.len(),
+            Self::Resize(_) | Self::Exit(_) => 4,
+            Self::Ping | Self::Replaced | Self::Detach => 0,
+            Self::Complete(prefix) => 4 + prefix.len(),
+            _ => 128,
+        };
+        let mut frame = Vec::with_capacity(5 + payload_hint);
+        frame.extend_from_slice(&[0u8; 5]);
         let kind = match self {
             Self::Hello(hello) => {
-                put_u16(&mut body, hello.version);
-                put_size(&mut body, hello.size);
-                put_str(&mut body, &hello.name);
+                put_u16(&mut frame, hello.version);
+                put_size(&mut frame, hello.size);
+                put_str(&mut frame, &hello.name);
                 match &hello.cwd {
                     Some(cwd) => {
-                        body.push(1);
-                        put_str(&mut body, cwd);
+                        frame.push(1);
+                        put_str(&mut frame, cwd);
                     }
-                    None => body.push(0),
+                    None => frame.push(0),
                 }
-                put_len(&mut body, hello.args.len());
+                put_len(&mut frame, hello.args.len());
                 for arg in &hello.args {
-                    put_str(&mut body, arg);
+                    put_str(&mut frame, arg);
                 }
-                put_len(&mut body, hello.env.len());
+                put_len(&mut frame, hello.env.len());
                 for (key, value) in &hello.env {
-                    put_str(&mut body, key);
-                    put_str(&mut body, value);
+                    put_str(&mut frame, key);
+                    put_str(&mut frame, value);
                 }
                 match hello.resume {
                     Some(session) => {
-                        body.push(1);
-                        put_u64(&mut body, session);
+                        frame.push(1);
+                        put_u64(&mut frame, session);
                     }
-                    None => body.push(0),
+                    None => frame.push(0),
                 }
                 HELLO
             }
             Self::Welcome(welcome) => {
-                put_u16(&mut body, welcome.version);
-                put_str(&mut body, &welcome.cli_version);
-                body.push(match welcome.state {
+                put_u16(&mut frame, welcome.version);
+                put_str(&mut frame, &welcome.cli_version);
+                frame.push(match welcome.state {
                     AttachState::Started => 0,
                     AttachState::Attached => 1,
                 });
-                put_u64(&mut body, welcome.started_at);
-                put_str(&mut body, &welcome.cwd);
-                put_u64(&mut body, welcome.session);
+                put_u64(&mut frame, welcome.started_at);
+                put_str(&mut frame, &welcome.cwd);
+                put_u64(&mut frame, welcome.session);
                 WELCOME
             }
             Self::Input(bytes) => {
-                body.extend_from_slice(bytes);
+                frame.extend_from_slice(bytes);
                 INPUT
             }
             Self::Resize(size) => {
-                put_size(&mut body, *size);
+                put_size(&mut frame, *size);
                 RESIZE
             }
             Self::Upload(upload) => {
-                body.push(match upload.kind {
+                frame.push(match upload.kind {
                     UploadKind::Image => 0,
                     UploadKind::File => 1,
                 });
-                put_str(&mut body, &upload.name);
-                body.extend_from_slice(&upload.bytes);
+                put_str(&mut frame, &upload.name);
+                frame.extend_from_slice(&upload.bytes);
                 UPLOAD
             }
             Self::Output(bytes) => {
-                body.extend_from_slice(bytes);
+                frame.extend_from_slice(bytes);
                 OUTPUT
             }
             Self::Ping => PING,
             Self::Notice(text) => {
-                body.extend_from_slice(text.as_bytes());
+                frame.extend_from_slice(text.as_bytes());
                 NOTICE
             }
             Self::Exit(code) => {
-                body.extend_from_slice(&code.to_be_bytes());
+                frame.extend_from_slice(&code.to_be_bytes());
                 EXIT
             }
             Self::Replaced => REPLACED,
             Self::Query(query) => {
-                put_opt(&mut body, query.probe.as_deref());
+                put_opt(&mut frame, query.probe.as_deref());
                 QUERY
             }
             Self::Catalog(catalog) => {
-                put_str(&mut body, &catalog.home);
-                put_opt(&mut body, catalog.probe.as_deref());
-                put_len(&mut body, catalog.running.len());
+                put_str(&mut frame, &catalog.home);
+                put_opt(&mut frame, catalog.probe.as_deref());
+                put_len(&mut frame, catalog.running.len());
                 for agent in &catalog.running {
-                    put_str(&mut body, &agent.name);
-                    put_str(&mut body, &agent.cwd);
-                    put_u64(&mut body, agent.started_at);
-                    put_str(&mut body, &agent.title);
-                    put_opt(&mut body, agent.origin.as_deref());
+                    put_str(&mut frame, &agent.name);
+                    put_str(&mut frame, &agent.cwd);
+                    put_u64(&mut frame, agent.started_at);
+                    put_str(&mut frame, &agent.title);
+                    put_opt(&mut frame, agent.origin.as_deref());
                 }
-                put_len(&mut body, catalog.recent.len());
+                put_len(&mut frame, catalog.recent.len());
                 for folder in &catalog.recent {
-                    put_str(&mut body, &folder.cwd);
-                    put_str(&mut body, &folder.title);
-                    put_u64(&mut body, folder.modified);
-                    put_str(&mut body, &folder.session);
-                    put_opt(&mut body, folder.origin.as_deref());
+                    put_str(&mut frame, &folder.cwd);
+                    put_str(&mut frame, &folder.title);
+                    put_u64(&mut frame, folder.modified);
+                    put_str(&mut frame, &folder.session);
+                    put_opt(&mut frame, folder.origin.as_deref());
                 }
                 CATALOG
             }
             Self::Complete(prefix) => {
-                put_str(&mut body, prefix);
+                put_str(&mut frame, prefix);
                 COMPLETE
             }
             Self::Completions(entries) => {
-                put_len(&mut body, entries.len());
+                put_len(&mut frame, entries.len());
                 for entry in entries {
-                    put_str(&mut body, entry);
+                    put_str(&mut frame, entry);
                 }
                 COMPLETIONS
             }
             Self::Detach => DETACH,
         };
-        let mut frame = Vec::with_capacity(body.len() + 5);
-        frame.push(kind);
-        put_len(&mut frame, body.len());
-        frame.extend_from_slice(&body);
+        let body_len = frame.len().saturating_sub(5);
+        frame[0] = kind;
+        frame[1..5].copy_from_slice(&u32::try_from(body_len).unwrap_or(u32::MAX).to_be_bytes());
         frame
     }
 

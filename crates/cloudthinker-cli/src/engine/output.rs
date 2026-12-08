@@ -4,9 +4,7 @@
 //! stdout so the result is pipeable. Progress, status, warnings, and errors all
 //! go to stderr. `--json` writes exactly one envelope to stdout.
 
-use std::fs::{OpenOptions, symlink_metadata};
 use std::io::{self, IsTerminal, Write};
-use std::path::Path;
 
 use crate::engine::local_review::LocalReviewResult;
 use cloudthinker_client::{
@@ -28,6 +26,12 @@ pub use approvals::{emit_approval_page, emit_approval_watch};
 mod connections;
 mod conversation_search;
 pub use conversation_search::emit_conversation_search;
+mod cyber_git;
+pub use cyber_git::{
+    emit_cyber_git_blob, emit_cyber_git_board, emit_cyber_git_clusters, emit_cyber_git_integrate,
+    emit_cyber_git_join, emit_cyber_git_novelty, emit_cyber_git_restore,
+    emit_cyber_pentest_dry_run,
+};
 mod doctor;
 pub use doctor::emit_doctor;
 mod policy;
@@ -116,48 +120,6 @@ impl From<&SubmittedRun> for ChatSubmittedEnvelope {
 pub fn emit_json<T: Serialize>(value: &T) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     emit_json_to(&mut out, value)
-}
-
-pub fn write_private_json_file<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
-    write_private_file(path, &bytes)
-}
-
-pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut options = OpenOptions::new();
-    options.write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
-    }
-    match symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(format!(
-                "refusing to write through symlink {}",
-                path.display()
-            ));
-        }
-        Ok(metadata) if metadata.is_file() => {
-            options.truncate(true);
-        }
-        Ok(_) => return Err(format!("output path is not a file: {}", path.display())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            options.create_new(true);
-        }
-        Err(error) => return Err(error.to_string()),
-    }
-    let mut file = options.open(path).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|error| error.to_string())?;
-    }
-    file.write_all(bytes).map_err(|error| error.to_string())?;
-    file.sync_all().map_err(|error| error.to_string())
 }
 
 /// Writer-generic core of [`emit_json`], extracted for testing.
@@ -425,13 +387,47 @@ pub fn print_lines(lines: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// What a failed run's `failure_kind` means for the user, and what to do next.
+pub fn failure_reason(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "quota_exceeded" => {
+            "Your organization is out of credits. Add credits or turn on Pay-As-You-Go in Billing, then try again."
+        }
+        "license_refused" => {
+            "This install's license does not allow this run. Ask an admin to update the license on the License page."
+        }
+        "stream_already_active" => {
+            "Another run is still working in this conversation. Wait for it to finish, then try again."
+        }
+        "context_length" => {
+            "The conversation is too long for the AI model. Start a new chat instead of continuing this one."
+        }
+        "authentication" => {
+            "The AI model provider refused the sign-in. Ask a workspace admin to check the AI model settings."
+        }
+        "run_deadline" => {
+            "The run reached its time limit. Open it in the browser to see where it stopped."
+        }
+        "model_call_budget" => {
+            "The run reached its limit of AI model calls. Open it in the browser to see how far it got."
+        }
+        "provider_unavailable" => {
+            "The AI model provider did not respond. Try again in a few minutes."
+        }
+        "sandbox_unavailable" => "The sandbox could not get ready. Try again in a few minutes.",
+        "cancelled" => "The run was stopped before it finished.",
+        _ => return None,
+    })
+}
+
 /// Human summary for `chat status` (goes to stdout — it is the command's output).
 pub fn print_status_summary(view: &RunView) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(&mut out, &format!("run:    {}", view.run_id))?;
     write_line(&mut out, &format!("status: {}", status_label(view.status)))?;
     if let Some(kind) = &view.failure_kind {
-        write_line(&mut out, &format!("reason: {}", terminal_text(kind)))?;
+        let reason = failure_reason(kind).map_or_else(|| terminal_text(kind), str::to_owned);
+        write_line(&mut out, &format!("reason: {reason}"))?;
     }
     if let Some(url) = &view.web_url
         && view.status == RunStatus::RequiredApproval
@@ -670,16 +666,16 @@ pub fn print_cyber_finding(finding: &CyberFinding) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(
         &mut out,
-        &terminal_text(&format!(
+        &terminal_lines(&format!(
             "finding:  {}\nseverity:  {}\nstatus:    {}\ntriage:    {}\ntitle:     {}",
-            finding.display_id.as_deref().unwrap_or("-"),
-            finding.severity,
-            finding.status,
-            finding.triage_state,
+            terminal_text(finding.display_id.as_deref().unwrap_or("-")),
+            terminal_text(&finding.severity.to_string()),
+            terminal_text(&finding.status.to_string()),
+            terminal_text(&finding.triage_state.to_string()),
             terminal_text(&finding.title)
         )),
     )?;
-    write_line(&mut out, &terminal_text(&finding.description))
+    write_line(&mut out, &terminal_lines(&finding.description))
 }
 
 pub fn print_cyber_export(export: &CyberExport) -> Result<(), String> {
@@ -796,7 +792,7 @@ pub fn print_surface(surface: &Surface) -> Result<(), String> {
         &format!("plan:     {}", terminal_text(&surface.plan_id)),
     )?;
     let body = serde_json::to_string_pretty(&surface.surface).map_err(|e| e.to_string())?;
-    write_line(&mut out, &terminal_text(&body))
+    write_line(&mut out, &terminal_lines(&body))
 }
 
 /// Human lane assignment for `cyber probe partition` (stdout): one row per
@@ -852,6 +848,7 @@ pub struct CyberSessionEnvelope<'a> {
     pub run_id: Uuid,
     pub conversation_id: Option<Uuid>,
     pub entries: &'a [CyberSessionEntry],
+    pub truncated: bool,
 }
 
 /// Human transcript for `cyber run session` (stdout). Walks the active branch from
@@ -1791,7 +1788,7 @@ mod tests {
             entry_id: "e1".to_string(),
             parent_id: None,
             entry_type: "message".to_string(),
-            payload: serde_json::json!({
+            payload: serde_json::from_value(serde_json::json!({
                 "type": "message",
                 "message": {
                     "role": "assistant",
@@ -1804,7 +1801,8 @@ mod tests {
                         }
                     ]
                 }
-            }),
+            }))
+            .unwrap(),
         };
 
         assert_eq!(
@@ -1824,7 +1822,7 @@ mod tests {
             entry_id: "e2".to_string(),
             parent_id: None,
             entry_type: "model_change".to_string(),
-            payload: serde_json::json!({"type": "model_change"}),
+            payload: serde_json::from_value(serde_json::json!({"type": "model_change"})).unwrap(),
         };
 
         assert!(render_session_entry(&entry).is_empty());

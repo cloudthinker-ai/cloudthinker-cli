@@ -28,6 +28,7 @@ use crate::update_cache::{write_file, write_json_file};
 pub const NO_REPORTS_ENV: &str = "CLOUDTHINKER_CLI_NO_REPORTS";
 const KEEP_CRASHES: usize = 5;
 const LOG_CHARS: usize = 2_000;
+const MAX_DURATION_MS: u64 = 86_400_000_000;
 const MAX_ERROR: usize = 20;
 const ERROR_CHARS: usize = 500;
 const MAX_FRAMES: usize = 30;
@@ -360,14 +361,14 @@ fn base(
             method: failed.method,
             route: fit(failed.route)?,
             status: failed.status.map(i64::from),
-            ms: failed.ms,
+            ms: wire_ms(failed.ms),
             retries: i64::from(failed.retries),
             net_error: failed.net_error,
             request_id: failed.request_id.as_deref().and_then(fit),
         })
     });
     let ms_to_crash = state.started.map_or(0, |started| {
-        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        wire_ms(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
     });
     Ok(wire::CliReport {
         ref_: fit(&format!("cr_{:016x}", rand::random::<u64>())).ok_or_else(|| bad("reference"))?,
@@ -405,6 +406,10 @@ fn base(
     })
 }
 
+fn wire_ms(ms: u64) -> i64 {
+    i64::try_from(ms.min(MAX_DURATION_MS)).unwrap_or(i64::MAX)
+}
+
 fn report_breadcrumbs(state: &State) -> Vec<wire::CliBreadcrumb> {
     state
         .breadcrumbs
@@ -414,7 +419,7 @@ fn report_breadcrumbs(state: &State) -> Vec<wire::CliBreadcrumb> {
                 cmd: crumb.cmd.as_deref().and_then(fit),
                 step: fit(&crumb.step)?,
                 ok: crumb.ok,
-                ms: crumb.ms,
+                ms: crumb.ms.map(wire_ms),
             })
         })
         .collect()

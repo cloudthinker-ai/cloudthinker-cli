@@ -1,13 +1,14 @@
-use std::fs::{self, symlink_metadata};
+use std::io;
 use std::path::{Component, Path};
 
 use cloudthinker_client::CyberMemorySnapshot;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::commands::build_client;
-use crate::engine::exit::ExitCode;
+use crate::commands::{build_client, render_fetched};
+use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;
+use crate::engine::private_fs::{ensure_private_dir, write_private_file, write_private_json_file};
 
 #[derive(Debug, Serialize)]
 struct PullSummary {
@@ -27,24 +28,19 @@ pub async fn pull(
     include_context: bool,
     json: bool,
 ) -> ExitCode {
-    let client = match build_client(base_url, workspace) {
-        Ok(client) => client,
-        Err(error) => return crate::engine::exit::report(&error),
+    let snapshot = match build_client(base_url, workspace) {
+        Ok(client) => client.cyber_pull_memory(app_id, include_context).await,
+        Err(error) => Err(error),
     };
-    let snapshot = match client.cyber_pull_memory(app_id, include_context).await {
+    let snapshot = match snapshot {
         Ok(snapshot) => snapshot,
-        Err(error) => return crate::engine::exit::report(&error),
+        Err(error) => return exit::report(&error),
     };
     let summary = match save_snapshot(output_dir, &snapshot) {
         Ok(summary) => summary,
-        Err(error) => {
-            output::eprintln_error(&error.to_string());
-            return ExitCode::JobFailed;
-        }
+        Err(error) => return exit::finish_output(Err(error.to_string())),
     };
-    let result = if json {
-        output::emit_json(&summary)
-    } else {
+    render_fetched(Ok(summary), json, |summary| {
         output::print_lines(&[format!(
             "Pulled {} findings, {} surface items, and {} context sources to {}",
             summary.findings,
@@ -52,32 +48,19 @@ pub async fn pull(
             summary.context_sources,
             output::terminal_text(&summary.output_dir)
         )])
-    };
-    match result {
-        Ok(()) => ExitCode::Ok,
-        Err(error) => {
-            output::eprintln_error(&error);
-            ExitCode::JobFailed
-        }
-    }
+    })
 }
 
-fn save_snapshot(
-    output_dir: &Path,
-    snapshot: &CyberMemorySnapshot,
-) -> std::io::Result<PullSummary> {
-    ensure_directory(output_dir)?;
+fn save_snapshot(output_dir: &Path, snapshot: &CyberMemorySnapshot) -> io::Result<PullSummary> {
     let context_dir = output_dir.join("context");
-    ensure_directory(&context_dir)?;
-    let findings_path = output_dir.join("findings.json");
-    let surface_path = output_dir.join("surface.json");
-    let sources_path = context_dir.join("sources.json");
-    output::write_private_json_file(&findings_path, &snapshot.findings)
-        .map_err(std::io::Error::other)?;
-    output::write_private_json_file(&surface_path, &snapshot.surface)
-        .map_err(std::io::Error::other)?;
-    output::write_private_json_file(&sources_path, &snapshot.context_sources)
-        .map_err(std::io::Error::other)?;
+    ensure_private_dir(output_dir)?;
+    ensure_private_dir(&context_dir)?;
+    write_private_json_file(&output_dir.join("findings.json"), &snapshot.findings)
+        .and_then(|()| write_private_json_file(&output_dir.join("surface.json"), &snapshot.surface))
+        .and_then(|()| {
+            write_private_json_file(&context_dir.join("sources.json"), &snapshot.context_sources)
+        })
+        .map_err(io::Error::other)?;
     for file in &snapshot.context_files {
         let relative = Path::new(&file.relative_path);
         if relative.is_absolute()
@@ -85,20 +68,17 @@ fn save_snapshot(
                 .components()
                 .any(|component| !matches!(component, Component::Normal(_)))
         {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
                 "context file path is not relative and normalized",
             ));
         }
         let mut directory = output_dir.to_path_buf();
-        if let Some(parent) = relative.parent() {
-            for component in parent.components() {
-                directory.push(component);
-                ensure_directory(&directory)?;
-            }
+        for component in relative.parent().into_iter().flat_map(Path::components) {
+            directory.push(component);
+            ensure_private_dir(&directory)?;
         }
-        let target = output_dir.join(relative);
-        output::write_private_file(&target, &file.bytes).map_err(std::io::Error::other)?;
+        write_private_file(&output_dir.join(relative), &file.bytes).map_err(io::Error::other)?;
     }
     Ok(PullSummary {
         app_id: snapshot.app_id,
@@ -110,47 +90,12 @@ fn save_snapshot(
     })
 }
 
-fn ensure_directory(path: &Path) -> std::io::Result<()> {
-    match symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!(
-                "refusing to use symlink output directory {}",
-                path.display()
-            ),
-        )),
-        Ok(metadata) if metadata.is_dir() => Ok(()),
-        Ok(_) => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("output path is not a directory: {}", path.display()),
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let mut builder = fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(path)?;
-            let metadata = symlink_metadata(path)?;
-            if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("refusing unsafe output directory {}", path.display()),
-                ));
-            }
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Utc;
     use cloudthinker_client::{CyberMemoryContextSource, CyberMemoryFile};
+    use std::fs;
     use tempfile::tempdir;
 
     fn snapshot() -> CyberMemorySnapshot {
@@ -235,7 +180,7 @@ mod tests {
         fs::create_dir(&actual).unwrap();
         let link = temp.path().join("link");
         symlink(&actual, &link).unwrap();
-        assert!(ensure_directory(&link).is_err());
+        assert!(ensure_private_dir(&link).is_err());
         assert!(actual.read_dir().unwrap().next().is_none());
     }
 }

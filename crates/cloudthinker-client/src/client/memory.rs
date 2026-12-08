@@ -93,7 +93,7 @@ impl CtClient {
             let response = self
                 .authed(async |client: cloudthinker_api::Client| {
                     client
-                        .appsec_list_findings(
+                        .cyber_list_findings(
                             &app_id,
                             None,
                             None,
@@ -146,7 +146,7 @@ impl CtClient {
             let response = self
                 .authed(async |client: cloudthinker_api::Client| {
                     client
-                        .appsec_list_surface(
+                        .cyber_list_surface(
                             &app_id,
                             None,
                             None,
@@ -187,7 +187,7 @@ impl CtClient {
     ) -> CtResult<Vec<cloudthinker_api::types::ContextSourcePublic>> {
         let response = self
             .authed(async |client: cloudthinker_api::Client| {
-                client.appsec_list_context(&app_id, None).await
+                client.cyber_list_context(&app_id, None).await
             })
             .await?;
         if response.total > MAX_CONTEXT_SOURCES as i64 {
@@ -220,7 +220,7 @@ impl CtClient {
             let content = self
                 .authed(async |client: cloudthinker_api::Client| {
                     client
-                        .appsec_get_context_content_url(&app_id, &source.id, None)
+                        .cyber_get_context_content_url(&app_id, &source.id, None)
                         .await
                 })
                 .await?;
@@ -233,7 +233,7 @@ impl CtClient {
                 ));
             }
             let response = self
-                .probe_http
+                .probe_http()?
                 .get(content_url)
                 .send()
                 .await
@@ -348,7 +348,7 @@ mod tests {
         for page_number in 1..=2 {
             let has_next = page_number == 1;
             Mock::given(method("GET"))
-                .and(path(format!("/api/v1/appsec/apps/{app_id}/findings")))
+                .and(path(format!("/api/v1/cyber/apps/{app_id}/findings")))
                 .and(query_param("page", page_number.to_string()))
                 .respond_with(ResponseTemplate::new(200).set_body_json(page(page_number, has_next)))
                 .expect(1)
@@ -363,7 +363,7 @@ mod tests {
                 "untested": 0
             });
             Mock::given(method("GET"))
-                .and(path(format!("/api/v1/appsec/apps/{app_id}/surface")))
+                .and(path(format!("/api/v1/cyber/apps/{app_id}/surface")))
                 .and(query_param("page", page_number.to_string()))
                 .respond_with(ResponseTemplate::new(200).set_body_json(surface))
                 .expect(1)
@@ -371,7 +371,7 @@ mod tests {
                 .await;
         }
         Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/apps/{app_id}/context")))
+            .and(path(format!("/api/v1/cyber/apps/{app_id}/context")))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"data": [], "total": 0})),
@@ -399,7 +399,7 @@ mod tests {
         let mut findings = page(1, false);
         findings["meta"]["total_items"] = serde_json::json!(MAX_PAGES * PAGE_SIZE + 1);
         Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/apps/{app_id}/findings")))
+            .and(path(format!("/api/v1/cyber/apps/{app_id}/findings")))
             .respond_with(ResponseTemplate::new(200).set_body_json(findings))
             .expect(1)
             .mount(&server)
@@ -423,7 +423,7 @@ mod tests {
         let finding_id = Uuid::from_u128(21);
         let run_id = Uuid::from_u128(22);
         Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/apps/{app_id}/findings")))
+            .and(path(format!("/api/v1/cyber/apps/{app_id}/findings")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": [{
                     "id": finding_id,
@@ -434,7 +434,7 @@ mod tests {
                     "finding_type": "sqli",
                     "description_md": "Details",
                     "severity": "high",
-                    "status": "open",
+                    "status": "confirmed",
                     "triage_state": "none",
                     "manually_resolved": false,
                     "agent_confidence_score": null,

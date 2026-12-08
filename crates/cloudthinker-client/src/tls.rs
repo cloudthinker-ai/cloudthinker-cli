@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -32,9 +32,32 @@ const DISTRUSTED_ROOTS_SHA256: [[u8; 32]; 4] = [
 ];
 
 static TRUSTED_ROOTS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+static TLS_CONFIG: OnceLock<Option<rustls::ClientConfig>> = OnceLock::new();
 
 fn roots() -> &'static [Vec<u8>] {
     TRUSTED_ROOTS.get_or_init(|| trusted_roots(rustls_native_certs::load_native_certs()))
+}
+
+fn preconfigured_tls() -> Option<rustls::ClientConfig> {
+    TLS_CONFIG
+        .get_or_init(|| {
+            install_crypto_provider();
+            let mut store = rustls::RootCertStore::empty();
+            for der in roots() {
+                let _ = store.add(rustls::pki_types::CertificateDer::from(der.as_slice()));
+            }
+            let provider = rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+            let mut config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .ok()?
+                .with_root_certificates(store)
+                .with_no_client_auth();
+            config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            Some(config)
+        })
+        .clone()
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -81,15 +104,18 @@ pub fn install_crypto_provider() {
 
 pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
     install_crypto_provider();
-    let certificates = roots()
-        .iter()
-        .filter_map(|der| reqwest::Certificate::from_der(der).ok());
     // A firewall that drops SYNs must fail in seconds, not after the request
     // timeout. Proxies come from HTTPS_PROXY / HTTP_PROXY / NO_PROXY (reqwest's
     // default); happy-eyeballs stays on in the default connector.
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .tls_certs_only(certificates)
+    let builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
+    if let Some(tls) = preconfigured_tls() {
+        builder.tls_backend_preconfigured(tls)
+    } else {
+        let certificates = roots()
+            .iter()
+            .filter_map(|der| reqwest::Certificate::from_der(der).ok());
+        builder.tls_certs_only(certificates)
+    }
 }
 
 pub fn https_client() -> CtResult<reqwest::Client> {

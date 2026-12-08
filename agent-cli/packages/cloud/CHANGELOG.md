@@ -1,3 +1,7 @@
+## [0.13.10]
+
+- Terminal agents can now check a Connection's saved status without running a live Test, and run Test by UUID, short ID, alias, name, unique prefix, batch list, or failed-only filter.
+
 ## [0.13.6]
 
 - Keep approved background writes ready to run when background execution is temporarily unavailable.

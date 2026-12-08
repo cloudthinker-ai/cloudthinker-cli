@@ -10,15 +10,15 @@ use uuid::Uuid;
 
 use super::{CtClient, login_command};
 use crate::auth::store::EnvTokenStore;
-use crate::error::{CtError, CtResult, parse_error_message};
+use crate::error::{CtError, CtResult, parse_coded_error_message};
 use crate::update_cache::{cloudthinker_home, write_file, write_json_file};
 use crate::worker_api::{CappedReadError, read_capped};
 
 const PUBLIC_BASE: &str = "/api/public";
 const SPEC_PATH: &str = "/api/public/v1/openapi.json";
 const TOKEN_SELF_PATH: &str = "/api/public/v1/token";
-const PAT_PREFIX: &str = "ct_pat_";
-const PAT_BODY_CHARS: usize = 46;
+const ACCESS_TOKEN_PREFIXES: &[&str] = &["ct_sat_", "ct_wit_", "ct_pat_"];
+const TOKEN_BODY_CHARS: usize = 46;
 const MAX_TOKEN_WORKSPACES: usize = 100;
 const SPEC_MAX_BYTES: usize = 8 * 1024 * 1024;
 const RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -116,12 +116,6 @@ struct PageShape {
     next_cursor: Option<String>,
 }
 
-#[derive(Serialize)]
-struct MergedPage {
-    items: Vec<serde_json::Value>,
-    next_cursor: Option<String>,
-}
-
 struct Reply {
     status: u16,
     request_id: Option<String>,
@@ -144,7 +138,7 @@ impl CtClient {
             });
         }
         let url = format!("{}{SPEC_PATH}", self.base_url);
-        let mut request = self.probe_http.get(&url);
+        let mut request = self.probe_http()?.get(&url);
         if let Some(etag) = cached.as_ref().and_then(|c| c.meta.etag.as_deref()) {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);
         }
@@ -198,7 +192,7 @@ impl CtClient {
             .map_err(|_| CtError::Usage("the token has characters a header cannot carry".into()))?;
         bearer.set_sensitive(true);
         let response = self
-            .probe_http
+            .probe_http()?
             .get(format!("{}{TOKEN_SELF_PATH}", self.base_url))
             .header(reqwest::header::AUTHORIZATION, bearer)
             .header(reqwest::header::ACCEPT, "application/json")
@@ -227,7 +221,7 @@ impl CtClient {
             )),
             status => Err(CtError::Api {
                 status,
-                detail: parse_error_message(&String::from_utf8_lossy(&reply.body)),
+                detail: parse_coded_error_message(&String::from_utf8_lossy(&reply.body)),
             }),
         }
     }
@@ -267,7 +261,7 @@ impl CtClient {
             }),
             status => Err(self.reclassify(CtError::Api {
                 status,
-                detail: parse_error_message(&String::from_utf8_lossy(&reply.body)),
+                detail: parse_coded_error_message(&String::from_utf8_lossy(&reply.body)),
             })),
         }
     }
@@ -332,20 +326,12 @@ impl CtClient {
             let reply = self
                 .public_send(call, &query, body.as_deref(), idempotency_key.as_deref())
                 .await?;
-            let PublicReply {
-                body: JsonDocument(document),
-                request_id,
-                etag,
-            } = interpret(reply)?;
+            check_status(&reply)?;
             if !call.all_pages {
-                return Ok(PublicReply {
-                    body: JsonDocument(document),
-                    request_id,
-                    etag,
-                });
+                return done(reply);
             }
-            let page: PageShape = serde_json::from_value(document)
-                .map_err(|_| CtError::Usage("--all needs a list operation".into()))?;
+            let request_id = reply.request_id;
+            let page = parse_page(&reply.body)?;
             let page_fits = page.items.len() <= MAX_ITEMS - merged.len();
             let next_cursor = if page_fits {
                 merged.extend(page.items);
@@ -364,13 +350,14 @@ impl CtClient {
             let cursor = match next_cursor {
                 Some(cursor) if page_fits && merged.len() < MAX_ITEMS => cursor,
                 next_cursor => {
-                    let document = serde_json::to_value(MergedPage {
-                        items: merged,
-                        next_cursor,
-                    })
-                    .map_err(|e| CtError::Protocol(e.to_string()))?;
+                    let mut object = serde_json::Map::with_capacity(2);
+                    object.insert("items".into(), serde_json::Value::Array(merged));
+                    object.insert(
+                        "next_cursor".into(),
+                        next_cursor.map_or(serde_json::Value::Null, serde_json::Value::String),
+                    );
                     return Ok(PublicReply {
-                        body: JsonDocument(document),
+                        body: JsonDocument(serde_json::Value::Object(object)),
                         request_id,
                         etag: None,
                     });
@@ -453,7 +440,7 @@ impl CtClient {
             .map_err(|e| CtError::Auth(format!("invalid token header: {e}")))?;
         bearer.set_sensitive(true);
         let mut request = self
-            .probe_http
+            .probe_http()?
             .request(
                 method,
                 format!("{}{PUBLIC_BASE}{}", self.base_url, call.path),
@@ -493,24 +480,38 @@ pub fn operation_summary(op: &Operation) -> String {
         .unwrap_or_else(|| format!("{} {}", op.method, op.path))
 }
 
-fn interpret(reply: Reply) -> CtResult<PublicReply> {
-    let request_id = reply.request_id.clone();
+fn check_status(reply: &Reply) -> CtResult<()> {
     match reply.status {
-        200..=299 => done(reply),
+        200..=299 => Ok(()),
         300..=399 => Err(CtError::Protocol(format!(
             "the server answered {} (redirect to {}); redirects are not followed",
             reply.status,
             reply.location.as_deref().unwrap_or("an unknown location")
         ))),
         status => {
-            let message = parse_error_message(&String::from_utf8_lossy(&reply.body));
-            let detail = match (message, request_id) {
+            let message = parse_coded_error_message(&String::from_utf8_lossy(&reply.body));
+            let detail = match (message, reply.request_id.as_deref()) {
                 (Some(message), Some(id)) => Some(format!("{message} (request {id})")),
                 (Some(message), None) => Some(message),
                 (None, Some(id)) => Some(format!("request {id}")),
                 (None, None) => None,
             };
             Err(CtError::Api { status, detail })
+        }
+    }
+}
+
+fn parse_page(body: &[u8]) -> CtResult<PageShape> {
+    if body.is_empty() {
+        return Err(CtError::Usage("--all needs a list operation".into()));
+    }
+    match serde_json::from_slice::<PageShape>(body) {
+        Ok(page) => Ok(page),
+        Err(_) => {
+            serde_json::from_slice::<serde::de::IgnoredAny>(body).map_err(|_| {
+                CtError::Protocol("the public API answered with a body that is not JSON".into())
+            })?;
+            Err(CtError::Usage("--all needs a list operation".into()))
         }
     }
 }
@@ -609,14 +610,17 @@ fn check_header_value(flag: &str, value: &str) -> CtResult<()> {
     }
 }
 
-pub fn check_personal_token(token: &str) -> CtResult<()> {
-    let body = token.strip_prefix(PAT_PREFIX).unwrap_or_default();
-    if body.len() == PAT_BODY_CHARS && body.bytes().all(|b| b.is_ascii_alphanumeric()) {
+pub fn check_access_token(token: &str) -> CtResult<()> {
+    let body = ACCESS_TOKEN_PREFIXES
+        .iter()
+        .find_map(|prefix| token.strip_prefix(prefix))
+        .unwrap_or_default();
+    if body.len() == TOKEN_BODY_CHARS && body.bytes().all(|b| b.is_ascii_alphanumeric()) {
         Ok(())
     } else {
-        Err(CtError::Usage(format!(
-            "expected a CloudThinker access token that starts with {PAT_PREFIX}"
-        )))
+        Err(CtError::Usage(
+            "expected a workspace API token starting with ct_sat_ or ct_wit_".to_owned(),
+        ))
     }
 }
 
@@ -642,8 +646,14 @@ fn parse_spec(bytes: &[u8]) -> CtResult<OperationTable> {
 }
 
 fn spec_cache_paths(origin: &str) -> CtResult<SpecCachePaths> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = Sha256::digest(origin.as_bytes());
-    let name: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let mut hex_buf = [0u8; 24];
+    for (idx, &byte) in digest.iter().take(12).enumerate() {
+        hex_buf[idx * 2] = HEX[usize::from(byte >> 4)];
+        hex_buf[idx * 2 + 1] = HEX[usize::from(byte & 0x0f)];
+    }
+    let name = std::str::from_utf8(&hex_buf).unwrap_or_default();
     let folder = cloudthinker_home()?.join("public-api");
     Ok(SpecCachePaths {
         meta: folder.join(format!("{name}.json")),
@@ -888,5 +898,16 @@ mod pagination_tests {
                 times[2]
             );
         }
+    }
+
+    #[test]
+    fn check_access_token_accepts_workspace_workload_and_legacy_tokens() {
+        let body = "a".repeat(TOKEN_BODY_CHARS);
+        for prefix in ["ct_sat_", "ct_wit_", "ct_pat_"] {
+            let token = format!("{prefix}{body}");
+            assert!(check_access_token(&token).is_ok(), "rejected {prefix}");
+        }
+        assert!(check_access_token(&format!("ct_oat_{body}")).is_err());
+        assert!(check_access_token("ct_sat_short").is_err());
     }
 }

@@ -12,10 +12,12 @@ import {
 	builtinSlashCommands,
 	interactiveModePrototype,
 	removeDisabledCommands,
+	removeReplacedExtensions,
 	registerCommandAliases,
 	rewrittenCommand,
 	wrapSubmitHandler,
 } from "../src/guard.ts";
+import { builtInExtensions } from "../node_modules/@earendil-works/pi-coding-agent/dist/extensions/index.js";
 
 interface FakeHost {
 	defaultEditor: { onSubmit?: (text: string) => unknown };
@@ -205,4 +207,9 @@ test("/session renders the CloudThinker panel instead of pi's priced one", () =>
 
 	assert.deepEqual(host.delivered, [SESSION_REPLACEMENT, "/sessions of work"]);
 	assert.equal(host.cleared, 1);
+});
+
+test("pi's tool search gives way to the cloud extension's tool_search", () => {
+	assert.deepEqual(removeReplacedExtensions([{ name: "mcp" }, { name: "tool-search" }]), ["tool-search"]);
+	assert.equal(builtInExtensions.some((extension) => typeof extension !== "function" && extension.name === "tool-search"), false);
 });

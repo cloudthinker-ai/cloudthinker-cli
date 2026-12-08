@@ -38,6 +38,120 @@ pub mod types {
         }
     }
 
+    ///`AccessWarning`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "AccessWarning",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "k8s_pod_exec",
+    ///    "k8s_pod_attach",
+    ///    "k8s_pod_port_forward",
+    ///    "k8s_secrets_read",
+    ///    "k8s_node_proxy",
+    ///    "k8s_impersonate",
+    ///    "k8s_pod_create",
+    ///    "k8s_service_account_token",
+    ///    "k8s_rbac_escalate"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum AccessWarning {
+        #[serde(rename = "k8s_pod_exec")]
+        K8sPodExec,
+        #[serde(rename = "k8s_pod_attach")]
+        K8sPodAttach,
+        #[serde(rename = "k8s_pod_port_forward")]
+        K8sPodPortForward,
+        #[serde(rename = "k8s_secrets_read")]
+        K8sSecretsRead,
+        #[serde(rename = "k8s_node_proxy")]
+        K8sNodeProxy,
+        #[serde(rename = "k8s_impersonate")]
+        K8sImpersonate,
+        #[serde(rename = "k8s_pod_create")]
+        K8sPodCreate,
+        #[serde(rename = "k8s_service_account_token")]
+        K8sServiceAccountToken,
+        #[serde(rename = "k8s_rbac_escalate")]
+        K8sRbacEscalate,
+    }
+
+    impl ::std::fmt::Display for AccessWarning {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::K8sPodExec => f.write_str("k8s_pod_exec"),
+                Self::K8sPodAttach => f.write_str("k8s_pod_attach"),
+                Self::K8sPodPortForward => f.write_str("k8s_pod_port_forward"),
+                Self::K8sSecretsRead => f.write_str("k8s_secrets_read"),
+                Self::K8sNodeProxy => f.write_str("k8s_node_proxy"),
+                Self::K8sImpersonate => f.write_str("k8s_impersonate"),
+                Self::K8sPodCreate => f.write_str("k8s_pod_create"),
+                Self::K8sServiceAccountToken => f.write_str("k8s_service_account_token"),
+                Self::K8sRbacEscalate => f.write_str("k8s_rbac_escalate"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for AccessWarning {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "k8s_pod_exec" => Ok(Self::K8sPodExec),
+                "k8s_pod_attach" => Ok(Self::K8sPodAttach),
+                "k8s_pod_port_forward" => Ok(Self::K8sPodPortForward),
+                "k8s_secrets_read" => Ok(Self::K8sSecretsRead),
+                "k8s_node_proxy" => Ok(Self::K8sNodeProxy),
+                "k8s_impersonate" => Ok(Self::K8sImpersonate),
+                "k8s_pod_create" => Ok(Self::K8sPodCreate),
+                "k8s_service_account_token" => Ok(Self::K8sServiceAccountToken),
+                "k8s_rbac_escalate" => Ok(Self::K8sRbacEscalate),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for AccessWarning {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for AccessWarning {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for AccessWarning {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
     ///`AddAccountBlock`
     ///
     /// <details><summary>JSON schema</summary>
@@ -801,8 +915,8 @@ pub mod types {
     ///200 for `GET /agent-cli/executions/{task_id}`.
     ///
     ///`next_cursor` is the `since` for the next poll. An id that names no task
-    /// of this conversation answers `unknown` with empty output rather than a
-    /// 404, so the endpoint is not an existence oracle for another
+    /// of this conversation answers `unknown` with empty output rather than
+    /// a 404, so the endpoint is not an existence oracle for another
     /// conversation's tasks.
     ///
     /// <details><summary>JSON schema</summary>
@@ -2161,6 +2275,12 @@ pub mod types {
     ///        "null"
     ///      ]
     ///    },
+    ///    "default_pentest_mode": {
+    ///      "$ref": "#/components/schemas/PentestMode"
+    ///    },
+    ///    "default_safety_level": {
+    ///      "$ref": "#/components/schemas/SafetyLevel"
+    ///    },
     ///    "default_selection": {
     ///      "$ref": "#/components/schemas/SavedSelection"
     ///    },
@@ -2196,6 +2316,10 @@ pub mod types {
         pub default_intensity: ::std::option::Option<Intensity>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub default_jev_enabled: ::std::option::Option<bool>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub default_pentest_mode: ::std::option::Option<PentestMode>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub default_safety_level: ::std::option::Option<SafetyLevel>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub default_selection: ::std::option::Option<SavedSelection>,
         pub frameworks: ::std::vec::Vec<OwaspFramework>,
@@ -2670,6 +2794,12 @@ pub mod types {
     ///      "default": true,
     ///      "type": "boolean"
     ///    },
+    ///    "default_pentest_mode": {
+    ///      "$ref": "#/components/schemas/PentestMode"
+    ///    },
+    ///    "default_safety_level": {
+    ///      "$ref": "#/components/schemas/SafetyLevel"
+    ///    },
     ///    "default_selection": {
     ///      "$ref": "#/components/schemas/SavedSelection"
     ///    },
@@ -2829,6 +2959,10 @@ pub mod types {
         pub default_intensity: Intensity,
         #[serde(default = "defaults::default_bool::<true>")]
         pub default_jev_enabled: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub default_pentest_mode: ::std::option::Option<PentestMode>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub default_safety_level: ::std::option::Option<SafetyLevel>,
         pub default_selection: SavedSelection,
         pub domain_verification: AppDomainVerificationPublic,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -3210,6 +3344,12 @@ pub mod types {
     ///        "null"
     ///      ]
     ///    },
+    ///    "default_pentest_mode": {
+    ///      "$ref": "#/components/schemas/PentestMode"
+    ///    },
+    ///    "default_safety_level": {
+    ///      "$ref": "#/components/schemas/SafetyLevel"
+    ///    },
     ///    "default_selection": {
     ///      "$ref": "#/components/schemas/SavedSelection"
     ///    },
@@ -3263,6 +3403,10 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub default_jev_enabled: ::std::option::Option<bool>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub default_pentest_mode: ::std::option::Option<PentestMode>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub default_safety_level: ::std::option::Option<SafetyLevel>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub default_selection: ::std::option::Option<SavedSelection>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub frameworks: ::std::option::Option<::std::vec::Vec<OwaspFramework>>,
@@ -3284,6 +3428,8 @@ pub mod types {
                 complete_setup: Default::default(),
                 default_intensity: Default::default(),
                 default_jev_enabled: Default::default(),
+                default_pentest_mode: Default::default(),
+                default_safety_level: Default::default(),
                 default_selection: Default::default(),
                 frameworks: Default::default(),
                 name: Default::default(),
@@ -3860,9 +4006,9 @@ pub mod types {
     ///Durability class for an Cyber gray-box credential.
     ///
     ///session — pasted browser session material from cURL; useful for
-    /// immediate          run-now only because it may expire or logout before a
-    /// schedule fires. durable — long-lived token/header material that may be
-    /// reused by scheduled runs.
+    /// immediate          run-now only because it may expire or logout
+    /// before a schedule fires. durable — long-lived token/header material
+    /// that may be reused by scheduled runs.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -3961,10 +4107,10 @@ pub mod types {
     ///not_required — run launched in a mode that never attempts auth
     /// (black-box). unverified   — gray/white-box run launched but auth was
     /// never confirmed               (default until the agent proves login
-    /// succeeded). authenticated — the agent confirmed the credential logged in
-    /// successfully. degraded     — auth was attempted but failed/expired
-    /// mid-run; the run               continued unauthenticated rather than
-    /// aborting.
+    /// succeeded). authenticated — the agent confirmed the credential
+    /// logged in successfully. degraded     — auth was attempted but
+    /// failed/expired mid-run; the run               continued
+    /// unauthenticated rather than aborting.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -4771,8 +4917,9 @@ pub mod types {
     ///Detail response for a single connection — adds SSH-specific fields.
     ///
     ///Fingerprints and the endpoint triple are server-computed from the
-    /// decrypted env (backend-kit/conventions.md); never exposed on the list
-    /// tier because they are only needed on the single-connection view.
+    /// decrypted env (backend-kit/conventions.md); never exposed on the
+    /// list tier because they are only needed on the single-connection
+    /// view.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -4795,6 +4942,13 @@ pub mod types {
     ///    "updated_at"
     ///  ],
     ///  "properties": {
+    ///    "access_warnings": {
+    ///      "title": "Access Warnings",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/AccessWarning"
+    ///      }
+    ///    },
     ///    "alias": {
     ///      "title": "Alias",
     ///      "type": [
@@ -4991,6 +5145,8 @@ pub mod types {
     /// </details>
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     pub struct BuiltinConnectionDetail {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub access_warnings: ::std::vec::Vec<AccessWarning>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub alias: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -5251,6 +5407,13 @@ pub mod types {
     ///    "updated_at"
     ///  ],
     ///  "properties": {
+    ///    "access_warnings": {
+    ///      "title": "Access Warnings",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/AccessWarning"
+    ///      }
+    ///    },
     ///    "alias": {
     ///      "title": "Alias",
     ///      "type": [
@@ -5438,6 +5601,8 @@ pub mod types {
     /// </details>
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     pub struct BuiltinConnectionPublic {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub access_warnings: ::std::vec::Vec<AccessWarning>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub alias: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -5775,13 +5940,14 @@ pub mod types {
     ///several). `head_ref` is the commit SHA this run scanned (the durable
     ///per-repo cursor the next run reads); `base_ref` is the prior successful
     ///run's `head_ref`, or "" on a first/unchanged run. `base_state`
-    /// co-carries WHY `base_ref` is empty (or not) — `first_run`, `unchanged`,
-    /// or `provider_unsupported` all render as `base_ref==""`, but only
-    /// `base_state` distinguishes them (Gap #3); it defaults to `"incremental"`
-    /// so rows stored before this field existed still validate. The run clones
-    /// a real git worktree per repo, so the agent diffs these refs (`git diff
-    ///base...head`) — the backend only resolves them. NOT a scope fence: it
-    ///steers, it never narrows targets.
+    /// co-carries WHY `base_ref` is empty (or not) — `first_run`,
+    /// `unchanged`, or `provider_unsupported` all render as `base_ref==""`,
+    /// but only `base_state` distinguishes them (Gap #3); it defaults to
+    /// `"incremental"` so rows stored before this field existed still
+    /// validate. The run clones a real git worktree per repo, so the agent
+    /// diffs these refs (`git diff base...head`) — the backend only
+    /// resolves them. NOT a scope fence: it steers, it never narrows
+    /// targets.
     ///
     ///`worktree_name` is the directory name the run's git worktree clones to
     ///(the repo config entry's `checkout_dir_name()`, the same folder
@@ -5922,6 +6088,7 @@ pub mod types {
     ///        "integer",
     ///        "null"
     ///      ],
+    ///      "maximum": 86400000000.0,
     ///      "minimum": 0.0
     ///    },
     ///    "ok": {
@@ -5945,7 +6112,7 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub cmd: ::std::option::Option<CliBreadcrumbCmd>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub ms: ::std::option::Option<u64>,
+        pub ms: ::std::option::Option<i64>,
         pub ok: bool,
         pub step: CliBreadcrumbStep,
     }
@@ -6550,6 +6717,7 @@ pub mod types {
     ///    "ms": {
     ///      "title": "Ms",
     ///      "type": "integer",
+    ///      "maximum": 86400000000.0,
     ///      "minimum": 0.0
     ///    },
     ///    "net_error": {
@@ -6607,7 +6775,7 @@ pub mod types {
     #[serde(deny_unknown_fields)]
     pub struct CliCall {
         pub method: CliCallMethod,
-        pub ms: u64,
+        pub ms: i64,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub net_error: ::std::option::Option<CliCallNetError>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -10078,6 +10246,7 @@ pub mod types {
     ///    "ms_to_crash": {
     ///      "title": "Ms To Crash",
     ///      "type": "integer",
+    ///      "maximum": 86400000000.0,
     ///      "minimum": 0.0
     ///    },
     ///    "step": {
@@ -10104,7 +10273,7 @@ pub mod types {
         pub first_run_after_update: bool,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub flags: ::std::vec::Vec<FlagsItem>,
-        pub ms_to_crash: u64,
+        pub ms_to_crash: i64,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub step: ::std::option::Option<CliRunStep>,
     }
@@ -11376,8 +11545,8 @@ pub mod types {
     ///Unresolved findings per cited-Learning category in the review summary.
     ///
     ///A finding joins a category by citing a Learning of that category, so
-    /// only Learning-citing findings count here (mirrors the "Learnings cited"
-    /// row, not "Findings"). Counts are UNRESOLVED only, matching
+    /// only Learning-citing findings count here (mirrors the "Learnings
+    /// cited" row, not "Findings"). Counts are UNRESOLVED only, matching
     /// `severity_counts` — a fixed finding is not work left to do.
     ///
     /// <details><summary>JSON schema</summary>
@@ -11477,8 +11646,9 @@ pub mod types {
     ///
     ///Extends rather than widening `CodeReviewFindingPublic`: that schema also
     ///serves pipeline findings, which are not anchored to an `old_string` and
-    /// so can never carry a snapshot. Adding the fields there would hand every
-    ///consumer three columns that are permanently null on half the rows.
+    /// so can never carry a snapshot. Adding the fields there would hand
+    /// every consumer three columns that are permanently null on half the
+    /// rows.
     ///
     ///All three are absent together or present together — a finding anchored
     /// by `posting_range` has no snapshot row, and the card falls back to
@@ -11803,8 +11973,9 @@ pub mod types {
         ///The developer accepted this finding and kept the code as it is.
         ///
         ///Distinct from `withdrawn`: the finding was correct. A client that
-        /// showed both as one "closed without a fix" state would be telling the
-        /// reader the review made a mistake it did not make.
+        /// showed both as one "closed without a fix" state would be
+        /// telling the reader the review made a mistake it did not
+        /// make.
         pub acknowledged: bool,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub acknowledged_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
@@ -12679,8 +12850,8 @@ pub mod types {
     ///
     ///Severity is chosen over specialist deliberately: FAST reviews write
     ///`specialist='main_agent'` for every finding, so a specialist breakdown
-    /// reads 100% "other" on them. Severity is set on every finding in every
-    /// review mode.
+    /// reads 100% "other" on them. Severity is set on every finding in
+    /// every review mode.
     ///
     ///Counts are UNRESOLVED only, matching `unresolved_findings_count` and the
     ///verdict rules — a fixed finding is not work left to do.
@@ -12921,6 +13092,15 @@ pub mod types {
     ///      "enum": [
     ///        "completion"
     ///      ]
+    ///    },
+    ///    "max_hours": {
+    ///      "title": "Max Hours",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ],
+    ///      "maximum": 168.0,
+    ///      "minimum": 1.0
     ///    }
     ///  },
     ///  "additionalProperties": false
@@ -12932,12 +13112,15 @@ pub mod types {
     pub struct CompletionStopRule {
         #[serde(default = "defaults::completion_stop_rule_kind")]
         pub kind: CompletionStopRuleKind,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub max_hours: ::std::option::Option<::std::num::NonZeroU64>,
     }
 
     impl ::std::default::Default for CompletionStopRule {
         fn default() -> Self {
             Self {
                 kind: defaults::completion_stop_rule_kind(),
+                max_hours: Default::default(),
             }
         }
     }
@@ -13741,9 +13924,9 @@ pub mod types {
     ///Phase report for an in-flight or recently-finished disconnect job.
     ///
     ///Connection id IS the job id. Backed by Redis (key
-    /// `conn:disconnect:{id}`) with 1h TTL. A 404 on the status endpoint after
-    /// the connection row is deleted = terminal `succeeded` from the FE's
-    /// perspective.
+    /// `conn:disconnect:{id}`) with 1h TTL. A 404 on the status endpoint
+    /// after the connection row is deleted = terminal `succeeded` from the
+    /// FE's perspective.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -14440,8 +14623,9 @@ pub mod types {
     /// as.
     ///
     ///``content_type`` is derived from the filename, NOT read from storage —
-    /// every context object is stored as ``application/octet-stream``, so the
-    /// stored value tells the client nothing about how to preview the file.
+    /// every context object is stored as ``application/octet-stream``, so
+    /// the stored value tells the client nothing about how to preview the
+    /// file.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -16220,6 +16404,227 @@ pub mod types {
         pub id: ::uuid::Uuid,
         pub is_active: bool,
         pub title: ::std::string::String,
+    }
+
+    ///Read-side Custom API summary; secret values are masked with HeaderRef.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CustomAPIConfigPublic",
+    ///  "description": "Read-side Custom API summary; secret values are masked
+    /// with HeaderRef.",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "base_url": {
+    ///      "title": "Base Url",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "secrets": {
+    ///      "title": "Secrets",
+    ///      "type": "object",
+    ///      "additionalProperties": {
+    ///        "$ref": "#/components/schemas/HeaderRef"
+    ///      }
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct CustomApiConfigPublic {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub base_url: ::std::option::Option<::std::string::String>,
+        #[serde(
+            default,
+            skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+        )]
+        pub secrets: ::std::collections::HashMap<::std::string::String, HeaderRef>,
+    }
+
+    impl ::std::default::Default for CustomApiConfigPublic {
+        fn default() -> Self {
+            Self {
+                base_url: Default::default(),
+                secrets: Default::default(),
+            }
+        }
+    }
+
+    ///Subtype stored inside `Connection.config["kind"]` for
+    /// `ConnectionType.MCP` rows.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CustomConnectionKind",
+    ///  "description": "Subtype stored inside `Connection.config[\"kind\"]` for
+    /// `ConnectionType.MCP` rows.",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "mcp",
+    ///    "custom_api",
+    ///    "openapi"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CustomConnectionKind {
+        #[serde(rename = "mcp")]
+        Mcp,
+        #[serde(rename = "custom_api")]
+        CustomApi,
+        #[serde(rename = "openapi")]
+        Openapi,
+    }
+
+    impl ::std::fmt::Display for CustomConnectionKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Mcp => f.write_str("mcp"),
+                Self::CustomApi => f.write_str("custom_api"),
+                Self::Openapi => f.write_str("openapi"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CustomConnectionKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "mcp" => Ok(Self::Mcp),
+                "custom_api" => Ok(Self::CustomApi),
+                "openapi" => Ok(Self::Openapi),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CustomConnectionKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CustomConnectionKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CustomConnectionKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///Authentication mode for a remote Custom MCP server.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CustomMCPAuthMode",
+    ///  "description": "Authentication mode for a remote Custom MCP server.",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "none",
+    ///    "headers",
+    ///    "oauth"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CustomMcpAuthMode {
+        #[serde(rename = "none")]
+        None,
+        #[serde(rename = "headers")]
+        Headers,
+        #[serde(rename = "oauth")]
+        Oauth,
+    }
+
+    impl ::std::fmt::Display for CustomMcpAuthMode {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::None => f.write_str("none"),
+                Self::Headers => f.write_str("headers"),
+                Self::Oauth => f.write_str("oauth"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for CustomMcpAuthMode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "none" => Ok(Self::None),
+                "headers" => Ok(Self::Headers),
+                "oauth" => Ok(Self::Oauth),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for CustomMcpAuthMode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for CustomMcpAuthMode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for CustomMcpAuthMode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
     }
 
     ///`CyberDiscoveryTargetPublic`
@@ -20348,8 +20753,9 @@ pub mod types {
     /// capture is bounded text the backend already redacted at sync. It
     /// therefore needs no ``url`` and no second request, and it renders
     /// identically in the UI and in every PDF export.
-    /// ``request_truncated``/``response_truncated`` tell the renderer to mark
-    /// an excerpt so a bounded field never reads as the whole exchange.
+    /// ``request_truncated``/``response_truncated`` tell the renderer to
+    /// mark an excerpt so a bounded field never reads as the whole
+    /// exchange.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -21426,9 +21832,10 @@ pub mod types {
     ///
     ///A screenshot the agent saved via the `evidence` browser verb and
     /// referenced in the finding markdown; sync uploaded the .png to S3.
-    /// ``url`` is a short-lived presigned GET the FE renders inline — the raw
-    /// S3 key is never exposed. ``url`` is None only if the presign could not
-    /// be minted (the FE hides that entry rather than showing a broken image).
+    /// ``url`` is a short-lived presigned GET the FE renders inline — the
+    /// raw S3 key is never exposed. ``url`` is None only if the presign
+    /// could not be minted (the FE hides that entry rather than
+    /// showing a broken image).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -21560,9 +21967,9 @@ pub mod types {
     ///`manually_resolved` splits the one status the two axes share. A RESOLVED
     ///finding is either a scan's PoC-replay proof or a human's own verdict,
     /// and only the second one a human may undo — so the FE cannot decide
-    /// whether to offer Reopen without it. It is a derived bool, not the raw
-    ///`manually_resolved_by` UUID, because the FE renders the choice, not the
-    ///actor.
+    /// whether to offer Reopen without it. It is a derived bool, not the
+    /// raw `manually_resolved_by` UUID, because the FE renders the choice,
+    /// not the actor.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -21948,7 +22355,9 @@ pub mod types {
     ///  "enum": [
     ///    "severity",
     ///    "title",
-    ///    "created_at"
+    ///    "created_at",
+    ///    "stage",
+    ///    "last_seen_at"
     ///  ]
     ///}
     /// ```
@@ -21972,6 +22381,10 @@ pub mod types {
         Title,
         #[serde(rename = "created_at")]
         CreatedAt,
+        #[serde(rename = "stage")]
+        Stage,
+        #[serde(rename = "last_seen_at")]
+        LastSeenAt,
     }
 
     impl ::std::fmt::Display for FindingSort {
@@ -21980,6 +22393,8 @@ pub mod types {
                 Self::Severity => f.write_str("severity"),
                 Self::Title => f.write_str("title"),
                 Self::CreatedAt => f.write_str("created_at"),
+                Self::Stage => f.write_str("stage"),
+                Self::LastSeenAt => f.write_str("last_seen_at"),
             }
         }
     }
@@ -21991,6 +22406,8 @@ pub mod types {
                 "severity" => Ok(Self::Severity),
                 "title" => Ok(Self::Title),
                 "created_at" => Ok(Self::CreatedAt),
+                "stage" => Ok(Self::Stage),
+                "last_seen_at" => Ok(Self::LastSeenAt),
                 _ => Err("invalid value".into()),
             }
         }
@@ -22026,13 +22443,13 @@ pub mod types {
     ///Mirrored 1:1 from the finding's folder in app-memory/ at sync()
     ///(open/ or confirmed/ → confirmed, resolved/ or fixed/ → fixed,
     /// dismissed/ → dismissed, needs-verification/ → needs_verification). A
-    /// confirmed finding is a reproduced, proven vulnerability — there is no
-    /// verified/regressed/stale nuance. NEEDS_VERIFICATION is a lead the agent
-    /// could not confirm (it needs a second tenant's session, an admin console
-    /// with no signup, or an unreachable state), so instead of silently
-    /// dropping it he parks it here for a human to reconfirm. It is NOT proven
-    /// (never counted as a confirmed finding) and NOT closed (never counted as
-    /// fixed/dismissed).
+    /// confirmed finding is a reproduced, proven vulnerability — there is
+    /// no verified/regressed/stale nuance. NEEDS_VERIFICATION is a lead the
+    /// agent could not confirm (it needs a second tenant's session, an
+    /// admin console with no signup, or an unreachable state), so instead
+    /// of silently dropping it he parks it here for a human to reconfirm.
+    /// It is NOT proven (never counted as a confirmed finding)
+    /// and NOT closed (never counted as fixed/dismissed).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -22832,6 +23249,51 @@ pub mod types {
         }
     }
 
+    ///Read-side reference to a stored header value. Cleartext never leaves the
+    /// backend.
+    ///
+    ///``configured`` is True when a non-empty value is stored; ``last4`` is
+    /// the last 4 characters when the stored value is long enough that
+    /// revealing them doesn't materially leak the secret, ``None``
+    /// otherwise.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "HeaderRef",
+    ///  "description": "Read-side reference to a stored header value. Cleartext
+    /// never leaves the backend.\n\n``configured`` is True when a non-empty
+    /// value is stored; ``last4`` is the\nlast 4 characters when the stored
+    /// value is long enough that revealing them\ndoesn't materially leak the
+    /// secret, ``None`` otherwise.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "configured"
+    ///  ],
+    ///  "properties": {
+    ///    "configured": {
+    ///      "title": "Configured",
+    ///      "type": "boolean"
+    ///    },
+    ///    "last4": {
+    ///      "title": "Last4",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct HeaderRef {
+        pub configured: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub last4: ::std::option::Option<::std::string::String>,
+    }
+
     ///`HeartbeatAssignmentRequest`
     ///
     /// <details><summary>JSON schema</summary>
@@ -23454,39 +23916,13 @@ pub mod types {
         }
     }
 
-    ///Per-run probing intensity: safe|aggressive|full|ultra.
-    ///
-    ///Consolidates two legacy flags into one: the dead PentestRun.safe_mode
-    ///(hardcoded True, never varied) and the live App.allow_active_probing
-    ///consent gate (destructive DELETE/data-changing probing). App carries a
-    ///default_intensity that seeds new runs; PentestRun and CyberSchedule each
-    ///freeze their own chosen intensity at construction (a schedule's frozen
-    ///intensity survives a later change to the App's default).
-    ///
-    ///``ultra`` has the same destructive-probing allowance as ``full`` but
-    /// also turns on the saturation loop: the agent keeps hunting new attack
-    /// surface in further passes until one complete pass adds no new finding or
-    /// surface record (the `cyber-scan-modes-ultra` depth leaf). It is the
-    /// highest blast radius.
+    ///`Intensity`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "Intensity",
-    ///  "description": "Per-run probing intensity:
-    /// safe|aggressive|full|ultra.\n\nConsolidates two legacy flags into one:
-    /// the dead PentestRun.safe_mode\n(hardcoded True, never varied) and the
-    /// live App.allow_active_probing\nconsent gate (destructive
-    /// DELETE/data-changing probing). App carries a\ndefault_intensity that
-    /// seeds new runs; PentestRun and CyberSchedule each\nfreeze their own
-    /// chosen intensity at construction (a schedule's frozen\nintensity
-    /// survives a later change to the App's default).\n\n``ultra`` has the same
-    /// destructive-probing allowance as ``full`` but also\nturns on the
-    /// saturation loop: the agent keeps hunting new attack surface in\nfurther
-    /// passes until one complete pass adds no new finding or surface record
-    /// (the `cyber-scan-modes-ultra`\ndepth leaf). It is the highest blast
-    /// radius.",
     ///  "type": "string",
     ///  "enum": [
     ///    "safe",
@@ -25033,6 +25469,9 @@ pub mod types {
     ///    "mode": {
     ///      "$ref": "#/components/schemas/Mode"
     ///    },
+    ///    "pentest_mode": {
+    ///      "$ref": "#/components/schemas/PentestMode"
+    ///    },
     ///    "report_preferences": {
     ///      "$ref": "#/components/schemas/CyberReportPreferences"
     ///    },
@@ -25049,6 +25488,9 @@ pub mod types {
     ///    },
     ///    "run_scope": {
     ///      "$ref": "#/components/schemas/ScopeSpec"
+    ///    },
+    ///    "safety_level": {
+    ///      "$ref": "#/components/schemas/SafetyLevel"
     ///    },
     ///    "scan_mode": {
     ///      "$ref": "#/components/schemas/ScanMode"
@@ -25089,12 +25531,16 @@ pub mod types {
         pub memory_mount: ::std::string::String,
         pub memory_root: ::std::string::String,
         pub mode: Mode,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub pentest_mode: ::std::option::Option<PentestMode>,
         pub report_preferences: CyberReportPreferences,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub report_reference: ::std::option::Option<LocalRunReportReferencePublic>,
         pub result: RunResult,
         pub run_id: ::uuid::Uuid,
         pub run_scope: ScopeSpec,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub safety_level: ::std::option::Option<SafetyLevel>,
         pub scan_mode: ScanMode,
         pub started_at: ::chrono::DateTime<::chrono::offset::Utc>,
         pub target: ::std::string::String,
@@ -26108,6 +26554,95 @@ pub mod types {
         }
     }
 
+    ///`LoupeSetupCheck`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "LoupeSetupCheck",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "not_checked",
+    ///    "checking",
+    ///    "partial",
+    ///    "full"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum LoupeSetupCheck {
+        #[serde(rename = "not_checked")]
+        NotChecked,
+        #[serde(rename = "checking")]
+        Checking,
+        #[serde(rename = "partial")]
+        Partial,
+        #[serde(rename = "full")]
+        Full,
+    }
+
+    impl ::std::fmt::Display for LoupeSetupCheck {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::NotChecked => f.write_str("not_checked"),
+                Self::Checking => f.write_str("checking"),
+                Self::Partial => f.write_str("partial"),
+                Self::Full => f.write_str("full"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for LoupeSetupCheck {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "not_checked" => Ok(Self::NotChecked),
+                "checking" => Ok(Self::Checking),
+                "partial" => Ok(Self::Partial),
+                "full" => Ok(Self::Full),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for LoupeSetupCheck {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for LoupeSetupCheck {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for LoupeSetupCheck {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
     ///`LoupeSetupConversationRequest`
     ///
     /// <details><summary>JSON schema</summary>
@@ -26302,6 +26837,9 @@ pub mod types {
     ///      "default": false,
     ///      "type": "boolean"
     ///    },
+    ///    "stage": {
+    ///      "$ref": "#/components/schemas/LoupeSetupStage"
+    ///    },
     ///    "state": {
     ///      "title": "LoupeSetupReadinessView_state",
     ///      "type": "string",
@@ -26367,6 +26905,8 @@ pub mod types {
         pub screenshot_url: ::std::option::Option<::std::string::String>,
         #[serde(default)]
         pub signed_in_checked: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub stage: ::std::option::Option<LoupeSetupStage>,
         pub state: LoupeSetupReadinessViewState,
         pub target_id: ::uuid::Uuid,
         #[serde(default)]
@@ -26451,6 +26991,129 @@ pub mod types {
     }
 
     impl ::std::convert::TryFrom<::std::string::String> for LoupeSetupReadinessViewState {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`LoupeSetupStage`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "LoupeSetupStage",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "check",
+    ///    "step"
+    ///  ],
+    ///  "properties": {
+    ///    "check": {
+    ///      "$ref": "#/components/schemas/LoupeSetupCheck"
+    ///    },
+    ///    "step": {
+    ///      "$ref": "#/components/schemas/LoupeSetupStep"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct LoupeSetupStage {
+        pub check: LoupeSetupCheck,
+        pub step: LoupeSetupStep,
+    }
+
+    ///`LoupeSetupStep`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "LoupeSetupStep",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "needs_setup",
+    ///    "checking",
+    ///    "checked",
+    ///    "on",
+    ///    "off"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum LoupeSetupStep {
+        #[serde(rename = "needs_setup")]
+        NeedsSetup,
+        #[serde(rename = "checking")]
+        Checking,
+        #[serde(rename = "checked")]
+        Checked,
+        #[serde(rename = "on")]
+        On,
+        #[serde(rename = "off")]
+        Off,
+    }
+
+    impl ::std::fmt::Display for LoupeSetupStep {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::NeedsSetup => f.write_str("needs_setup"),
+                Self::Checking => f.write_str("checking"),
+                Self::Checked => f.write_str("checked"),
+                Self::On => f.write_str("on"),
+                Self::Off => f.write_str("off"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for LoupeSetupStep {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "needs_setup" => Ok(Self::NeedsSetup),
+                "checking" => Ok(Self::Checking),
+                "checked" => Ok(Self::Checked),
+                "on" => Ok(Self::On),
+                "off" => Ok(Self::Off),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for LoupeSetupStep {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for LoupeSetupStep {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for LoupeSetupStep {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,
@@ -26672,6 +27335,12 @@ pub mod types {
     ///      "title": "Approval Tool Count",
     ///      "type": "integer"
     ///    },
+    ///    "auth_mode": {
+    ///      "$ref": "#/components/schemas/CustomMCPAuthMode"
+    ///    },
+    ///    "custom_api": {
+    ///      "$ref": "#/components/schemas/CustomAPIConfigPublic"
+    ///    },
     ///    "description": {
     ///      "title": "Description",
     ///      "type": [
@@ -26682,10 +27351,20 @@ pub mod types {
     ///    "failure_kind": {
     ///      "$ref": "#/components/schemas/ConnectFailureReason"
     ///    },
+    ///    "icon": {
+    ///      "title": "Icon",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "id": {
     ///      "title": "Id",
     ///      "type": "string",
     ///      "format": "uuid"
+    ///    },
+    ///    "kind": {
+    ///      "$ref": "#/components/schemas/CustomConnectionKind"
     ///    },
     ///    "mcp_transport_type": {
     ///      "$ref": "#/components/schemas/MCPTransportType"
@@ -26693,6 +27372,9 @@ pub mod types {
     ///    "name": {
     ///      "title": "Name",
     ///      "type": "string"
+    ///    },
+    ///    "openapi": {
+    ///      "$ref": "#/components/schemas/OpenAPIConfigPublic"
     ///    },
     ///    "prefix": {
     ///      "title": "Prefix",
@@ -26731,12 +27413,22 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub approval_tool_count: ::std::option::Option<i64>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub auth_mode: ::std::option::Option<CustomMcpAuthMode>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub custom_api: ::std::option::Option<CustomApiConfigPublic>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub description: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub failure_kind: ::std::option::Option<ConnectFailureReason>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub icon: ::std::option::Option<::std::string::String>,
         pub id: ::uuid::Uuid,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub kind: ::std::option::Option<CustomConnectionKind>,
         pub mcp_transport_type: McpTransportType,
         pub name: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub openapi: ::std::option::Option<OpenApiConfigPublic>,
         pub prefix: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub recovery_action: ::std::option::Option<ConnectionRecoveryAction>,
@@ -27629,6 +28321,327 @@ pub mod types {
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     pub struct ObservationsIngestRequest {
         pub observations: ::std::vec::Vec<ObservationIn>,
+    }
+
+    ///Authentication mode for an OpenAPI / Swagger connection.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "OpenAPIAuthMode",
+    ///  "description": "Authentication mode for an OpenAPI / Swagger
+    /// connection.",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "none",
+    ///    "bearer",
+    ///    "api_key",
+    ///    "basic",
+    ///    "headers"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum OpenApiAuthMode {
+        #[serde(rename = "none")]
+        None,
+        #[serde(rename = "bearer")]
+        Bearer,
+        #[serde(rename = "api_key")]
+        ApiKey,
+        #[serde(rename = "basic")]
+        Basic,
+        #[serde(rename = "headers")]
+        Headers,
+    }
+
+    impl ::std::fmt::Display for OpenApiAuthMode {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::None => f.write_str("none"),
+                Self::Bearer => f.write_str("bearer"),
+                Self::ApiKey => f.write_str("api_key"),
+                Self::Basic => f.write_str("basic"),
+                Self::Headers => f.write_str("headers"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for OpenApiAuthMode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "none" => Ok(Self::None),
+                "bearer" => Ok(Self::Bearer),
+                "api_key" => Ok(Self::ApiKey),
+                "basic" => Ok(Self::Basic),
+                "headers" => Ok(Self::Headers),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for OpenApiAuthMode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for OpenApiAuthMode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for OpenApiAuthMode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///Read-side OpenAPI summary; auth credentials are never returned in
+    /// cleartext.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "OpenAPIConfigPublic",
+    ///  "description": "Read-side OpenAPI summary; auth credentials are never
+    /// returned in cleartext.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "base_url"
+    ///  ],
+    ///  "properties": {
+    ///    "api_key_in": {
+    ///      "$ref": "#/components/schemas/OpenAPIKeyLocation"
+    ///    },
+    ///    "api_key_name": {
+    ///      "title": "Api Key Name",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "auth_configured": {
+    ///      "title": "Auth Configured",
+    ///      "default": false,
+    ///      "type": "boolean"
+    ///    },
+    ///    "auth_mode": {
+    ///      "$ref": "#/components/schemas/OpenAPIAuthMode"
+    ///    },
+    ///    "base_url": {
+    ///      "title": "Base Url",
+    ///      "type": "string"
+    ///    },
+    ///    "headers": {
+    ///      "title": "Headers",
+    ///      "type": "object",
+    ///      "additionalProperties": {
+    ///        "$ref": "#/components/schemas/HeaderRef"
+    ///      }
+    ///    },
+    ///    "operations": {
+    ///      "title": "Operations",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/OpenAPIOperationPublic"
+    ///      }
+    ///    },
+    ///    "spec_url": {
+    ///      "title": "Spec Url",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct OpenApiConfigPublic {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub api_key_in: ::std::option::Option<OpenApiKeyLocation>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub api_key_name: ::std::option::Option<::std::string::String>,
+        #[serde(default)]
+        pub auth_configured: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub auth_mode: ::std::option::Option<OpenApiAuthMode>,
+        pub base_url: ::std::string::String,
+        #[serde(
+            default,
+            skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+        )]
+        pub headers: ::std::collections::HashMap<::std::string::String, HeaderRef>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub operations: ::std::vec::Vec<OpenApiOperationPublic>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub spec_url: ::std::option::Option<::std::string::String>,
+    }
+
+    ///Where an OpenAPI API key credential is transmitted.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "OpenAPIKeyLocation",
+    ///  "description": "Where an OpenAPI API key credential is transmitted.",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "header",
+    ///    "query"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum OpenApiKeyLocation {
+        #[serde(rename = "header")]
+        Header,
+        #[serde(rename = "query")]
+        Query,
+    }
+
+    impl ::std::fmt::Display for OpenApiKeyLocation {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Header => f.write_str("header"),
+                Self::Query => f.write_str("query"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for OpenApiKeyLocation {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "header" => Ok(Self::Header),
+                "query" => Ok(Self::Query),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for OpenApiKeyLocation {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for OpenApiKeyLocation {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for OpenApiKeyLocation {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///Public summary of one parsed OpenAPI operation.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "OpenAPIOperationPublic",
+    ///  "description": "Public summary of one parsed OpenAPI operation.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "method",
+    ///    "path",
+    ///    "tool_name"
+    ///  ],
+    ///  "properties": {
+    ///    "is_write": {
+    ///      "title": "Is Write",
+    ///      "default": false,
+    ///      "type": "boolean"
+    ///    },
+    ///    "method": {
+    ///      "title": "Method",
+    ///      "type": "string"
+    ///    },
+    ///    "parameters_count": {
+    ///      "title": "Parameters Count",
+    ///      "default": 0,
+    ///      "type": "integer"
+    ///    },
+    ///    "path": {
+    ///      "title": "Path",
+    ///      "type": "string"
+    ///    },
+    ///    "summary": {
+    ///      "title": "Summary",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "tool_name": {
+    ///      "title": "Tool Name",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct OpenApiOperationPublic {
+        #[serde(default)]
+        pub is_write: bool,
+        pub method: ::std::string::String,
+        #[serde(default)]
+        pub parameters_count: i64,
+        pub path: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub summary: ::std::option::Option<::std::string::String>,
+        pub tool_name: ::std::string::String,
     }
 
     ///`OperationEffect`
@@ -29078,6 +30091,90 @@ pub mod types {
     }
 
     impl ::std::convert::TryFrom<::std::string::String> for PentestFailureCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`PentestMode`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PentestMode",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "standard",
+    ///    "deep_dive",
+    ///    "fortress"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum PentestMode {
+        #[serde(rename = "standard")]
+        Standard,
+        #[serde(rename = "deep_dive")]
+        DeepDive,
+        #[serde(rename = "fortress")]
+        Fortress,
+    }
+
+    impl ::std::fmt::Display for PentestMode {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Standard => f.write_str("standard"),
+                Self::DeepDive => f.write_str("deep_dive"),
+                Self::Fortress => f.write_str("fortress"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for PentestMode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "standard" => Ok(Self::Standard),
+                "deep_dive" => Ok(Self::DeepDive),
+                "fortress" => Ok(Self::Fortress),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for PentestMode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for PentestMode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for PentestMode {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,
@@ -33452,6 +34549,13 @@ pub mod types {
     ///        "type": "string"
     ///      }
     ///    },
+    ///    "exclusive": {
+    ///      "title": "Exclusive",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "expected_sandbox_id": {
     ///      "title": "Expected Sandbox Id",
     ///      "type": [
@@ -33468,6 +34572,13 @@ pub mod types {
     ///      "items": {
     ///        "type": "string"
     ///      }
+    ///    },
+    ///    "is_prewarm": {
+    ///      "title": "Is Prewarm",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
     ///    },
     ///    "kind": {
     ///      "title": "RepositoryOperation_kind",
@@ -33517,6 +34628,14 @@ pub mod types {
     ///        "string",
     ///        "null"
     ///      ]
+    ///    },
+    ///    "preferred_slot_id": {
+    ///      "title": "RepositoryOperation_preferred_slot_id",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "pattern": "^s[0-9]{2,4}$"
     ///    },
     ///    "provider": {
     ///      "title": "Provider",
@@ -33594,9 +34713,13 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub dir_patterns: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub exclusive: ::std::option::Option<bool>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub expected_sandbox_id: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub file_patterns: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub is_prewarm: ::std::option::Option<bool>,
         pub kind: RepositoryOperationKind,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub lease_owner: ::std::option::Option<RepositoryOperationLeaseOwner>,
@@ -33608,6 +34731,8 @@ pub mod types {
         pub pipeline_id: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub pr_number: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub preferred_slot_id: ::std::option::Option<RepositoryOperationPreferredSlotId>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub provider: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -33774,6 +34899,84 @@ pub mod types {
     }
 
     impl<'de> ::serde::Deserialize<'de> for RepositoryOperationLeaseOwner {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+
+    ///`RepositoryOperationPreferredSlotId`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RepositoryOperation_preferred_slot_id",
+    ///  "type": "string",
+    ///  "pattern": "^s[0-9]{2,4}$"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct RepositoryOperationPreferredSlotId(::std::string::String);
+    impl ::std::ops::Deref for RepositoryOperationPreferredSlotId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+
+    impl ::std::convert::From<RepositoryOperationPreferredSlotId> for ::std::string::String {
+        fn from(value: RepositoryOperationPreferredSlotId) -> Self {
+            value.0
+        }
+    }
+
+    impl ::std::str::FromStr for RepositoryOperationPreferredSlotId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^s[0-9]{2,4}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^s[0-9]{2,4}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for RepositoryOperationPreferredSlotId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for RepositoryOperationPreferredSlotId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for RepositoryOperationPreferredSlotId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl<'de> ::serde::Deserialize<'de> for RepositoryOperationPreferredSlotId {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -34896,9 +36099,9 @@ pub mod types {
     ///
     ///A single glance signal next to the verdict: LIGHT changes can be
     /// skimmed, HEAVY ones deserve a careful pass. Derived from diff size
-    /// (files + lines) in `domain/review_effort.py`, NOT the AI quality `score`
-    /// — a small change can be low-quality and a huge one clean, so effort and
-    /// score are orthogonal axes.
+    /// (files + lines) in `domain/review_effort.py`, NOT the AI quality
+    /// `score` — a small change can be low-quality and a huge one clean, so
+    /// effort and score are orthogonal axes.
     ///
     ///Absent (NULL on the detail) when no diff-stats were ever recorded, so
     /// the badge stays hidden rather than mislabelling an unmeasured MR as
@@ -35592,13 +36795,14 @@ pub mod types {
     /// FE renders only the kinds each stream can emit). FIXED and DISMISSED
     ///(false-positive) are kept distinct — folding dismissed into fixed would
     ///report a false-positive dismissal as a real fix in the run badge and
-    /// stats. NEEDS_VERIFICATION is its OWN kind — never ADDED (which reads as
-    /// a confirmed finding in the "N discovered" count) and never MODIFIED
-    /// (which would hide the unconfirmed lead) — so a lead Oliver parked for
-    /// human reconfirm surfaces truthfully. Surface items only ever appear
-    /// (added) or change provenance/properties (modified) — there is no
-    /// stale/removed transition, because a black-box probe can never prove an
-    /// endpoint is gone (freshness lives in `last_seen_run`).
+    /// stats. NEEDS_VERIFICATION is its OWN kind — never ADDED (which reads
+    /// as a confirmed finding in the "N discovered" count) and never
+    /// MODIFIED (which would hide the unconfirmed lead) — so a lead Oliver
+    /// parked for human reconfirm surfaces truthfully. Surface items only
+    /// ever appear (added) or change provenance/properties (modified) —
+    /// there is no stale/removed transition, because a black-box probe can
+    /// never prove an endpoint is gone (freshness
+    /// lives in `last_seen_run`).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -35706,11 +36910,11 @@ pub mod types {
     ///The machine where the run executes.
     ///
     ///``cloud`` — the worker + OpenSandbox pipeline
-    /// (``run_pentest_scan_task``). ``local`` — the developer's Mac through a
-    /// bound ``cloudthinker agent`` session; the backend never enqueues a scan
-    /// task for a local row, and the local session settles it through the same
-    /// ``finalize_run`` CAS. Exactly one host is live per run; there is no
-    /// failover between them.
+    /// (``run_pentest_scan_task``). ``local`` — the developer's Mac through
+    /// a bound ``cloudthinker agent`` session; the backend never enqueues a
+    /// scan task for a local row, and the local session settles it through
+    /// the same ``finalize_run`` CAS. Exactly one host is live per run;
+    /// there is no failover between them.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -35934,9 +37138,10 @@ pub mod types {
     ///  "properties": {
     ///    "credit_limit": {
     ///      "title": "Credit Limit",
-    ///      "description": "Optional soft credit limit for a manual cloud Deep
-    /// dive or Fortress run. Testing stops at the first pass checkpoint at or
-    /// above 90% of it; reporting can exceed it.",
+    ///      "description": "Optional soft credit limit for a cloud Deep dive or
+    /// Fortress run. Testing stops at the first pass checkpoint at or above 90%
+    /// of it; reporting can exceed it. Omit to use the mode default; pass null
+    /// for no limit.",
     ///      "type": [
     ///        "integer",
     ///        "null"
@@ -35960,6 +37165,9 @@ pub mod types {
     ///    "mode": {
     ///      "$ref": "#/components/schemas/Mode"
     ///    },
+    ///    "pentest_mode": {
+    ///      "$ref": "#/components/schemas/PentestMode"
+    ///    },
     ///    "run_directives": {
     ///      "title": "RunLaunchRequest_run_directives",
     ///      "type": [
@@ -35970,6 +37178,9 @@ pub mod types {
     ///    },
     ///    "run_scope": {
     ///      "$ref": "#/components/schemas/ScopeSpec"
+    ///    },
+    ///    "safety_level": {
+    ///      "$ref": "#/components/schemas/SafetyLevel"
     ///    },
     ///    "scan_mode": {
     ///      "$ref": "#/components/schemas/ScanMode"
@@ -35992,9 +37203,10 @@ pub mod types {
     /// </details>
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     pub struct RunLaunchRequest {
-        ///Optional soft credit limit for a manual cloud Deep dive or Fortress
-        /// run. Testing stops at the first pass checkpoint at or above 90% of
-        /// it; reporting can exceed it.
+        ///Optional soft credit limit for a cloud Deep dive or Fortress run.
+        /// Testing stops at the first pass checkpoint at or above 90% of it;
+        /// reporting can exceed it. Omit to use the mode default; pass null for
+        /// no limit.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub credit_limit: ::std::option::Option<::std::num::NonZeroU64>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -36006,9 +37218,13 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub mode: ::std::option::Option<Mode>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub pentest_mode: ::std::option::Option<PentestMode>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub run_directives: ::std::option::Option<RunLaunchRequestRunDirectives>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub run_scope: ::std::option::Option<ScopeSpec>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub safety_level: ::std::option::Option<SafetyLevel>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub scan_mode: ::std::option::Option<ScanMode>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -36029,8 +37245,10 @@ pub mod types {
                 intensity: Default::default(),
                 jev_enabled: Default::default(),
                 mode: Default::default(),
+                pentest_mode: Default::default(),
                 run_directives: Default::default(),
                 run_scope: Default::default(),
+                safety_level: Default::default(),
                 scan_mode: Default::default(),
                 selection: Default::default(),
                 stop_rule: Default::default(),
@@ -36319,6 +37537,9 @@ pub mod types {
     ///    "mode": {
     ///      "$ref": "#/components/schemas/Mode"
     ///    },
+    ///    "pentest_mode": {
+    ///      "$ref": "#/components/schemas/PentestMode"
+    ///    },
     ///    "report_preferences": {
     ///      "$ref": "#/components/schemas/CyberReportPreferences"
     ///    },
@@ -36357,6 +37578,9 @@ pub mod types {
     ///    },
     ///    "run_scope": {
     ///      "$ref": "#/components/schemas/ScopeSpec"
+    ///    },
+    ///    "safety_level": {
+    ///      "$ref": "#/components/schemas/SafetyLevel"
     ///    },
     ///    "scan_mode": {
     ///      "$ref": "#/components/schemas/ScanMode"
@@ -36471,6 +37695,8 @@ pub mod types {
         pub jev_enabled: bool,
         pub mode: Mode,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub pentest_mode: ::std::option::Option<PentestMode>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub report_preferences: ::std::option::Option<CyberReportPreferences>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub report_revision_conversation_id: ::std::option::Option<::uuid::Uuid>,
@@ -36483,6 +37709,8 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub run_in_flight: ::std::option::Option<bool>,
         pub run_scope: ScopeSpec,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub safety_level: ::std::option::Option<SafetyLevel>,
         pub scan_mode: ScanMode,
         pub selection: SavedSelection,
         pub started_at: ::chrono::DateTime<::chrono::offset::Utc>,
@@ -36501,27 +37729,13 @@ pub mod types {
         pub team_pass_limit: ::std::option::Option<TeamPassLimit>,
     }
 
-    ///Pentest run lifecycle result: running | success | failed | cancelled.
-    ///
-    ///Lifecycle only — NOT a verdict. A finished run is SUCCESS whether or not
-    /// it found vulnerabilities; the "found something" signal lives in the
-    /// run's finding counts (FE colors the count), never a distinct result
-    /// value. FAILED means the run could not complete honestly (sync failure,
-    /// missing owner, unexpected error) — its findings may be unwritten, so it
-    /// must not read SUCCESS.
+    ///`RunResult`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "RunResult",
-    ///  "description": "Pentest run lifecycle result: running | success |
-    /// failed | cancelled.\n\nLifecycle only — NOT a verdict. A finished run is
-    /// SUCCESS whether or not it\nfound vulnerabilities; the \"found
-    /// something\" signal lives in the run's\nfinding counts (FE colors the
-    /// count), never a distinct result value. FAILED\nmeans the run could not
-    /// complete honestly (sync failure, missing owner,\nunexpected error) — its
-    /// findings may be unwritten, so it must not read SUCCESS.",
     ///  "type": "string",
     ///  "enum": [
     ///    "running",
@@ -36916,6 +38130,90 @@ pub mod types {
         }
     }
 
+    ///`SafetyLevel`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "SafetyLevel",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "safe",
+    ///    "aggressive",
+    ///    "full"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SafetyLevel {
+        #[serde(rename = "safe")]
+        Safe,
+        #[serde(rename = "aggressive")]
+        Aggressive,
+        #[serde(rename = "full")]
+        Full,
+    }
+
+    impl ::std::fmt::Display for SafetyLevel {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Safe => f.write_str("safe"),
+                Self::Aggressive => f.write_str("aggressive"),
+                Self::Full => f.write_str("full"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for SafetyLevel {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "safe" => Ok(Self::Safe),
+                "aggressive" => Ok(Self::Aggressive),
+                "full" => Ok(Self::Full),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for SafetyLevel {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for SafetyLevel {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for SafetyLevel {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
     ///`SavedConnectionSection`
     ///
     /// <details><summary>JSON schema</summary>
@@ -37198,26 +38496,27 @@ pub mod types {
     ///Per-run change-focus policy: incremental|full.
     ///
     ///incremental — focus on the git diff between the prior SUCCESSFUL run's
-    /// HEAD              and this run's HEAD (the historic always-on white-box
-    ///              behaviour). `_derive_diff_focus` keeps each repo's
-    /// `base_ref`              so the agent diffs `base...head`.
+    /// HEAD              and this run's HEAD (the historic always-on
+    /// white-box              behaviour). `_derive_diff_focus` keeps each
+    /// repo's `base_ref`              so the agent diffs `base...head`.
     ///full        — a deep sweep: `_derive_diff_focus` FORCES `base_ref=""` on
     ///              every target so no diff is rendered and the whole worktree
-    /// is              scanned. The cursor `head_ref` is still recorded so the
-    /// NEXT              incremental run has a base to diff from.
+    /// is              scanned. The cursor `head_ref` is still recorded so
+    /// the NEXT              incremental run has a base to diff from.
     ///
     ///DEFAULT for both manual and scheduled runs is INCREMENTAL (the use case,
-    /// not the column, is the source of that default). MOOT for gray/black-box
-    /// runs: they clone no worktree, so there is nothing to diff and scan_mode
-    /// is inert.
+    /// not the column, is the source of that default). MOOT for
+    /// gray/black-box runs: they clone no worktree, so there is nothing to
+    /// diff and scan_mode is inert.
     ///
     ///INVARIANT (first run): on an App with NO prior SUCCESS run,
     ///`launch_run_with_outcome` COERCES this column to FULL regardless of what
-    /// the caller asked for — interactive or scheduled. INCREMENTAL means "diff
-    /// since the last successful run"; with no prior success there is no base,
-    /// so the value would lie to both the user and the agent. A schedule's
-    /// frozen INCREMENTAL is therefore honoured only from its first
-    /// post-success fire onward; the schedule row itself is never rewritten.
+    /// the caller asked for — interactive or scheduled. INCREMENTAL means
+    /// "diff since the last successful run"; with no prior success there is
+    /// no base, so the value would lie to both the user and the agent. A
+    /// schedule's frozen INCREMENTAL is therefore honoured only from its
+    /// first post-success fire onward; the schedule row itself is never
+    /// rewritten.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -38104,8 +39403,8 @@ pub mod types {
     ///Five-value ladder ordered from most to least urgent. Used by Pulse
     /// signals, Incidents, notifications, analytics, and the frontend.
     /// Collectors without ground-truth severity (for example, external
-    /// messaging channels) emit ``None`` and let the LLM classifier populate
-    /// this field asynchronously.
+    /// messaging channels) emit ``None`` and let the LLM classifier
+    /// populate this field asynchronously.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -38816,13 +40115,14 @@ pub mod types {
     ///
     ///Drives how the detail page tints the finding's lines: a newly-added file
     ///reads as green (its lines are additions, matching the provider's own
-    /// diff), a modified file reads as a red "current" line the fix replaces.
-    /// Stored as its string value in a VARCHAR column, never a native Postgres
-    /// enum, so UPPER()/LOWER() and enum-type migrations (DB-02) never enter
-    /// the picture.
+    /// diff), a modified file reads as a red "current" line the fix
+    /// replaces. Stored as its string value in a VARCHAR column, never a
+    /// native Postgres enum, so UPPER()/LOWER() and enum-type migrations
+    /// (DB-02) never enter the picture.
     ///
     ///Absent (NULL) when the file's status could not be determined at review
-    /// time, or for a `posting_range` finding that has no snapshot row at all.
+    /// time, or for a `posting_range` finding that has no snapshot row at
+    /// all.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -39179,8 +40479,8 @@ pub mod types {
     ///Response shape for GET /appsec/apps/{app_id}/surface.
     ///
     ///`data`/`meta` describe the current page of ACTIVE surface items;
-    /// `counts` carries the full per-asset-type active totals (independent of
-    /// pagination) so the summary chips stay accurate across pages.
+    /// `counts` carries the full per-asset-type active totals (independent
+    /// of pagination) so the summary chips stay accurate across pages.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -39398,6 +40698,7 @@ pub mod types {
     ///  "type": "string",
     ///  "enum": [
     ///    "locator",
+    ///    "asset_type",
     ///    "created_at",
     ///    "open_issues",
     ///    "status",
@@ -39421,6 +40722,8 @@ pub mod types {
     pub enum SurfaceSort {
         #[serde(rename = "locator")]
         Locator,
+        #[serde(rename = "asset_type")]
+        AssetType,
         #[serde(rename = "created_at")]
         CreatedAt,
         #[serde(rename = "open_issues")]
@@ -39435,6 +40738,7 @@ pub mod types {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             match *self {
                 Self::Locator => f.write_str("locator"),
+                Self::AssetType => f.write_str("asset_type"),
                 Self::CreatedAt => f.write_str("created_at"),
                 Self::OpenIssues => f.write_str("open_issues"),
                 Self::Status => f.write_str("status"),
@@ -39448,6 +40752,7 @@ pub mod types {
         fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
             match value {
                 "locator" => Ok(Self::Locator),
+                "asset_type" => Ok(Self::AssetType),
                 "created_at" => Ok(Self::CreatedAt),
                 "open_issues" => Ok(Self::OpenIssues),
                 "status" => Ok(Self::Status),
@@ -41153,20 +42458,20 @@ pub mod types {
     ///How well the MR satisfies its linked ticket's acceptance criteria.
     ///
     ///Only meaningful when the review found a linked Jira/Linear ticket and
-    /// read its acceptance criteria (the reviewer already fetches these via the
-    ///reviewing-jira / reviewing-linear skill). Absent (NULL) when no ticket
-    /// was linked — the detail's compliance card then hides rather than
-    /// claiming coverage it never assessed.
+    /// read its acceptance criteria (the reviewer already fetches these via
+    /// the reviewing-jira / reviewing-linear skill). Absent (NULL) when no
+    /// ticket was linked — the detail's compliance card then hides rather
+    /// than claiming coverage it never assessed.
     ///
     ///Stored as its string value in a VARCHAR column, never a native Postgres
     ///enum, so UPPER()/LOWER() and enum-type migrations (DB-02) never enter
     /// the picture — same treatment as the sibling SnapshotFileChangeType.
-    /// Lives here (data/models) rather than in api/schemas so the column can be
-    /// typed with it and the write path stops passing bare strings; api/schemas
-    /// re-exports it for the response model. The agent-facing tool declares the
-    /// same value set as an inline Literal (the repo prefers inline Literals in
-    /// model-visible schemas over $ref/$defs); a parity test pins the two
-    /// equal.
+    /// Lives here (data/models) rather than in api/schemas so the column
+    /// can be typed with it and the write path stops passing bare strings;
+    /// api/schemas re-exports it for the response model. The agent-facing
+    /// tool declares the same value set as an inline Literal (the repo
+    /// prefers inline Literals in model-visible schemas over $ref/$defs); a
+    /// parity test pins the two equal.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -41680,17 +42985,18 @@ pub mod types {
     ///
     ///Answers "is a person working this?", which `FindingStatus` cannot: a
     /// finding is equally CONFIRMED whether nobody has looked at it or an
-    /// engineer has been fixing it all week. The two axes compose into the UI's
-    /// triage rail (open+NONE = "needs triage", open+IN_PROGRESS,
-    /// open+AWAITING_RETEST, resolved = "verified fixed"). A human reconfirming
-    /// a NEEDS_VERIFICATION lead reuses AWAITING_RETEST — it flags the finding
-    /// for the next scan, no new TriageState value is minted for it.
+    /// engineer has been fixing it all week. The two axes compose into the
+    /// UI's triage rail (open+NONE = "needs triage", open+IN_PROGRESS,
+    /// open+AWAITING_RETEST, resolved = "verified fixed"). A human
+    /// reconfirming a NEEDS_VERIFICATION lead reuses AWAITING_RETEST — it
+    /// flags the finding for the next scan, no new TriageState value is
+    /// minted for it.
     ///
     ///Ownership is strictly split: the agent owns `status` (mirrored from the
     ///app-memory folder at sync()), a human owns this. A human value can never
-    /// sit in `status` — sync() rewrites that column from the tree every run
-    /// and would destroy it. AWAITING_RETEST is a LABEL, not a trigger: it
-    /// flags the finding for the next scan, it does not launch one.
+    /// sit in `status` — sync() rewrites that column from the tree every
+    /// run and would destroy it. AWAITING_RETEST is a LABEL, not a trigger:
+    /// it flags the finding for the next scan, it does not launch one.
     ///
     ///Cleared to NONE by sync() when the agent resolves the finding — the
     /// question this was tracking is settled.
@@ -44425,1461 +45731,6 @@ impl Client {
         }
     }
 
-    ///List Apps
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/apps/`
-    pub async fn appsec_list_apps<'a>(
-        &'a self,
-        app_status: Option<types::AppStatus>,
-        archived: Option<bool>,
-        order: Option<types::SortOrder>,
-        page: Option<::std::num::NonZeroU64>,
-        roster_sort: Option<types::RosterSort>,
-        running_first: Option<bool>,
-        search: Option<&'a types::Search>,
-        sort: Option<types::AppListSort>,
-        take: Option<::std::num::NonZeroU64>,
-        target_type: Option<types::TargetType>,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::AppListResponse>, Error<()>> {
-        let url = format!("{}/api/v1/appsec/apps/", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "app_status",
-                &app_status,
-            ))
-            .query(&progenitor_client::QueryParam::new("archived", &archived))
-            .query(&progenitor_client::QueryParam::new("order", &order))
-            .query(&progenitor_client::QueryParam::new("page", &page))
-            .query(&progenitor_client::QueryParam::new(
-                "roster_sort",
-                &roster_sort,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "running_first",
-                &running_first,
-            ))
-            .query(&progenitor_client::QueryParam::new("search", &search))
-            .query(&progenitor_client::QueryParam::new("sort", &sort))
-            .query(&progenitor_client::QueryParam::new("take", &take))
-            .query(&progenitor_client::QueryParam::new(
-                "target_type",
-                &target_type,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_list_apps",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Create App
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/apps/`
-    pub async fn appsec_create_app<'a>(
-        &'a self,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::AppCreate,
-    ) -> Result<ResponseValue<types::AppPublic>, Error<()>> {
-        let url = format!("{}/api/v1/appsec/apps/", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_create_app",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Get App
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/apps/{app_id}`
-    pub async fn appsec_get_app<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::AppPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_get_app",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Archive App
-    ///
-    ///Sends a `DELETE` request to `/api/v1/appsec/apps/{app_id}`
-    pub async fn appsec_archive_app<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<()>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_archive_app",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            204u16 => Ok(ResponseValue::empty(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Update App
-    ///
-    ///Sends a `PATCH` request to `/api/v1/appsec/apps/{app_id}`
-    pub async fn appsec_update_app<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::AppUpdate,
-    ) -> Result<ResponseValue<types::AppPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .patch(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_update_app",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///List Context
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/apps/{app_id}/context`
-    pub async fn appsec_list_context<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::ContextSourceListResponse>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/context",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_list_context",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Get Context Content Url
-    ///
-    ///Sends a `GET` request to
-    /// `/api/v1/appsec/apps/{app_id}/context/{source_id}/content-url`
-    pub async fn appsec_get_context_content_url<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        source_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::ContextSourceContentUrl>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/context/{}/content-url",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-            encode_path(&source_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_get_context_content_url",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Get Domain Verification
-    ///
-    ///Sends a `GET` request to
-    /// `/api/v1/appsec/apps/{app_id}/domain-verification`
-    pub async fn appsec_get_domain_verification<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::AppDomainVerificationPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/domain-verification",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_get_domain_verification",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///List Findings
-    ///
-    ///One filtered page of an App's findings.
-    ///
-    ///`status` is repeatable (`?status=confirmed&status=needs_verification`).
-    /// The table sends one value; the triage board's `In progress` and
-    /// `Awaiting retest` columns send two, because a human may work a parked
-    /// lead on the triage axis while its agent-owned `status` stays
-    /// `needs_verification`.
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/apps/{app_id}/findings`
-    pub async fn appsec_list_findings<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        change: Option<types::RunChangeGroup>,
-        owasp: Option<&'a types::Owasp>,
-        page: Option<::std::num::NonZeroU64>,
-        run_id: Option<&'a ::uuid::Uuid>,
-        search: Option<&'a types::Search>,
-        severity: Option<types::Severity>,
-        sort: Option<types::FindingSort>,
-        sort_dir: Option<types::SortOrder>,
-        status: Option<&'a ::std::vec::Vec<types::FindingStatus>>,
-        tab: Option<types::FindingTab>,
-        take: Option<::std::num::NonZeroU64>,
-        triage_state: Option<types::TriageState>,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::CyberFindingListResponse>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/findings",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new("change", &change))
-            .query(&progenitor_client::QueryParam::new("owasp", &owasp))
-            .query(&progenitor_client::QueryParam::new("page", &page))
-            .query(&progenitor_client::QueryParam::new("run_id", &run_id))
-            .query(&progenitor_client::QueryParam::new("search", &search))
-            .query(&progenitor_client::QueryParam::new("severity", &severity))
-            .query(&progenitor_client::QueryParam::new("sort", &sort))
-            .query(&progenitor_client::QueryParam::new("sort_dir", &sort_dir))
-            .query(&progenitor_client::QueryParam::new("status", &status))
-            .query(&progenitor_client::QueryParam::new("tab", &tab))
-            .query(&progenitor_client::QueryParam::new("take", &take))
-            .query(&progenitor_client::QueryParam::new(
-                "triage_state",
-                &triage_state,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_list_findings",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Export Findings Pdf
-    ///
-    ///Export matching findings, or an exact selected subset, as one PDF.
-    ///
-    ///Deliberately takes no `page`/`take`: the export covers the whole
-    /// filtered set, not the page the client happens to have loaded. Board view
-    /// omits `status` (each board column IS a status set), which reads here as
-    /// "all".
-    ///
-    ///`status` is repeatable, matching the list endpoint exactly. The table
-    /// sends the one status it is filtered by; keeping the two endpoints on the
-    /// same shape is what lets the workspace hand its list filters straight to
-    /// the export without translating them.
-    ///
-    ///Optional finding_ids intersect those filters before paging. Every
-    /// selected ID must belong to this App and match the filters, or the export
-    /// is refused.
-    ///
-    ///Sends a `POST` request to
-    /// `/api/v1/appsec/apps/{app_id}/findings/export-pdf`
-    pub async fn appsec_export_findings_pdf<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        finding_ids: Option<&'a ::std::vec::Vec<::uuid::Uuid>>,
-        owasp: Option<&'a types::Owasp>,
-        search: Option<&'a types::Search>,
-        severity: Option<types::Severity>,
-        sort: Option<types::FindingSort>,
-        sort_dir: Option<types::SortOrder>,
-        status: Option<&'a ::std::vec::Vec<types::FindingStatus>>,
-        triage_state: Option<types::TriageState>,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::FilePdfDownloadResponse>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/findings/export-pdf",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "finding_ids",
-                &finding_ids,
-            ))
-            .query(&progenitor_client::QueryParam::new("owasp", &owasp))
-            .query(&progenitor_client::QueryParam::new("search", &search))
-            .query(&progenitor_client::QueryParam::new("severity", &severity))
-            .query(&progenitor_client::QueryParam::new("sort", &sort))
-            .query(&progenitor_client::QueryParam::new("sort_dir", &sort_dir))
-            .query(&progenitor_client::QueryParam::new("status", &status))
-            .query(&progenitor_client::QueryParam::new(
-                "triage_state",
-                &triage_state,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_export_findings_pdf",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///List Runs
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/apps/{app_id}/runs`
-    pub async fn appsec_list_runs<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        page: Option<::std::num::NonZeroU64>,
-        take: Option<::std::num::NonZeroU64>,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::RunHistoryPagePublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/runs",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new("page", &page))
-            .query(&progenitor_client::QueryParam::new("take", &take))
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_list_runs",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Launch Run
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/apps/{app_id}/runs`
-    pub async fn appsec_launch_run<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::RunLaunchRequest,
-    ) -> Result<ResponseValue<types::RunPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/runs",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_launch_run",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///List Surface
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/apps/{app_id}/surface`
-    pub async fn appsec_list_surface<'a>(
-        &'a self,
-        app_id: &'a ::uuid::Uuid,
-        asset_type: Option<&'a types::AssetType>,
-        change: Option<types::RunChangeGroup>,
-        include_options: Option<bool>,
-        page: Option<::std::num::NonZeroU64>,
-        run_id: Option<&'a ::uuid::Uuid>,
-        search: Option<&'a types::Search>,
-        sort: Option<types::SurfaceSort>,
-        sort_dir: Option<types::SortOrder>,
-        source: Option<types::SurfaceSource>,
-        surface_status: Option<types::SurfaceStatus>,
-        take: Option<::std::num::NonZeroU64>,
-        undocumented: Option<bool>,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::SurfaceItemListResponse>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/apps/{}/surface",
-            self.baseurl,
-            encode_path(&app_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "asset_type",
-                &asset_type,
-            ))
-            .query(&progenitor_client::QueryParam::new("change", &change))
-            .query(&progenitor_client::QueryParam::new(
-                "include_options",
-                &include_options,
-            ))
-            .query(&progenitor_client::QueryParam::new("page", &page))
-            .query(&progenitor_client::QueryParam::new("run_id", &run_id))
-            .query(&progenitor_client::QueryParam::new("search", &search))
-            .query(&progenitor_client::QueryParam::new("sort", &sort))
-            .query(&progenitor_client::QueryParam::new("sort_dir", &sort_dir))
-            .query(&progenitor_client::QueryParam::new("source", &source))
-            .query(&progenitor_client::QueryParam::new(
-                "surface_status",
-                &surface_status,
-            ))
-            .query(&progenitor_client::QueryParam::new("take", &take))
-            .query(&progenitor_client::QueryParam::new(
-                "undocumented",
-                &undocumented,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_list_surface",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///List Domains
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/domains`
-    pub async fn appsec_list_domains<'a>(
-        &'a self,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::CyberDomainListResponse>, Error<()>> {
-        let url = format!("{}/api/v1/appsec/domains", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_list_domains",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Create Domain
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/domains`
-    pub async fn appsec_create_domain<'a>(
-        &'a self,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::CyberDomainCreate,
-    ) -> Result<ResponseValue<types::CyberDomainPublic>, Error<()>> {
-        let url = format!("{}/api/v1/appsec/domains", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_create_domain",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Check Domain
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/domains/{domain_id}/check`
-    pub async fn appsec_check_domain<'a>(
-        &'a self,
-        domain_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::CyberDomainPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/domains/{}/check",
-            self.baseurl,
-            encode_path(&domain_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_check_domain",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Get Finding
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/findings/{finding_id}`
-    pub async fn appsec_get_finding<'a>(
-        &'a self,
-        finding_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::FindingPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/findings/{}",
-            self.baseurl,
-            encode_path(&finding_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_get_finding",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Download Finding Pdf
-    ///
-    ///Sends a `POST` request to
-    /// `/api/v1/appsec/findings/{finding_id}/download-pdf`
-    pub async fn appsec_download_finding_pdf<'a>(
-        &'a self,
-        finding_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::FilePdfDownloadResponse>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/findings/{}/download-pdf",
-            self.baseurl,
-            encode_path(&finding_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_download_finding_pdf",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Get Run
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/runs/{run_id}`
-    pub async fn appsec_get_run<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::RunPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_get_run",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Bind Local Run
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/runs/{run_id}/bind`
-    pub async fn appsec_bind_local_run<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::RunBindRequest,
-    ) -> Result<ResponseValue<types::LocalRunBriefPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/bind",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_bind_local_run",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Cancel Run
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/runs/{run_id}/cancel`
-    pub async fn appsec_cancel_run<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::RunPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/cancel",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_cancel_run",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Checkpoint Local Run Api
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/runs/{run_id}/checkpoint`
-    pub async fn appsec_checkpoint_local_run_api<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::LocalCheckpointRequest,
-    ) -> Result<ResponseValue<types::LocalCheckpointResult>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/checkpoint",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_checkpoint_local_run_api",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Get Run Coverage
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/runs/{run_id}/coverage`
-    pub async fn appsec_get_run_coverage<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::CoverageReportPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/coverage",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_get_run_coverage",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Submit Local Evidence
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/runs/{run_id}/evidence`
-    pub async fn appsec_submit_local_evidence<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::EvidenceSubmitRequest,
-    ) -> Result<ResponseValue<types::EvidenceReceiptPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/evidence",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_submit_local_evidence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Partition Work Plan
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/runs/{run_id}/partition`
-    pub async fn appsec_partition_work_plan<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::PartitionRequest,
-    ) -> Result<ResponseValue<types::PartitionPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/partition",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_partition_work_plan",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Issue Work Plan
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/runs/{run_id}/plan`
-    pub async fn appsec_issue_work_plan<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::WorkPlanPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/plan",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_issue_work_plan",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Ingest Observations
-    ///
-    ///Sends a `POST` request to
-    /// `/api/v1/appsec/runs/{run_id}/plan/{plan_id}/observations`
-    pub async fn appsec_ingest_observations<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        plan_id: &'a str,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::ObservationsIngestRequest,
-    ) -> Result<ResponseValue<types::CoverageReportPublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/plan/{}/observations",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-            encode_path(&plan_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_ingest_observations",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Settle Local Run
-    ///
-    ///Sends a `POST` request to `/api/v1/appsec/runs/{run_id}/settle`
-    pub async fn appsec_settle_local_run<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-        body: &'a types::SettleLocalRunRequest,
-    ) -> Result<ResponseValue<types::SettleLocalRunResult>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/settle",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_settle_local_run",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
-    ///Get Run Surface
-    ///
-    ///Sends a `GET` request to `/api/v1/appsec/runs/{run_id}/surface`
-    pub async fn appsec_get_run_surface<'a>(
-        &'a self,
-        run_id: &'a ::uuid::Uuid,
-        workspace_id: Option<&'a ::serde_json::Value>,
-    ) -> Result<ResponseValue<types::SurfacePublic>, Error<()>> {
-        let url = format!(
-            "{}/api/v1/appsec/runs/{}/surface",
-            self.baseurl,
-            encode_path(&run_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "workspace_id",
-                &workspace_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "appsec_get_run_surface",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-
     ///Get Builtin Connections
     ///
     ///Get all available builtin connections.
@@ -46314,7 +46165,8 @@ impl Client {
     ///
     ///Declared BEFORE /merge-requests/{merge_request_id} - FastAPI matches
     /// path segments in registration order, so a route below that one would
-    /// swallow "lookup" as a UUID path param and 422 instead of matching here.
+    /// swallow "lookup" as a UUID path param and 422 instead of matching
+    /// here.
     ///
     ///Sends a `GET` request to `/api/v1/code-review/merge-requests/lookup`
     ///
@@ -46466,6 +46318,1461 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "code_review_check_loupe_target",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///List Apps
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/apps/`
+    pub async fn cyber_list_apps<'a>(
+        &'a self,
+        app_status: Option<types::AppStatus>,
+        archived: Option<bool>,
+        order: Option<types::SortOrder>,
+        page: Option<::std::num::NonZeroU64>,
+        roster_sort: Option<types::RosterSort>,
+        running_first: Option<bool>,
+        search: Option<&'a types::Search>,
+        sort: Option<types::AppListSort>,
+        take: Option<::std::num::NonZeroU64>,
+        target_type: Option<types::TargetType>,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::AppListResponse>, Error<()>> {
+        let url = format!("{}/api/v1/cyber/apps/", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "app_status",
+                &app_status,
+            ))
+            .query(&progenitor_client::QueryParam::new("archived", &archived))
+            .query(&progenitor_client::QueryParam::new("order", &order))
+            .query(&progenitor_client::QueryParam::new("page", &page))
+            .query(&progenitor_client::QueryParam::new(
+                "roster_sort",
+                &roster_sort,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "running_first",
+                &running_first,
+            ))
+            .query(&progenitor_client::QueryParam::new("search", &search))
+            .query(&progenitor_client::QueryParam::new("sort", &sort))
+            .query(&progenitor_client::QueryParam::new("take", &take))
+            .query(&progenitor_client::QueryParam::new(
+                "target_type",
+                &target_type,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_list_apps",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Create App
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/apps/`
+    pub async fn cyber_create_app<'a>(
+        &'a self,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::AppCreate,
+    ) -> Result<ResponseValue<types::AppPublic>, Error<()>> {
+        let url = format!("{}/api/v1/cyber/apps/", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_create_app",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Get App
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/apps/{app_id}`
+    pub async fn cyber_get_app<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::AppPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_get_app",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Archive App
+    ///
+    ///Sends a `DELETE` request to `/api/v1/cyber/apps/{app_id}`
+    pub async fn cyber_archive_app<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<()>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_archive_app",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            204u16 => Ok(ResponseValue::empty(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Update App
+    ///
+    ///Sends a `PATCH` request to `/api/v1/cyber/apps/{app_id}`
+    pub async fn cyber_update_app<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::AppUpdate,
+    ) -> Result<ResponseValue<types::AppPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .patch(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_update_app",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///List Context
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/apps/{app_id}/context`
+    pub async fn cyber_list_context<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::ContextSourceListResponse>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/context",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_list_context",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Get Context Content Url
+    ///
+    ///Sends a `GET` request to
+    /// `/api/v1/cyber/apps/{app_id}/context/{source_id}/content-url`
+    pub async fn cyber_get_context_content_url<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        source_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::ContextSourceContentUrl>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/context/{}/content-url",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+            encode_path(&source_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_get_context_content_url",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Get Domain Verification
+    ///
+    ///Sends a `GET` request to
+    /// `/api/v1/cyber/apps/{app_id}/domain-verification`
+    pub async fn cyber_get_domain_verification<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::AppDomainVerificationPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/domain-verification",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_get_domain_verification",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///List Findings
+    ///
+    ///One filtered page of an App's findings.
+    ///
+    ///`status` is repeatable (`?status=confirmed&status=needs_verification`).
+    /// The table sends one value; the triage board's `In progress` and
+    /// `Awaiting retest` columns send two, because a human may work a
+    /// parked lead on the triage axis while its agent-owned `status` stays
+    /// `needs_verification`.
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/apps/{app_id}/findings`
+    pub async fn cyber_list_findings<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        change: Option<types::RunChangeGroup>,
+        owasp: Option<&'a types::Owasp>,
+        page: Option<::std::num::NonZeroU64>,
+        run_id: Option<&'a ::uuid::Uuid>,
+        search: Option<&'a types::Search>,
+        severity: Option<types::Severity>,
+        sort: Option<types::FindingSort>,
+        sort_dir: Option<types::SortOrder>,
+        status: Option<&'a ::std::vec::Vec<types::FindingStatus>>,
+        tab: Option<types::FindingTab>,
+        take: Option<::std::num::NonZeroU64>,
+        triage_state: Option<types::TriageState>,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::CyberFindingListResponse>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/findings",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new("change", &change))
+            .query(&progenitor_client::QueryParam::new("owasp", &owasp))
+            .query(&progenitor_client::QueryParam::new("page", &page))
+            .query(&progenitor_client::QueryParam::new("run_id", &run_id))
+            .query(&progenitor_client::QueryParam::new("search", &search))
+            .query(&progenitor_client::QueryParam::new("severity", &severity))
+            .query(&progenitor_client::QueryParam::new("sort", &sort))
+            .query(&progenitor_client::QueryParam::new("sort_dir", &sort_dir))
+            .query(&progenitor_client::QueryParam::new("status", &status))
+            .query(&progenitor_client::QueryParam::new("tab", &tab))
+            .query(&progenitor_client::QueryParam::new("take", &take))
+            .query(&progenitor_client::QueryParam::new(
+                "triage_state",
+                &triage_state,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_list_findings",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Export Findings Pdf
+    ///
+    ///Export matching findings, or an exact selected subset, as one PDF.
+    ///
+    ///Deliberately takes no `page`/`take`: the export covers the whole
+    /// filtered set, not the page the client happens to have loaded. Board
+    /// view omits `status` (each board column IS a status set), which reads
+    /// here as "all".
+    ///
+    ///`status` is repeatable, matching the list endpoint exactly. The table
+    /// sends the one status it is filtered by; keeping the two endpoints on
+    /// the same shape is what lets the workspace hand its list filters
+    /// straight to the export without translating them.
+    ///
+    ///Optional finding_ids intersect those filters before paging. Every
+    /// selected ID must belong to this App and match the filters, or the
+    /// export is refused.
+    ///
+    ///Sends a `POST` request to
+    /// `/api/v1/cyber/apps/{app_id}/findings/export-pdf`
+    pub async fn cyber_export_findings_pdf<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        finding_ids: Option<&'a ::std::vec::Vec<::uuid::Uuid>>,
+        owasp: Option<&'a types::Owasp>,
+        search: Option<&'a types::Search>,
+        severity: Option<types::Severity>,
+        sort: Option<types::FindingSort>,
+        sort_dir: Option<types::SortOrder>,
+        status: Option<&'a ::std::vec::Vec<types::FindingStatus>>,
+        triage_state: Option<types::TriageState>,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::FilePdfDownloadResponse>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/findings/export-pdf",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "finding_ids",
+                &finding_ids,
+            ))
+            .query(&progenitor_client::QueryParam::new("owasp", &owasp))
+            .query(&progenitor_client::QueryParam::new("search", &search))
+            .query(&progenitor_client::QueryParam::new("severity", &severity))
+            .query(&progenitor_client::QueryParam::new("sort", &sort))
+            .query(&progenitor_client::QueryParam::new("sort_dir", &sort_dir))
+            .query(&progenitor_client::QueryParam::new("status", &status))
+            .query(&progenitor_client::QueryParam::new(
+                "triage_state",
+                &triage_state,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_export_findings_pdf",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///List Runs
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/apps/{app_id}/runs`
+    pub async fn cyber_list_runs<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        page: Option<::std::num::NonZeroU64>,
+        take: Option<::std::num::NonZeroU64>,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::RunHistoryPagePublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/runs",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new("page", &page))
+            .query(&progenitor_client::QueryParam::new("take", &take))
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_list_runs",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Launch Run
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/apps/{app_id}/runs`
+    pub async fn cyber_launch_run<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::RunLaunchRequest,
+    ) -> Result<ResponseValue<types::RunPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/runs",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_launch_run",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///List Surface
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/apps/{app_id}/surface`
+    pub async fn cyber_list_surface<'a>(
+        &'a self,
+        app_id: &'a ::uuid::Uuid,
+        asset_type: Option<&'a types::AssetType>,
+        change: Option<types::RunChangeGroup>,
+        include_options: Option<bool>,
+        page: Option<::std::num::NonZeroU64>,
+        run_id: Option<&'a ::uuid::Uuid>,
+        search: Option<&'a types::Search>,
+        sort: Option<types::SurfaceSort>,
+        sort_dir: Option<types::SortOrder>,
+        source: Option<types::SurfaceSource>,
+        surface_status: Option<types::SurfaceStatus>,
+        take: Option<::std::num::NonZeroU64>,
+        undocumented: Option<bool>,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::SurfaceItemListResponse>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/apps/{}/surface",
+            self.baseurl,
+            encode_path(&app_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "asset_type",
+                &asset_type,
+            ))
+            .query(&progenitor_client::QueryParam::new("change", &change))
+            .query(&progenitor_client::QueryParam::new(
+                "include_options",
+                &include_options,
+            ))
+            .query(&progenitor_client::QueryParam::new("page", &page))
+            .query(&progenitor_client::QueryParam::new("run_id", &run_id))
+            .query(&progenitor_client::QueryParam::new("search", &search))
+            .query(&progenitor_client::QueryParam::new("sort", &sort))
+            .query(&progenitor_client::QueryParam::new("sort_dir", &sort_dir))
+            .query(&progenitor_client::QueryParam::new("source", &source))
+            .query(&progenitor_client::QueryParam::new(
+                "surface_status",
+                &surface_status,
+            ))
+            .query(&progenitor_client::QueryParam::new("take", &take))
+            .query(&progenitor_client::QueryParam::new(
+                "undocumented",
+                &undocumented,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_list_surface",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///List Domains
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/domains`
+    pub async fn cyber_list_domains<'a>(
+        &'a self,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::CyberDomainListResponse>, Error<()>> {
+        let url = format!("{}/api/v1/cyber/domains", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_list_domains",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Create Domain
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/domains`
+    pub async fn cyber_create_domain<'a>(
+        &'a self,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::CyberDomainCreate,
+    ) -> Result<ResponseValue<types::CyberDomainPublic>, Error<()>> {
+        let url = format!("{}/api/v1/cyber/domains", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_create_domain",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Check Domain
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/domains/{domain_id}/check`
+    pub async fn cyber_check_domain<'a>(
+        &'a self,
+        domain_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::CyberDomainPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/domains/{}/check",
+            self.baseurl,
+            encode_path(&domain_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_check_domain",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Get Finding
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/findings/{finding_id}`
+    pub async fn cyber_get_finding<'a>(
+        &'a self,
+        finding_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::FindingPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/findings/{}",
+            self.baseurl,
+            encode_path(&finding_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_get_finding",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Download Finding Pdf
+    ///
+    ///Sends a `POST` request to
+    /// `/api/v1/cyber/findings/{finding_id}/download-pdf`
+    pub async fn cyber_download_finding_pdf<'a>(
+        &'a self,
+        finding_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::FilePdfDownloadResponse>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/findings/{}/download-pdf",
+            self.baseurl,
+            encode_path(&finding_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_download_finding_pdf",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Get Run
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/runs/{run_id}`
+    pub async fn cyber_get_run<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::RunPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_get_run",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Bind Local Run
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/runs/{run_id}/bind`
+    pub async fn cyber_bind_local_run<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::RunBindRequest,
+    ) -> Result<ResponseValue<types::LocalRunBriefPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/bind",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_bind_local_run",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Cancel Run
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/runs/{run_id}/cancel`
+    pub async fn cyber_cancel_run<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::RunPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/cancel",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_cancel_run",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Checkpoint Local Run Api
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/runs/{run_id}/checkpoint`
+    pub async fn cyber_checkpoint_local_run_api<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::LocalCheckpointRequest,
+    ) -> Result<ResponseValue<types::LocalCheckpointResult>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/checkpoint",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_checkpoint_local_run_api",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Get Run Coverage
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/runs/{run_id}/coverage`
+    pub async fn cyber_get_run_coverage<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::CoverageReportPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/coverage",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_get_run_coverage",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Submit Local Evidence
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/runs/{run_id}/evidence`
+    pub async fn cyber_submit_local_evidence<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::EvidenceSubmitRequest,
+    ) -> Result<ResponseValue<types::EvidenceReceiptPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/evidence",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_submit_local_evidence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Partition Work Plan
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/runs/{run_id}/partition`
+    pub async fn cyber_partition_work_plan<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::PartitionRequest,
+    ) -> Result<ResponseValue<types::PartitionPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/partition",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_partition_work_plan",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Issue Work Plan
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/runs/{run_id}/plan`
+    pub async fn cyber_issue_work_plan<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::WorkPlanPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/plan",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_issue_work_plan",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Ingest Observations
+    ///
+    ///Sends a `POST` request to
+    /// `/api/v1/cyber/runs/{run_id}/plan/{plan_id}/observations`
+    pub async fn cyber_ingest_observations<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        plan_id: &'a str,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::ObservationsIngestRequest,
+    ) -> Result<ResponseValue<types::CoverageReportPublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/plan/{}/observations",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+            encode_path(&plan_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_ingest_observations",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Settle Local Run
+    ///
+    ///Sends a `POST` request to `/api/v1/cyber/runs/{run_id}/settle`
+    pub async fn cyber_settle_local_run<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+        body: &'a types::SettleLocalRunRequest,
+    ) -> Result<ResponseValue<types::SettleLocalRunResult>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/settle",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_settle_local_run",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+
+    ///Get Run Surface
+    ///
+    ///Sends a `GET` request to `/api/v1/cyber/runs/{run_id}/surface`
+    pub async fn cyber_get_run_surface<'a>(
+        &'a self,
+        run_id: &'a ::uuid::Uuid,
+        workspace_id: Option<&'a ::serde_json::Value>,
+    ) -> Result<ResponseValue<types::SurfacePublic>, Error<()>> {
+        let url = format!(
+            "{}/api/v1/cyber/runs/{}/surface",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "workspace_id",
+                &workspace_id,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "cyber_get_run_surface",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -47394,8 +48701,8 @@ impl Client {
     ///
     ///This is a best-effort operation that always succeeds. The refresh token
     /// is read from the httpOnly cookie first, falling back to the body for
-    /// legacy clients. Auth cookies are always cleared. If the refresh token is
-    /// invalid or already revoked, we still return success.
+    /// legacy clients. Auth cookies are always cleared. If the refresh
+    /// token is invalid or already revoked, we still return success.
     ///
     ///Sends a `POST` request to `/api/v1/login/logout`
     pub async fn login_logout<'a>(
@@ -47439,8 +48746,8 @@ impl Client {
     ///
     ///The refresh token is read from the httpOnly cookie first, falling back
     /// to the request body for legacy header-based clients during the
-    /// migration. The organization_id is derived from the workspace_id. If no
-    /// workspace is provided, falls back to the user's oldest active
+    /// migration. The organization_id is derived from the workspace_id. If
+    /// no workspace is provided, falls back to the user's oldest active
     /// organization membership.
     ///
     ///Sends a `POST` request to `/api/v1/login/refresh`
@@ -47524,8 +48831,8 @@ impl Client {
     ///
     ///Returns 202 immediately after flipping the row to
     /// ``status=DISCONNECTING`` and enqueueing the Celery disconnect job.
-    /// Frontend polls ``GET /mcp-connection/{id}/disconnect-status`` until the
-    /// row 404s (terminal succeeded) or the phase reaches ``failed``.
+    /// Frontend polls ``GET /mcp-connection/{id}/disconnect-status`` until
+    /// the row 404s (terminal succeeded) or the phase reaches ``failed``.
     ///
     ///Sends a `DELETE` request to `/api/v1/mcp-connection/{mcp_conn_id}`
     pub async fn mcp_connection_delete_mcp_connection<'a>(
@@ -47575,9 +48882,9 @@ impl Client {
     ///Return the current phase of an MCP connection's async test job.
     ///
     ///Reads from Redis (``conn:test:{id}`` key, 1h TTL); falls back to
-    /// deriving phase from the row's persisted status when Redis is empty. See
-    ///``resolve_connection_phase_status`` for the workspace-scoping and
-    ///cache-warming contract.
+    /// deriving phase from the row's persisted status when Redis is empty.
+    /// See ``resolve_connection_phase_status`` for the workspace-scoping
+    /// and cache-warming contract.
     ///
     ///Sends a `GET` request to
     /// `/api/v1/mcp-connection/{mcp_conn_id}/test-status`
@@ -47968,15 +49275,8 @@ pub mod prelude {
     #[allow(unused_imports)]
     pub use super::Client;
 }
-const CYBER_VOCABULARY_PARAM: &str = "cyber_vocabulary";
-const CYBER_VOCABULARY: &str = "2";
 const CLI_VERSION_HEADER: &str = "x-cloudthinker-cli-version";
 const CLI_COMMAND_HEADER: &str = "x-cloudthinker-cli-command";
-
-fn speaks_cyber_vocabulary(path: &str) -> bool {
-    path.split_once("/api/v1/")
-        .is_some_and(|(_, rest)| matches!(rest.split('/').next(), Some("cyber" | "appsec")))
-}
 
 pub mod cli_trace {
     use std::sync::OnceLock;
@@ -48014,12 +49314,6 @@ impl ClientHooks<()> for Client {
         request: &mut reqwest::Request,
         _info: &OperationInfo,
     ) -> std::result::Result<(), Error<E>> {
-        if speaks_cyber_vocabulary(request.url().path()) {
-            request
-                .url_mut()
-                .query_pairs_mut()
-                .append_pair(CYBER_VOCABULARY_PARAM, CYBER_VOCABULARY);
-        }
         if let Some(context) = cli_trace::context() {
             let headers = request.headers_mut();
             headers.insert(CLI_VERSION_HEADER, context.version.clone());
@@ -48083,35 +49377,6 @@ const ROUTES: &[(&str, &str)] = &[
     ("agent_cli_run_agent_cli_write", "/api/v1/agent-cli/writes/{write_id}/run"),
     ("agent_cli_search_agent_cli_tools", "/api/v1/agent-cli/tools/search"),
     ("agents_read_agents", "/api/v1/agents/"),
-    ("appsec_archive_app", "/api/v1/appsec/apps/{app_id}"),
-    ("appsec_bind_local_run", "/api/v1/appsec/runs/{run_id}/bind"),
-    ("appsec_cancel_run", "/api/v1/appsec/runs/{run_id}/cancel"),
-    ("appsec_check_domain", "/api/v1/appsec/domains/{domain_id}/check"),
-    ("appsec_checkpoint_local_run_api", "/api/v1/appsec/runs/{run_id}/checkpoint"),
-    ("appsec_create_app", "/api/v1/appsec/apps/"),
-    ("appsec_create_domain", "/api/v1/appsec/domains"),
-    ("appsec_download_finding_pdf", "/api/v1/appsec/findings/{finding_id}/download-pdf"),
-    ("appsec_export_findings_pdf", "/api/v1/appsec/apps/{app_id}/findings/export-pdf"),
-    ("appsec_get_app", "/api/v1/appsec/apps/{app_id}"),
-    ("appsec_get_context_content_url", "/api/v1/appsec/apps/{app_id}/context/{source_id}/content-url"),
-    ("appsec_get_domain_verification", "/api/v1/appsec/apps/{app_id}/domain-verification"),
-    ("appsec_get_finding", "/api/v1/appsec/findings/{finding_id}"),
-    ("appsec_get_run", "/api/v1/appsec/runs/{run_id}"),
-    ("appsec_get_run_coverage", "/api/v1/appsec/runs/{run_id}/coverage"),
-    ("appsec_get_run_surface", "/api/v1/appsec/runs/{run_id}/surface"),
-    ("appsec_ingest_observations", "/api/v1/appsec/runs/{run_id}/plan/{plan_id}/observations"),
-    ("appsec_issue_work_plan", "/api/v1/appsec/runs/{run_id}/plan"),
-    ("appsec_launch_run", "/api/v1/appsec/apps/{app_id}/runs"),
-    ("appsec_list_apps", "/api/v1/appsec/apps/"),
-    ("appsec_list_context", "/api/v1/appsec/apps/{app_id}/context"),
-    ("appsec_list_domains", "/api/v1/appsec/domains"),
-    ("appsec_list_findings", "/api/v1/appsec/apps/{app_id}/findings"),
-    ("appsec_list_runs", "/api/v1/appsec/apps/{app_id}/runs"),
-    ("appsec_list_surface", "/api/v1/appsec/apps/{app_id}/surface"),
-    ("appsec_partition_work_plan", "/api/v1/appsec/runs/{run_id}/partition"),
-    ("appsec_settle_local_run", "/api/v1/appsec/runs/{run_id}/settle"),
-    ("appsec_submit_local_evidence", "/api/v1/appsec/runs/{run_id}/evidence"),
-    ("appsec_update_app", "/api/v1/appsec/apps/{app_id}"),
     ("builtin_connection_delete_builtin_connection", "/api/v1/builtin-connection/{builtin_id}"),
     ("builtin_connection_get_builtin_connection", "/api/v1/builtin-connection/{builtin_id}"),
     ("builtin_connection_get_builtin_connections", "/api/v1/builtin-connection"),
@@ -48124,6 +49389,35 @@ const ROUTES: &[(&str, &str)] = &[
     ("code_review_lookup_code_review_merge_request", "/api/v1/code-review/merge-requests/lookup"),
     ("code_review_start_loupe_setup_conversation", "/api/v1/code-review/setup/loupe-conversation"),
     ("custom_agents_get_custom_agent", "/api/v1/agents/custom/{agent_id}"),
+    ("cyber_archive_app", "/api/v1/cyber/apps/{app_id}"),
+    ("cyber_bind_local_run", "/api/v1/cyber/runs/{run_id}/bind"),
+    ("cyber_cancel_run", "/api/v1/cyber/runs/{run_id}/cancel"),
+    ("cyber_check_domain", "/api/v1/cyber/domains/{domain_id}/check"),
+    ("cyber_checkpoint_local_run_api", "/api/v1/cyber/runs/{run_id}/checkpoint"),
+    ("cyber_create_app", "/api/v1/cyber/apps/"),
+    ("cyber_create_domain", "/api/v1/cyber/domains"),
+    ("cyber_download_finding_pdf", "/api/v1/cyber/findings/{finding_id}/download-pdf"),
+    ("cyber_export_findings_pdf", "/api/v1/cyber/apps/{app_id}/findings/export-pdf"),
+    ("cyber_get_app", "/api/v1/cyber/apps/{app_id}"),
+    ("cyber_get_context_content_url", "/api/v1/cyber/apps/{app_id}/context/{source_id}/content-url"),
+    ("cyber_get_domain_verification", "/api/v1/cyber/apps/{app_id}/domain-verification"),
+    ("cyber_get_finding", "/api/v1/cyber/findings/{finding_id}"),
+    ("cyber_get_run", "/api/v1/cyber/runs/{run_id}"),
+    ("cyber_get_run_coverage", "/api/v1/cyber/runs/{run_id}/coverage"),
+    ("cyber_get_run_surface", "/api/v1/cyber/runs/{run_id}/surface"),
+    ("cyber_ingest_observations", "/api/v1/cyber/runs/{run_id}/plan/{plan_id}/observations"),
+    ("cyber_issue_work_plan", "/api/v1/cyber/runs/{run_id}/plan"),
+    ("cyber_launch_run", "/api/v1/cyber/apps/{app_id}/runs"),
+    ("cyber_list_apps", "/api/v1/cyber/apps/"),
+    ("cyber_list_context", "/api/v1/cyber/apps/{app_id}/context"),
+    ("cyber_list_domains", "/api/v1/cyber/domains"),
+    ("cyber_list_findings", "/api/v1/cyber/apps/{app_id}/findings"),
+    ("cyber_list_runs", "/api/v1/cyber/apps/{app_id}/runs"),
+    ("cyber_list_surface", "/api/v1/cyber/apps/{app_id}/surface"),
+    ("cyber_partition_work_plan", "/api/v1/cyber/runs/{run_id}/partition"),
+    ("cyber_settle_local_run", "/api/v1/cyber/runs/{run_id}/settle"),
+    ("cyber_submit_local_evidence", "/api/v1/cyber/runs/{run_id}/evidence"),
+    ("cyber_update_app", "/api/v1/cyber/apps/{app_id}"),
     ("executor_targets_announce_connection", "/api/v1/executor-workers/connections/announce"),
     ("executor_targets_archive_outpost", "/api/v1/executor-targets/{target_id}"),
     ("executor_targets_assignment_operations", "/api/v1/executor-workers/assignments/{assignment_id}/operations"),

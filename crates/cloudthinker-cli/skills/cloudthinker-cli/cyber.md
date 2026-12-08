@@ -5,7 +5,11 @@ machine. Handle setup and commands yourself, and explain progress and findings
 in the current CloudThinker session. Use command `--help` for flags and syntax.
 Call the assessment a run in prompts, progress, findings, and reports.
 
-Commands run on this machine. Upload evidence with `cyber run evidence`;
+Commands run on this machine. For direct local investigations launched via
+`cloudthinker cyber pentest <target>`, follow the local Git worktree workflow
+(`$CYBER_GIT_WORKTREE`, ordinary `git commit`, `cyber git blob-put`,
+`main:BOARD.md`) instead of the server-bound `cyber run open`/`discover`/`probe`
+commands. For server-bound local runs, upload evidence with `cyber run evidence`;
 CloudThinker stores the App, run, findings, and report. Session messages and
 tool results also sync, so keep secrets out of their output.
 

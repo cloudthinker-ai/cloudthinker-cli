@@ -154,9 +154,15 @@ fn map_runs(text: &str, mut each: impl FnMut(&str) -> Option<String>) -> String 
     out
 }
 
+const REDACTED_TOKEN_PREFIXES: &[&str] = &["ct_pat_", "ct_sat_", "ct_wit_", "ct_oat_", "ct_ort_"];
+
 fn token_runs(text: &str) -> String {
     map_runs(text, |run| {
-        if let Some(at) = run.find("ct_pat_") {
+        if let Some(at) = REDACTED_TOKEN_PREFIXES
+            .iter()
+            .filter_map(|prefix| run.find(prefix))
+            .min()
+        {
             return Some(format!("{}<token>", &run[..at]));
         }
         let jwt = run.starts_with("eyJ") && run.matches('.').count() == 2;
@@ -326,6 +332,10 @@ mod tests {
             ("retry with Bearer opaque-token-1", "opaque-token-1"),
             ("cookie: session=abc123", "session=abc123"),
             ("token ct_pat_PLANTED99", "ct_pat_PLANTED99"),
+            ("token ct_sat_PLANTED99", "ct_sat_PLANTED99"),
+            ("token ct_wit_PLANTED99", "ct_wit_PLANTED99"),
+            ("token ct_oat_PLANTED99", "ct_oat_PLANTED99"),
+            ("token ct_ort_PLANTED99", "ct_ort_PLANTED99"),
             ("jwt eyJhbGciOi.eyJzdWIiOi.c2ln", "eyJhbGciOi"),
             ("value s3cr3t-env-value set", "s3cr3t-env-value"),
             ("file /home/jane.doe/notes.txt", "/home/jane.doe"),

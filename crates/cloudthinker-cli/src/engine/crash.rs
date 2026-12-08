@@ -119,7 +119,7 @@ fn panic_line(info: &PanicHookInfo<'_>) -> String {
 pub fn fatal(error: &CtError, code: ExitCode) {
     let unexpected = match error {
         CtError::Protocol(_) => true,
-        CtError::Api { status, .. } => *status >= 500,
+        CtError::Api { status, .. } => *status >= 500 && !matches!(status, 502..=504),
         _ => false,
     };
     if unexpected {
@@ -166,6 +166,12 @@ fn print_report_result(crash: &report::CliReport) {
         }
     };
     writeln!(std::io::stderr(), "{line}").ok();
+    writeln!(
+        std::io::stderr(),
+        "{}",
+        crate::commands::doctor_fix::FIX_HINT
+    )
+    .ok();
 }
 
 fn send_blocking(crash: &cloudthinker_client::report::CliReport) -> CtResult<String> {

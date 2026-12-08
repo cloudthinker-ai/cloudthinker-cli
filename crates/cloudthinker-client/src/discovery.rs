@@ -1,10 +1,12 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::client::{CtClient, CyberDiscoveryTarget, EvidenceFile, EvidenceReceipt};
+use crate::client::{CtClient, CyberDiscoveryTarget, EvidenceFile};
 use crate::error::{CtError, CtResult};
 
 const MAX_DISCOVERY_EVIDENCE_FILE_BYTES: usize = 400 * 1024;
@@ -28,47 +30,23 @@ pub struct CyberDiscoveryManifest {
 }
 
 impl CyberDiscoveryManifest {
-    pub fn to_json(&self) -> CtResult<String> {
-        serde_json::to_string(self)
-            .map_err(|error| CtError::Usage(format!("discovery manifest: {error}")))
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string(self).map_err(|error| format!("discovery manifest: {error}"))
     }
 }
 
-#[derive(Serialize)]
-struct DiscoveryIdentities {
-    identities: Vec<DiscoveryIdentity>,
-}
-
-#[derive(Serialize)]
-struct DiscoveryIdentity {
-    label: String,
-    auth_env: String,
-}
-
-#[derive(Serialize)]
-struct DiscoveryAuth {
-    headers: Vec<String>,
-    cookie: Option<String>,
-}
-
-pub fn cyber_discovery_identity_manifest(identities: &[(String, String)]) -> CtResult<String> {
-    let identities = identities
+pub fn cyber_discovery_identity_manifest(identities: &[(String, String)]) -> String {
+    let identities: Vec<Value> = identities
         .iter()
-        .map(|(label, auth_env)| DiscoveryIdentity {
-            label: label.clone(),
-            auth_env: auth_env.clone(),
-        })
+        .map(|(label, auth_env)| json!({"label": label, "auth_env": auth_env}))
         .collect();
-    serde_json::to_string(&DiscoveryIdentities { identities })
-        .map_err(|error| CtError::Usage(format!("discovery identities: {error}")))
+    json!({ "identities": identities }).to_string()
 }
 
-pub fn cyber_discovery_auth_value(header: &str) -> CtResult<String> {
-    let (name, value) = header
-        .split_once(':')
-        .ok_or_else(|| CtError::Usage("configured Cyber identity header is malformed".into()))?;
-    let name = name.trim();
-    let value = value.trim();
+pub fn cyber_discovery_auth_value(header: &str) -> Result<String, String> {
+    let malformed = || "configured Cyber identity header is malformed".to_string();
+    let (name, value) = header.split_once(':').ok_or_else(malformed)?;
+    let (name, value) = (name.trim(), value.trim());
     if name.is_empty()
         || !name
             .bytes()
@@ -76,28 +54,29 @@ pub fn cyber_discovery_auth_value(header: &str) -> CtResult<String> {
         || value.is_empty()
         || value.bytes().any(|byte| byte == b'\r' || byte == b'\n')
     {
-        return Err(CtError::Usage(
-            "configured Cyber identity header is malformed".into(),
-        ));
+        return Err(malformed());
     }
-    serde_json::to_string(&DiscoveryAuth {
-        headers: vec![format!("{name}: {value}")],
-        cookie: None,
-    })
-    .map_err(|error| CtError::Usage(format!("discovery auth: {error}")))
+    Ok(json!({"headers": [format!("{name}: {value}")], "cookie": null}).to_string())
 }
 
 pub fn cyber_discovery_redact(stderr: &[u8], auth_values: &[String]) -> Vec<u8> {
     let mut text = String::from_utf8_lossy(stderr).into_owned();
     for auth in auth_values {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(auth)
-            && let Some(headers) = value.get("headers").and_then(serde_json::Value::as_array)
-        {
-            for header in headers.iter().filter_map(serde_json::Value::as_str) {
-                if let Some((_, secret)) = header.split_once(':')
-                    && !secret.trim().is_empty()
-                {
-                    text = text.replace(secret.trim(), "[redacted]");
+        let Ok(value) = serde_json::from_str::<Value>(auth) else {
+            continue;
+        };
+        let headers = value["headers"].as_array().into_iter().flatten();
+        for header in headers.filter_map(Value::as_str) {
+            let Some((_, secret)) = header.split_once(':') else {
+                continue;
+            };
+            let secret = secret.trim();
+            let credential = secret
+                .rsplit_once(' ')
+                .map_or("", |(_, token)| token.trim());
+            for part in [secret, credential] {
+                if !part.is_empty() {
+                    text = text.replace(part, "[redacted]");
                 }
             }
         }
@@ -122,16 +101,6 @@ pub struct CyberDiscoveryCollectorHealth {
     pub reason: String,
 }
 
-#[derive(Deserialize)]
-struct CyberDiscoveryReport {
-    run_id: Uuid,
-    overall_state: String,
-    total_candidates: u64,
-    usable_current_surface: bool,
-    blind_spots: Vec<String>,
-    collector_results: Vec<CyberDiscoveryCollectorHealth>,
-}
-
 #[derive(Debug)]
 pub struct CyberDiscoveryArtifacts {
     pub surfaces: Vec<EvidenceFile>,
@@ -141,164 +110,123 @@ pub struct CyberDiscoveryArtifacts {
 pub fn cyber_discovery_artifacts(
     run_id: Uuid,
     discovery_dir: &Path,
-) -> CtResult<(CyberDiscoveryHealth, CyberDiscoveryArtifacts)> {
+) -> Result<(CyberDiscoveryHealth, CyberDiscoveryArtifacts), String> {
+    let read_error =
+        |path: &Path, error: std::io::Error| format!("cannot read {}: {error}", path.display());
     let report_path = discovery_dir.join("report.full.json");
-    let report_bytes = std::fs::read(&report_path).map_err(|error| {
-        CtError::Usage(format!("cannot read {}: {error}", report_path.display()))
-    })?;
+    let report_bytes = std::fs::read(&report_path).map_err(|e| read_error(&report_path, e))?;
     if report_bytes.len() > MAX_DISCOVERY_EVIDENCE_BATCH_BYTES {
-        return Err(CtError::Usage(
-            "discovery report exceeds the evidence batch limit".into(),
-        ));
+        return Err("discovery report exceeds the evidence batch limit".into());
     }
-    let report: CyberDiscoveryReport = serde_json::from_slice(&report_bytes)
-        .map_err(|error| CtError::Usage(format!("invalid discovery report: {error}")))?;
-    if report.run_id != run_id {
-        return Err(CtError::Usage(
-            "discovery report belongs to a different run".into(),
-        ));
+    let health: CyberDiscoveryHealth = serde_json::from_slice(&report_bytes)
+        .map_err(|error| format!("invalid discovery report: {error}"))?;
+    if health.run_id != run_id {
+        return Err("discovery report belongs to a different run".into());
     }
     if !matches!(
-        report.overall_state.as_str(),
+        health.overall_state.as_str(),
         "COMPLETED" | "PARTIAL" | "FAILED"
     ) {
-        return Err(CtError::Usage(
-            "discovery report has an unknown overall state".into(),
-        ));
+        return Err("discovery report has an unknown overall state".into());
     }
 
     let candidates_path = discovery_dir.join("candidates.ndjson");
-    let metadata = std::fs::metadata(&candidates_path).map_err(|error| {
-        CtError::Usage(format!(
-            "cannot read {}: {error}",
-            candidates_path.display()
-        ))
-    })?;
-    if metadata.len() > MAX_DISCOVERY_CANDIDATE_BYTES {
-        return Err(CtError::Usage(
-            "discovery candidates exceed the local processing limit".into(),
-        ));
+    let candidates =
+        std::fs::File::open(&candidates_path).map_err(|e| read_error(&candidates_path, e))?;
+    let candidates_size = candidates
+        .metadata()
+        .map_err(|e| read_error(&candidates_path, e))?
+        .len();
+    if candidates_size > MAX_DISCOVERY_CANDIDATE_BYTES {
+        return Err("discovery candidates exceed the local processing limit".into());
     }
-    let candidates = std::fs::File::open(&candidates_path).map_err(|error| {
-        CtError::Usage(format!(
-            "cannot read {}: {error}",
-            candidates_path.display()
-        ))
-    })?;
     let mut surfaces = Vec::new();
     let mut candidate_count = 0u64;
-    let mut chunks = std::collections::BTreeMap::<String, (usize, Vec<u8>)>::new();
+    let mut chunks = BTreeMap::<String, (usize, String)>::new();
     for (line_index, line) in BufReader::new(candidates).lines().enumerate() {
-        let line = line.map_err(|error| {
-            CtError::Usage(format!("cannot read discovery candidate line: {error}"))
-        })?;
+        let line =
+            line.map_err(|error| format!("cannot read discovery candidate line: {error}"))?;
         if line.trim().is_empty() {
             continue;
         }
         candidate_count += 1;
-        let row: serde_json::Value = serde_json::from_str(&line).map_err(|error| {
-            CtError::Usage(format!(
+        let invalid = |what: &str| format!("discovery candidate line {} {what}", line_index + 1);
+        let row: Value = serde_json::from_str(&line).map_err(|error| {
+            format!(
                 "invalid discovery candidate line {}: {error}",
                 line_index + 1
-            ))
+            )
         })?;
-        let object = row.as_object().ok_or_else(|| {
-            CtError::Usage(format!(
-                "discovery candidate line {} is not an object",
-                line_index + 1
-            ))
-        })?;
+        let object = row.as_object().ok_or_else(|| invalid("is not an object"))?;
         let asset_type = object
             .get("asset_type")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                CtError::Usage(format!(
-                    "discovery candidate line {} has no asset_type",
-                    line_index + 1
-                ))
-            })?;
+            .ok_or_else(|| invalid("has no asset_type"))?;
         if !asset_type.bytes().all(|value| {
             value.is_ascii_lowercase() || value.is_ascii_digit() || b"_-".contains(&value)
         }) {
-            return Err(CtError::Usage(format!(
-                "discovery candidate line {} has an unsafe asset_type",
-                line_index + 1
-            )));
+            return Err(invalid("has an unsafe asset_type"));
         }
         if object
             .get("locator")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .is_none_or(str::is_empty)
-            || !object
-                .get("properties")
-                .is_some_and(serde_json::Value::is_object)
+            || !object.get("properties").is_some_and(Value::is_object)
             || !object
                 .get("source")
-                .and_then(serde_json::Value::as_str)
+                .and_then(Value::as_str)
                 .is_some_and(|value| matches!(value, "documented" | "shadow"))
         {
-            return Err(CtError::Usage(format!(
-                "discovery candidate line {} is missing normalized surface fields",
-                line_index + 1
-            )));
+            return Err(invalid("is missing normalized surface fields"));
         }
-        let serialized = serde_json::to_vec(&row)
-            .map_err(|error| CtError::Usage(format!("discovery candidate: {error}")))?;
+        let serialized =
+            serde_json::to_string(&row).map_err(|error| format!("discovery candidate: {error}"))?;
         if serialized.len() + 1 > MAX_DISCOVERY_EVIDENCE_FILE_BYTES {
-            return Err(CtError::Usage(format!(
-                "discovery candidate line {} exceeds the surface evidence limit",
-                line_index + 1
-            )));
+            return Err(invalid("exceeds the surface evidence limit"));
         }
         let (chunk_index, content) = chunks
             .entry(asset_type.to_string())
-            .or_insert_with(|| (1, Vec::new()));
+            .or_insert_with(|| (1, String::new()));
         if content.len() + serialized.len() + 1 > MAX_DISCOVERY_EVIDENCE_FILE_BYTES {
-            surfaces.push(surface_evidence_file(asset_type, *chunk_index, content)?);
+            surfaces.push(surface_file(
+                asset_type,
+                *chunk_index,
+                std::mem::take(content),
+            ));
             *chunk_index += 1;
-            content.clear();
         }
-        content.extend_from_slice(&serialized);
-        content.push(b'\n');
+        content.push_str(&serialized);
+        content.push('\n');
     }
     for (asset_type, (chunk_index, content)) in chunks {
         if !content.is_empty() {
-            surfaces.push(surface_evidence_file(&asset_type, chunk_index, &content)?);
+            surfaces.push(surface_file(&asset_type, chunk_index, content));
         }
     }
-    if candidate_count != report.total_candidates {
-        return Err(CtError::Usage(
-            "discovery candidate count does not match the canonical report".into(),
-        ));
+    if candidate_count != health.total_candidates {
+        return Err("discovery candidate count does not match the canonical report".into());
     }
-
-    let report_size = u64::try_from(report_bytes.len())
-        .map_err(|_| CtError::Usage("discovery report is too large".into()))?;
-    let report_content = String::from_utf8(report_bytes)
-        .map_err(|error| CtError::Usage(format!("discovery report is not UTF-8: {error}")))?;
-    let report_file = EvidenceFile {
+    let report = String::from_utf8(report_bytes)
+        .map_err(|error| format!("discovery report is not UTF-8: {error}"))?;
+    let report = EvidenceFile {
         path: "discovery/report.full.json".to_string(),
-        content: Some(report_content),
+        size_bytes: report.len() as u64,
+        content: Some(report),
         content_base64: None,
         mime_type: Some("application/json".to_string()),
-        size_bytes: report_size,
     };
-    let health = CyberDiscoveryHealth {
-        run_id: report.run_id,
-        overall_state: report.overall_state,
-        total_candidates: report.total_candidates,
-        usable_current_surface: report.usable_current_surface,
-        blind_spots: report.blind_spots,
-        collector_results: report.collector_results,
-    };
-    Ok((
-        health,
-        CyberDiscoveryArtifacts {
-            surfaces,
-            report: report_file,
-        },
-    ))
+    Ok((health, CyberDiscoveryArtifacts { surfaces, report }))
+}
+
+fn surface_file(asset_type: &str, chunk: usize, content: String) -> EvidenceFile {
+    EvidenceFile {
+        path: format!("surface/{asset_type}-{chunk}.ndjson"),
+        size_bytes: content.len() as u64,
+        content: Some(content),
+        content_base64: None,
+        mime_type: Some("application/x-ndjson".to_string()),
+    }
 }
 
 impl CtClient {
@@ -307,67 +235,40 @@ impl CtClient {
         run_id: Uuid,
         artifacts: CyberDiscoveryArtifacts,
     ) -> CtResult<()> {
-        let mut batch = Vec::new();
-        let mut batch_bytes = 0usize;
+        let mut batches: Vec<(Vec<EvidenceFile>, usize)> = Vec::new();
         for file in artifacts.surfaces {
-            let file_bytes = file.content.as_ref().map_or(0, String::len);
-            if file_bytes > MAX_DISCOVERY_EVIDENCE_BATCH_BYTES {
+            let bytes = file.content.as_ref().map_or(0, String::len);
+            if bytes > MAX_DISCOVERY_EVIDENCE_BATCH_BYTES {
                 return Err(CtError::Usage(format!(
                     "discovery surface `{}` exceeds the upload batch limit",
                     file.path
                 )));
             }
-            if !batch.is_empty()
-                && (batch.len() >= MAX_DISCOVERY_EVIDENCE_BATCH_FILES
-                    || batch_bytes + file_bytes > MAX_DISCOVERY_EVIDENCE_BATCH_BYTES)
-            {
-                self.submit_surface_batch(run_id, std::mem::take(&mut batch))
-                    .await?;
-                batch_bytes = 0;
+            match batches.last_mut() {
+                Some((batch, size))
+                    if batch.len() < MAX_DISCOVERY_EVIDENCE_BATCH_FILES
+                        && *size + bytes <= MAX_DISCOVERY_EVIDENCE_BATCH_BYTES =>
+                {
+                    *size += bytes;
+                    batch.push(file);
+                }
+                _ => batches.push((vec![file], bytes)),
             }
-            batch_bytes += file_bytes;
-            batch.push(file);
         }
-        if !batch.is_empty() {
-            self.submit_surface_batch(run_id, batch).await?;
+        batches.push((vec![artifacts.report], 0));
+        for (files, _) in batches {
+            let expected: BTreeSet<String> = files.iter().map(|file| file.path.clone()).collect();
+            let receipt = self.cyber_submit_evidence(run_id, files).await?;
+            if !receipt.skipped.is_empty()
+                || receipt.written.into_iter().collect::<BTreeSet<_>>() != expected
+            {
+                return Err(CtError::Usage(
+                    "CloudThinker did not persist every discovery evidence file; the report completion marker was withheld".into(),
+                ));
+            }
         }
-        let receipt = self
-            .cyber_submit_evidence(run_id, vec![artifacts.report.clone()])
-            .await?;
-        ensure_complete_receipt(std::slice::from_ref(&artifacts.report), &receipt)
+        Ok(())
     }
-
-    async fn submit_surface_batch(&self, run_id: Uuid, files: Vec<EvidenceFile>) -> CtResult<()> {
-        let receipt = self.cyber_submit_evidence(run_id, files.clone()).await?;
-        ensure_complete_receipt(&files, &receipt)
-    }
-}
-
-fn ensure_complete_receipt(files: &[EvidenceFile], receipt: &EvidenceReceipt) -> CtResult<()> {
-    let expected: std::collections::BTreeSet<_> =
-        files.iter().map(|file| file.path.as_str()).collect();
-    let written: std::collections::BTreeSet<_> =
-        receipt.written.iter().map(String::as_str).collect();
-    if !receipt.skipped.is_empty() || written != expected {
-        return Err(CtError::Usage(
-            "CloudThinker did not persist every discovery evidence file; the report completion marker was withheld".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn surface_evidence_file(asset_type: &str, chunk: usize, content: &[u8]) -> CtResult<EvidenceFile> {
-    let content = String::from_utf8(content.to_vec())
-        .map_err(|error| CtError::Usage(format!("surface evidence is not UTF-8: {error}")))?;
-    let size_bytes = u64::try_from(content.len())
-        .map_err(|_| CtError::Usage("surface evidence is too large".into()))?;
-    Ok(EvidenceFile {
-        path: format!("surface/{asset_type}-{chunk}.ndjson"),
-        size_bytes,
-        content: Some(content),
-        content_base64: None,
-        mime_type: Some("application/x-ndjson".to_string()),
-    })
 }
 
 #[cfg(test)]
@@ -395,32 +296,37 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn report_is_published_after_every_surface_batch() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .respond_with(|request: &Request| {
-                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-                let paths: Vec<_> = body["files"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|file| file["path"].clone())
-                    .collect();
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({"written": paths, "skipped": []}))
-            })
-            .mount(&server)
-            .await;
-        let client = CtClient::new(
+    fn client(server: &MockServer) -> CtClient {
+        CtClient::new(
             server.uri(),
             Arc::new(MockTokenStore::read_only(Some(stored(
                 "test-access",
                 "test-refresh",
             )))),
         )
-        .unwrap();
-        client
+        .unwrap()
+    }
+
+    fn body(request: &Request) -> Value {
+        serde_json::from_slice(&request.body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn report_is_published_after_every_surface_batch() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(|request: &Request| {
+                let paths: Vec<_> = body(request)["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|file| file["path"].clone())
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(json!({"written": paths, "skipped": []}))
+            })
+            .mount(&server)
+            .await;
+        client(&server)
             .cyber_publish_discovery(Uuid::from_u128(17), publication_fixture())
             .await
             .unwrap();
@@ -428,7 +334,7 @@ mod tests {
         let paths: Vec<String> = requests
             .iter()
             .map(|request| {
-                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let body = body(request);
                 assert_eq!(body["files"].as_array().unwrap().len(), 1);
                 body["files"][0]["path"].as_str().unwrap().to_string()
             })
@@ -448,29 +354,22 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({"written": [], "skipped": []})),
+                ResponseTemplate::new(200).set_body_json(json!({"written": [], "skipped": []})),
             )
             .mount(&server)
             .await;
-        let client = CtClient::new(
-            server.uri(),
-            Arc::new(MockTokenStore::read_only(Some(stored(
-                "test-access",
-                "test-refresh",
-            )))),
-        )
-        .unwrap();
         assert!(
-            client
+            client(&server)
                 .cyber_publish_discovery(Uuid::from_u128(17), publication_fixture())
                 .await
                 .is_err()
         );
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 1);
-        let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
-        assert_eq!(body["files"][0]["path"], "surface/endpoint-1.ndjson");
+        assert_eq!(
+            body(&requests[0])["files"][0]["path"],
+            "surface/endpoint-1.ndjson"
+        );
     }
 
     #[test]
@@ -503,27 +402,7 @@ mod tests {
         );
         assert!(matches!(
             cyber_discovery_artifacts(Uuid::from_u128(0x12), directory.path()),
-            Err(CtError::Usage(message)) if message.contains("different run")
-        ));
-    }
-
-    #[test]
-    fn rejected_surface_receipt_is_not_a_publishable_completion_marker() {
-        let files = vec![EvidenceFile {
-            path: "surface/endpoint-1.ndjson".to_string(),
-            content: Some("{}\n".to_string()),
-            content_base64: None,
-            mime_type: None,
-            size_bytes: 3,
-        }];
-        let receipt = EvidenceReceipt {
-            written: Vec::new(),
-            skipped: Vec::new(),
-        };
-
-        assert!(matches!(
-            ensure_complete_receipt(&files, &receipt),
-            Err(CtError::Usage(message)) if message.contains("completion marker was withheld")
+            Err(message) if message.contains("different run")
         ));
     }
 }

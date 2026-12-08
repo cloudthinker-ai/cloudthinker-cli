@@ -75,6 +75,7 @@ enum WorkerCommand {
 #[derive(Debug, Subcommand)]
 enum WorktreesCommand {
     /// List worktrees with their branch, last use, and whether they hold uncommitted changes.
+    #[command(visible_alias = "list")]
     Ls {
         /// Only this environment's worktrees: UUID or exact name.
         #[arg(long)]
@@ -112,6 +113,7 @@ enum OutpostCommand {
         json: bool,
     },
     /// List the environments this workspace can run work on.
+    #[command(visible_alias = "list")]
     Ls {
         /// Print JSON on stdout instead of text.
         #[arg(long)]

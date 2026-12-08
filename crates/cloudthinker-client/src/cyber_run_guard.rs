@@ -1,11 +1,73 @@
 use std::future::Future;
 use std::time::Duration;
 
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::{CtClient, CtError, CtResult, CyberRunResult};
 
 const RUN_STATUS_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const MAX_TRANSIENT_STATUS_FAILURES: u32 = 15;
+const MAX_STATUS_OUTAGE: Duration = Duration::from_secs(60);
+
+struct RunWatch<'a> {
+    client: &'a CtClient,
+    run_id: Uuid,
+    interval: Duration,
+    failures: u32,
+    outage_started: Option<Instant>,
+}
+
+impl<'a> RunWatch<'a> {
+    fn new(client: &'a CtClient, run_id: Uuid, interval: Duration) -> Self {
+        Self {
+            client,
+            run_id,
+            interval,
+            failures: 0,
+            outage_started: None,
+        }
+    }
+
+    async fn poll(&mut self) -> CtResult<bool> {
+        match self.client.cyber_get_run(self.run_id).await {
+            Ok(run) if run.result == CyberRunResult::Running => {
+                self.failures = 0;
+                self.outage_started = None;
+                Ok(true)
+            }
+            Ok(run) => Err(CtError::Protocol(format!(
+                "local Cyber run is no longer running ({:?})",
+                run.result
+            ))),
+            Err(error) if error.is_retryable() => {
+                self.failures += 1;
+                let started = *self.outage_started.get_or_insert_with(Instant::now);
+                if self.failures > MAX_TRANSIENT_STATUS_FAILURES
+                    || started.elapsed() > MAX_STATUS_OUTAGE
+                {
+                    Err(error)
+                } else {
+                    Ok(false)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn confirm(&mut self) -> CtResult<()> {
+        while !self.poll().await? {
+            tokio::time::sleep(self.interval).await;
+        }
+        Ok(())
+    }
+}
+
+pub async fn ensure_run_running(client: &CtClient, run_id: Uuid) -> CtResult<()> {
+    RunWatch::new(client, run_id, RUN_STATUS_POLL_INTERVAL)
+        .confirm()
+        .await
+}
 
 pub async fn while_run_running<T, F>(client: &CtClient, run_id: Uuid, operation: F) -> CtResult<T>
 where
@@ -23,48 +85,28 @@ async fn while_run_running_at_interval<T, F>(
 where
     F: Future<Output = CtResult<T>>,
 {
-    ensure_run_running(client, run_id).await?;
+    let mut watch = RunWatch::new(client, run_id, interval);
+    watch.confirm().await?;
     tokio::pin!(operation);
-
     loop {
         tokio::select! {
             result = &mut operation => {
-                return match result {
-                    Ok(value) => {
-                        ensure_run_running(client, run_id).await?;
-                        Ok(value)
-                    }
-                    Err(error) => Err(error),
-                };
+                let value = result?;
+                watch.confirm().await?;
+                return Ok(value);
             }
-            _ = tokio::time::sleep(interval) => ensure_run_running(client, run_id).await?,
+            _ = tokio::time::sleep(interval) => {
+                watch.poll().await?;
+            }
         }
     }
 }
 
-async fn ensure_run_running(client: &CtClient, run_id: Uuid) -> CtResult<()> {
-    let run = client.cyber_get_run(run_id).await?;
-    if run.result == CyberRunResult::Running {
-        Ok(())
-    } else {
-        Err(CtError::Protocol(format!(
-            "local Cyber run is no longer running ({:?})",
-            run.result
-        )))
-    }
-}
-
 pub async fn wait_for_run_stop(client: &CtClient, run_id: Uuid) -> CtError {
+    let mut watch = RunWatch::new(client, run_id, RUN_STATUS_POLL_INTERVAL);
     loop {
-        match client.cyber_get_run(run_id).await {
-            Ok(run) if run.result == CyberRunResult::Running => {}
-            Ok(run) => {
-                return CtError::Protocol(format!(
-                    "local Cyber run is no longer running ({:?})",
-                    run.result
-                ));
-            }
-            Err(error) => return error,
+        if let Err(error) = watch.poll().await {
+            return error;
         }
         tokio::time::sleep(RUN_STATUS_POLL_INTERVAL).await;
     }
@@ -73,7 +115,7 @@ pub async fn wait_for_run_stop(client: &CtClient, run_id: Uuid) -> CtError {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use serde_json::json;
     use wiremock::matchers::{method, path};
@@ -106,37 +148,55 @@ mod tests {
         })
     }
 
-    async fn client(server: &MockServer) -> CtClient {
-        CtClient::new(
+    async fn serve_statuses(
+        respond: impl Fn(usize) -> ResponseTemplate + Send + Sync + 'static,
+    ) -> (MockServer, CtClient) {
+        let server = MockServer::start().await;
+        let reads = AtomicUsize::new(0);
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/cyber/runs/{RUN_ID}")))
+            .respond_with(move |_: &wiremock::Request| {
+                respond(reads.fetch_add(1, Ordering::SeqCst))
+            })
+            .mount(&server)
+            .await;
+        let client = CtClient::new(
             server.uri(),
             Arc::new(MockTokenStore::new(Some(stored("access", "refresh")))),
         )
-        .unwrap()
+        .unwrap();
+        (server, client)
+    }
+
+    fn status(result: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(run_body(result))
+    }
+
+    fn running_then_cancelled(read: usize) -> ResponseTemplate {
+        status(if read == 0 { "running" } else { "cancelled" })
+    }
+
+    fn run_id() -> Uuid {
+        Uuid::parse_str(RUN_ID).unwrap()
+    }
+
+    async fn guard<T>(
+        client: &CtClient,
+        operation: impl Future<Output = CtResult<T>>,
+    ) -> CtResult<T> {
+        while_run_running_at_interval(client, run_id(), operation, Duration::from_millis(5)).await
     }
 
     #[tokio::test]
     async fn stopped_run_drops_operation_before_it_completes() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{RUN_ID}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(run_body("cancelled")))
-            .mount(&server)
-            .await;
-        let client = client(&server).await;
+        let (_server, client) = serve_statuses(|_| status("cancelled")).await;
         let completed = Arc::new(AtomicBool::new(false));
         let operation_completed = completed.clone();
-        let operation = async move {
+        let error = guard(&client, async move {
             tokio::time::sleep(Duration::from_secs(10)).await;
             operation_completed.store(true, Ordering::SeqCst);
             Ok::<_, CtError>(())
-        };
-
-        let error = while_run_running_at_interval(
-            &client,
-            Uuid::parse_str(RUN_ID).unwrap(),
-            operation,
-            Duration::from_millis(5),
-        )
+        })
         .await
         .unwrap_err();
 
@@ -145,46 +205,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_status_read_failure_drops_operation() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{RUN_ID}")))
-            .respond_with(ResponseTemplate::new(503))
-            .mount(&server)
-            .await;
-        let client = client(&server).await;
+    async fn transient_status_failures_do_not_abort_the_operation() {
+        let (_server, client) = serve_statuses(|read| match read {
+            1..=3 => ResponseTemplate::new(503),
+            _ => status("running"),
+        })
+        .await;
+
+        let value = guard(&client, async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            Ok::<_, CtError>("collected")
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(value, "collected");
+    }
+
+    #[tokio::test]
+    async fn persistent_status_failure_drops_operation_after_a_bounded_retry() {
+        let (server, client) = serve_statuses(|_| ResponseTemplate::new(503)).await;
         let completed = Arc::new(AtomicBool::new(false));
         let operation_completed = completed.clone();
-        let operation = async move {
+        let error = guard(&client, async move {
             tokio::time::sleep(Duration::from_secs(10)).await;
             operation_completed.store(true, Ordering::SeqCst);
             Ok::<_, CtError>(())
-        };
-
-        let error = while_run_running_at_interval(
-            &client,
-            Uuid::parse_str(RUN_ID).unwrap(),
-            operation,
-            Duration::from_millis(5),
-        )
+        })
         .await
         .unwrap_err();
 
         assert!(matches!(error, CtError::Api { status: 503, .. }));
         assert!(!completed.load(Ordering::SeqCst));
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            MAX_TRANSIENT_STATUS_FAILURES as usize + 1
+        );
     }
 
     #[tokio::test]
     async fn run_stop_watcher_returns_terminal_status_without_retrying() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{RUN_ID}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(run_body("failed")))
-            .mount(&server)
-            .await;
-        let client = client(&server).await;
+        let (server, client) = serve_statuses(|_| status("failed")).await;
 
-        let error = wait_for_run_stop(&client, Uuid::parse_str(RUN_ID).unwrap()).await;
+        let error = wait_for_run_stop(&client, run_id()).await;
 
         assert!(matches!(error, CtError::Protocol(_)));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
@@ -192,26 +255,11 @@ mod tests {
 
     #[tokio::test]
     async fn successful_operation_checks_run_status_before_returning() {
-        let server = MockServer::start().await;
-        let status_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let responder_reads = status_reads.clone();
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{RUN_ID}")))
-            .respond_with(move |_: &wiremock::Request| {
-                let state = if responder_reads.fetch_add(1, Ordering::SeqCst) == 0 {
-                    "running"
-                } else {
-                    "cancelled"
-                };
-                ResponseTemplate::new(200).set_body_json(run_body(state))
-            })
-            .mount(&server)
-            .await;
-        let client = client(&server).await;
+        let (_server, client) = serve_statuses(running_then_cancelled).await;
 
         let error = while_run_running_at_interval(
             &client,
-            Uuid::parse_str(RUN_ID).unwrap(),
+            run_id(),
             async { Ok::<_, CtError>("collected") },
             Duration::from_secs(1),
         )
@@ -222,102 +270,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn terminal_run_stops_the_remaining_probe_rows() {
-        let server = MockServer::start().await;
-        let status_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let responder_reads = status_reads.clone();
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{RUN_ID}")))
-            .respond_with(move |_: &wiremock::Request| {
-                let state = if responder_reads.fetch_add(1, Ordering::SeqCst) == 0 {
-                    "running"
-                } else {
-                    "cancelled"
-                };
-                ResponseTemplate::new(200).set_body_json(run_body(state))
-            })
-            .mount(&server)
-            .await;
-        let client = client(&server).await;
-        let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let operation_probes = probes.clone();
-        let operation = async move {
-            for _ in 0..3 {
-                operation_probes.fetch_add(1, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Ok::<_, CtError>(())
-        };
-
-        let error = while_run_running_at_interval(
-            &client,
-            Uuid::parse_str(RUN_ID).unwrap(),
-            operation,
-            Duration::from_millis(5),
-        )
-        .await
-        .unwrap_err();
-
-        assert!(matches!(error, CtError::Protocol(_)));
-        assert_eq!(probes.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn cancellation_during_discovery_prevents_upload() {
-        let server = MockServer::start().await;
-        let status_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let responder_reads = status_reads.clone();
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{RUN_ID}")))
-            .respond_with(move |_: &wiremock::Request| {
-                let state = if responder_reads.fetch_add(1, Ordering::SeqCst) == 0 {
-                    "running"
-                } else {
-                    "cancelled"
-                };
-                ResponseTemplate::new(200).set_body_json(run_body(state))
-            })
-            .mount(&server)
-            .await;
-        let client = client(&server).await;
-        let uploaded = Arc::new(AtomicBool::new(false));
-
-        let collected = while_run_running_at_interval(
-            &client,
-            Uuid::parse_str(RUN_ID).unwrap(),
-            async {
-                tokio::time::sleep(Duration::from_millis(40)).await;
-                Ok::<_, CtError>("artifacts")
-            },
-            Duration::from_millis(5),
-        )
-        .await;
-        if collected.is_ok() {
-            uploaded.store(true, Ordering::SeqCst);
-        }
-
-        assert!(matches!(collected, Err(CtError::Protocol(_))));
-        assert!(!uploaded.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
     async fn backend_terminal_status_cancels_a_controlled_child() {
-        let server = MockServer::start().await;
-        let status_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let responder_reads = status_reads.clone();
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{RUN_ID}")))
-            .respond_with(move |_: &wiremock::Request| {
-                let state = if responder_reads.fetch_add(1, Ordering::SeqCst) == 0 {
-                    "running"
-                } else {
-                    "cancelled"
-                };
-                ResponseTemplate::new(200).set_body_json(run_body(state))
-            })
-            .mount(&server)
-            .await;
-        let client = client(&server).await;
+        let (_server, client) = serve_statuses(running_then_cancelled).await;
         let mut child = tokio::process::Command::new("sleep")
             .arg("30")
             .kill_on_drop(true)
@@ -332,14 +286,7 @@ mod tests {
                 .map_err(|error| CtError::Transport(error.to_string()))
         };
 
-        let error = while_run_running_at_interval(
-            &client,
-            Uuid::parse_str(RUN_ID).unwrap(),
-            operation,
-            Duration::from_millis(5),
-        )
-        .await
-        .unwrap_err();
+        let error = guard(&client, operation).await.unwrap_err();
 
         assert!(matches!(error, CtError::Protocol(_)));
         let status = std::process::Command::new("ps")

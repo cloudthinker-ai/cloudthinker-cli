@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 const WORKSPACE_PREFIX: &str = "/v1/workspaces/{workspace_id}/";
 const WORKSPACE_PARAM: &str = "workspace_id";
@@ -192,6 +193,8 @@ impl fmt::Display for Scalar {
 pub struct OperationTable {
     pub base_path: String,
     pub operations: Vec<Operation>,
+    #[serde(skip)]
+    route_index: OnceLock<Arc<RouteIndex>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -403,9 +406,11 @@ fn build_table(spec: &Spec) -> Result<OperationTable, Vec<Issue>> {
         .first()
         .map(|s| s.url.clone())
         .unwrap_or_default();
+    let route_index = OnceLock::from(Arc::new(RouteIndex::build(&operations)));
     Ok(OperationTable {
         base_path,
         operations,
+        route_index,
     })
 }
 
@@ -780,6 +785,15 @@ impl fmt::Display for Method {
 }
 
 impl Method {
+    const fn index(self) -> usize {
+        match self {
+            Self::Get => 0,
+            Self::Post => 1,
+            Self::Patch => 2,
+            Self::Delete => 3,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Get => "GET",
@@ -790,12 +804,16 @@ impl Method {
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.to_ascii_uppercase().as_str() {
-            "GET" => Some(Self::Get),
-            "POST" => Some(Self::Post),
-            "PATCH" => Some(Self::Patch),
-            "DELETE" => Some(Self::Delete),
-            _ => None,
+        if raw.eq_ignore_ascii_case("GET") {
+            Some(Self::Get)
+        } else if raw.eq_ignore_ascii_case("POST") {
+            Some(Self::Post)
+        } else if raw.eq_ignore_ascii_case("PATCH") {
+            Some(Self::Patch)
+        } else if raw.eq_ignore_ascii_case("DELETE") {
+            Some(Self::Delete)
+        } else {
+            None
         }
     }
 
@@ -835,10 +853,14 @@ impl Operation {
             });
         }
         let mut given = self.path_params.iter().zip(values);
-        let mut filled = Vec::new();
-        for segment in self.path.split('/') {
+        let extra: usize = values.iter().map(|v| v.len()).sum::<usize>() + workspace_id.len();
+        let mut out = String::with_capacity(self.path.len() + extra);
+        for (idx, segment) in self.path.split('/').enumerate() {
+            if idx > 0 {
+                out.push('/');
+            }
             match segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-                Some(WORKSPACE_PARAM) => filled.push(workspace_id),
+                Some(WORKSPACE_PARAM) => out.push_str(workspace_id),
                 Some(_) => {
                     let Some((param, value)) = given.next() else {
                         return Err(PathError::Arity {
@@ -851,12 +873,12 @@ impl Operation {
                             name: param.name.clone(),
                         });
                     }
-                    filled.push(value);
+                    out.push_str(value);
                 }
-                None => filled.push(segment),
+                None => out.push_str(segment),
             }
         }
-        Ok(filled.join("/"))
+        Ok(out)
     }
 
     pub fn header(&self, name: &str) -> Option<&Param> {
@@ -874,53 +896,261 @@ impl Operation {
     }
 
     pub fn canonical_path(&self, path: &str) -> String {
-        self.path
-            .split('/')
-            .zip(path.split('/'))
-            .map(|(want, got)| {
-                let name = want.strip_prefix('{').and_then(|s| s.strip_suffix('}'));
-                let uuid = name.is_some_and(|name| {
-                    name == WORKSPACE_PARAM
-                        || self.path_params.iter().any(|param| {
-                            param.name == name && param.format.as_deref() == Some("uuid")
-                        })
-                });
-                match uuid::Uuid::parse_str(got) {
-                    Ok(id) if uuid => id.hyphenated().to_string(),
-                    _ => got.to_string(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("/")
+        let mut out = String::with_capacity(path.len());
+        let mut uuid_buf = uuid::Uuid::encode_buffer();
+        for (idx, (want, got)) in self.path.split('/').zip(path.split('/')).enumerate() {
+            if idx > 0 {
+                out.push('/');
+            }
+            let name = want.strip_prefix('{').and_then(|s| s.strip_suffix('}'));
+            let is_uuid = name.is_some_and(|name| {
+                name == WORKSPACE_PARAM
+                    || self
+                        .path_params
+                        .iter()
+                        .any(|param| param.name == name && param.format.as_deref() == Some("uuid"))
+            });
+            match uuid::Uuid::parse_str(got) {
+                Ok(id) if is_uuid => out.push_str(id.hyphenated().encode_lower(&mut uuid_buf)),
+                _ => out.push_str(got),
+            }
+        }
+        out
     }
 
+    #[cfg(test)]
     fn matches(&self, method: Method, path: &str) -> bool {
         if self.method != method {
             return false;
         }
-        let template: Vec<&str> = self.path.split('/').collect();
-        let actual: Vec<&str> = path.split('/').collect();
-        template.len() == actual.len()
-            && template.iter().zip(&actual).all(|(want, got)| {
-                match want.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-                    Some(WORKSPACE_PARAM) => uuid::Uuid::parse_str(got).is_ok(),
-                    Some(_) => is_safe_segment(got),
-                    None => want == got,
+        let mut template = self.path.split('/');
+        let mut actual = path.split('/');
+        loop {
+            match (template.next(), actual.next()) {
+                (Some(want), Some(got)) => {
+                    let ok = match want.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                        Some(WORKSPACE_PARAM) => uuid::Uuid::parse_str(got).is_ok(),
+                        Some(_) => is_safe_segment(got),
+                        None => want == got,
+                    };
+                    if !ok {
+                        return false;
+                    }
                 }
-            })
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
     }
+}
+
+#[derive(Debug)]
+struct TrieNode {
+    min_op: usize,
+    op_index: Option<usize>,
+    literals: Box<[(Box<str>, usize)]>,
+    workspace_child: Option<usize>,
+    param_child: Option<usize>,
+}
+
+struct BuildNode {
+    min_op: usize,
+    op_index: Option<usize>,
+    literals: BTreeMap<String, usize>,
+    workspace_child: Option<usize>,
+    param_child: Option<usize>,
+}
+
+impl BuildNode {
+    fn new(min_op: usize) -> Self {
+        Self {
+            min_op,
+            op_index: None,
+            literals: BTreeMap::new(),
+            workspace_child: None,
+            param_child: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct RouteIndex {
+    roots: [Box<[Option<usize>]>; 4],
+    nodes: Box<[TrieNode]>,
+}
+
+impl RouteIndex {
+    fn build(operations: &[Operation]) -> Self {
+        let mut roots: [Vec<Option<usize>>; 4] = Default::default();
+        let mut nodes: Vec<BuildNode> = Vec::new();
+        for (op_idx, op) in operations.iter().enumerate() {
+            let seg_count = path_segment_count(&op.path);
+            let method_roots = &mut roots[op.method.index()];
+            if method_roots.len() <= seg_count {
+                method_roots.resize(seg_count + 1, None);
+            }
+            let mut curr = match method_roots[seg_count] {
+                Some(idx) => idx,
+                None => {
+                    let idx = nodes.len();
+                    nodes.push(BuildNode::new(op_idx));
+                    method_roots[seg_count] = Some(idx);
+                    idx
+                }
+            };
+            for segment in op.path.split('/') {
+                if let Some(node) = nodes.get_mut(curr) {
+                    node.min_op = node.min_op.min(op_idx);
+                }
+                let next = match segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                    Some(WORKSPACE_PARAM) => {
+                        let existing = nodes.get(curr).and_then(|n| n.workspace_child);
+                        match existing {
+                            Some(child) => child,
+                            None => {
+                                let child = nodes.len();
+                                nodes.push(BuildNode::new(op_idx));
+                                if let Some(node) = nodes.get_mut(curr) {
+                                    node.workspace_child = Some(child);
+                                }
+                                child
+                            }
+                        }
+                    }
+                    Some(_) => {
+                        let existing = nodes.get(curr).and_then(|n| n.param_child);
+                        match existing {
+                            Some(child) => child,
+                            None => {
+                                let child = nodes.len();
+                                nodes.push(BuildNode::new(op_idx));
+                                if let Some(node) = nodes.get_mut(curr) {
+                                    node.param_child = Some(child);
+                                }
+                                child
+                            }
+                        }
+                    }
+                    None => {
+                        let existing = nodes
+                            .get(curr)
+                            .and_then(|n| n.literals.get(segment).copied());
+                        match existing {
+                            Some(child) => child,
+                            None => {
+                                let child = nodes.len();
+                                nodes.push(BuildNode::new(op_idx));
+                                if let Some(node) = nodes.get_mut(curr) {
+                                    node.literals.insert(segment.to_owned(), child);
+                                }
+                                child
+                            }
+                        }
+                    }
+                };
+                curr = next;
+            }
+            if let Some(leaf) = nodes.get_mut(curr) {
+                leaf.min_op = leaf.min_op.min(op_idx);
+                leaf.op_index.get_or_insert(op_idx);
+            }
+        }
+        let frozen_nodes = nodes
+            .into_iter()
+            .map(|node| TrieNode {
+                min_op: node.min_op,
+                op_index: node.op_index,
+                literals: node
+                    .literals
+                    .into_iter()
+                    .map(|(k, v)| (k.into_boxed_str(), v))
+                    .collect(),
+                workspace_child: node.workspace_child,
+                param_child: node.param_child,
+            })
+            .collect();
+        let [r0, r1, r2, r3] = roots;
+        Self {
+            roots: [
+                r0.into_boxed_slice(),
+                r1.into_boxed_slice(),
+                r2.into_boxed_slice(),
+                r3.into_boxed_slice(),
+            ],
+            nodes: frozen_nodes,
+        }
+    }
+
+    fn match_raw(&self, method: Method, path: &str) -> Option<usize> {
+        let seg_count = path_segment_count(path);
+        let root = self.roots[method.index()]
+            .get(seg_count)
+            .copied()
+            .flatten()?;
+        let mut best = None;
+        self.search(root, path, &mut best);
+        best
+    }
+
+    fn search(&self, node_idx: usize, rest: &str, best: &mut Option<usize>) {
+        let Some(node) = self.nodes.get(node_idx) else {
+            return;
+        };
+        if best.is_some_and(|b| node.min_op >= b) {
+            return;
+        }
+        let (seg, next) = match rest.split_once('/') {
+            Some((seg, tail)) => (seg, Some(tail)),
+            None => (rest, None),
+        };
+        let mut visit = |child_idx: usize| match next {
+            Some(tail) => self.search(child_idx, tail, best),
+            None => {
+                if let Some(op_idx) = self.nodes.get(child_idx).and_then(|c| c.op_index) {
+                    *best = Some(best.map_or(op_idx, |b| b.min(op_idx)));
+                }
+            }
+        };
+        if let Ok(pos) = node
+            .literals
+            .binary_search_by(|(key, _)| key.as_ref().cmp(seg))
+            && let Some(&(_, child_idx)) = node.literals.get(pos)
+        {
+            visit(child_idx);
+        }
+        if let Some(child_idx) = node.workspace_child
+            && uuid::Uuid::parse_str(seg).is_ok()
+        {
+            visit(child_idx);
+        }
+        if let Some(child_idx) = node.param_child
+            && is_safe_segment(seg)
+        {
+            visit(child_idx);
+        }
+    }
+}
+
+fn path_segment_count(path: &str) -> usize {
+    path.bytes().filter(|&b| b == b'/').count() + 1
 }
 
 impl OperationTable {
     pub fn find(&self, id: &str) -> Option<&Operation> {
-        self.operations.iter().find(|op| op.id == id)
+        self.operations
+            .binary_search_by(|op| op.id.as_str().cmp(id))
+            .ok()
+            .and_then(|idx| self.operations.get(idx))
     }
 
     pub fn match_raw(&self, method: Method, path: &str) -> Result<&Operation, PathError> {
         check_raw_path(path)?;
-        self.operations
-            .iter()
-            .find(|op| op.matches(method, path))
+        let index = self
+            .route_index
+            .get_or_init(|| Arc::new(RouteIndex::build(&self.operations)));
+        index
+            .match_raw(method, path)
+            .and_then(|idx| self.operations.get(idx))
             .ok_or_else(|| PathError::NoMatch {
                 method,
                 path: path.to_string(),
@@ -943,4 +1173,156 @@ fn is_safe_segment(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_spec() -> Vec<u8> {
+        let spec = serde_json::json!({
+            "openapi": "3.1.0",
+            "servers": [{ "url": "/api/public" }],
+            "paths": {
+                "/v1/token": {
+                    "get": {
+                        "operationId": "token.get",
+                        "x-audience": "public",
+                        "responses": { "200": { "description": "ok" } }
+                    }
+                },
+                "/v1/workspaces/{workspace_id}/reviews/items/{item_id}": {
+                    "parameters": [
+                        { "name": "workspace_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "item_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "get": {
+                        "operationId": "reviews.items.get",
+                        "x-permission": "reviews:read",
+                        "x-audience": "public",
+                        "responses": { "200": { "description": "ok" } }
+                    }
+                },
+                "/v1/workspaces/{workspace_id}/reviews/items/summary": {
+                    "parameters": [
+                        { "name": "workspace_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "get": {
+                        "operationId": "reviews.items.summary",
+                        "x-permission": "reviews:read",
+                        "x-audience": "public",
+                        "responses": { "200": { "description": "ok" } }
+                    }
+                },
+                "/v1/workspaces/{workspace_id}/reviews/items/special/bar": {
+                    "parameters": [
+                        { "name": "workspace_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "get": {
+                        "operationId": "reviews.items.special_bar",
+                        "x-permission": "reviews:read",
+                        "x-audience": "public",
+                        "responses": { "200": { "description": "ok" } }
+                    }
+                },
+                "/v1/workspaces/{workspace_id}/reviews/items/{item_id}/baz": {
+                    "parameters": [
+                        { "name": "workspace_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "item_id", "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "get": {
+                        "operationId": "reviews.items.item_baz",
+                        "x-permission": "reviews:read",
+                        "x-audience": "public",
+                        "responses": { "200": { "description": "ok" } }
+                    }
+                }
+            }
+        });
+        serde_json::to_vec(&spec).unwrap_or_default()
+    }
+
+    #[test]
+    fn route_trie_matches_linear_scan_including_backtracking_and_roundtrip() {
+        let table = parse(&sample_spec()).ok();
+        assert!(table.is_some());
+        let Some(table) = table else {
+            return;
+        };
+        let ws = "11111111-1111-4111-8111-111111111111";
+        let item = "22222222-2222-4222-8222-222222222222";
+        let probes = [
+            (Method::Get, "/v1/token".to_string()),
+            (Method::Post, "/v1/token".to_string()),
+            (
+                Method::Get,
+                format!("/v1/workspaces/{ws}/reviews/items/{item}"),
+            ),
+            (
+                Method::Get,
+                format!("/v1/workspaces/{ws}/reviews/items/summary"),
+            ),
+            (
+                Method::Get,
+                format!("/v1/workspaces/{ws}/reviews/items/special/bar"),
+            ),
+            (
+                Method::Get,
+                format!("/v1/workspaces/{ws}/reviews/items/special/baz"),
+            ),
+            (
+                Method::Get,
+                "/v1/workspaces/not-a-uuid/reviews/items/summary".to_string(),
+            ),
+            (
+                Method::Get,
+                format!("/v1/workspaces/{ws}/reviews/items/unknown/route"),
+            ),
+        ];
+        // Also test deserialized OperationTable where OnceLock starts empty.
+        let serialized = serde_json::to_vec(&table).unwrap_or_default();
+        let roundtrip: Option<OperationTable> = serde_json::from_slice(&serialized).ok();
+        assert!(roundtrip.is_some());
+        let Some(roundtrip) = roundtrip else {
+            return;
+        };
+        for (method, path) in &probes {
+            let expected = table
+                .operations
+                .iter()
+                .find(|op| op.matches(*method, path))
+                .map(|op| op.id.as_str());
+            let got = table.match_raw(*method, path).ok().map(|op| op.id.as_str());
+            let got_rt = roundtrip
+                .match_raw(*method, path)
+                .ok()
+                .map(|op| op.id.as_str());
+            assert_eq!(got, expected, "mismatch for {method} {path}");
+            assert_eq!(got_rt, expected, "roundtrip mismatch for {method} {path}");
+        }
+        assert_eq!(
+            table.find("reviews.items.item_baz").map(|o| o.id.as_str()),
+            Some("reviews.items.item_baz")
+        );
+        assert!(table.find("nonexistent.op").is_none());
+        assert_eq!(Method::parse("get"), Some(Method::Get));
+        assert_eq!(Method::parse("PoSt"), Some(Method::Post));
+        assert_eq!(Method::parse("PUT"), None);
+
+        let Some(op) = table.find("reviews.items.get") else {
+            return;
+        };
+        assert_eq!(
+            op.fill_path(Some(ws), &[item]),
+            Ok(format!("/v1/workspaces/{ws}/reviews/items/{item}"))
+        );
+        assert_eq!(
+            op.canonical_path(&format!(
+                "/v1/workspaces/{}/reviews/items/{}",
+                ws.to_ascii_uppercase(),
+                item.to_ascii_uppercase()
+            )),
+            format!("/v1/workspaces/{ws}/reviews/items/{item}")
+        );
+    }
 }

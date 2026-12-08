@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Read;
 
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
@@ -136,7 +137,8 @@ fn parse_command(
     table: &OperationTable,
     argv: Vec<String>,
 ) -> Result<(&Operation, ArgMatches, Option<String>), Stop> {
-    let matches = command_tree(table)
+    let tree = targeted_command_tree(table, &argv);
+    let matches = tree
         .try_get_matches_from(std::iter::once("cloudthinker".to_string()).chain(argv))
         .map_err(Stop::Clap)?;
     let mut words = Vec::new();
@@ -151,6 +153,86 @@ fn parse_command(
         .find(|op| op.cli.words() == words)
         .ok_or_else(unknown)?;
     Ok((op, leaf.clone(), None))
+}
+
+fn is_subcommand_token(arg: &str) -> bool {
+    !arg.is_empty() && !arg.starts_with('-') && arg != "help"
+}
+
+fn targeted_command_tree(table: &OperationTable, argv: &[String]) -> Command {
+    let Some(module) = argv.first().filter(|arg| is_subcommand_token(arg)) else {
+        return command_tree(table);
+    };
+    if let (Some(resource), Some(verb)) = (
+        argv.get(1).filter(|arg| is_subcommand_token(arg)),
+        argv.get(2).filter(|arg| is_subcommand_token(arg)),
+    ) && let Some(op) = table.operations.iter().find(|op| {
+        op.cli.module == *module
+            && op.cli.resource.as_deref() == Some(resource.as_str())
+            && op.cli.verb == *verb
+    }) {
+        let resource_cmd = Command::new(resource.clone())
+            .about(format!("{module} {resource}"))
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(verb_command(op, op.cli.verb.clone()));
+        let module_cmd = Command::new(module.clone())
+            .about(format!("CloudThinker {module} public API"))
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(resource_cmd);
+        return Command::new("cloudthinker")
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(module_cmd);
+    }
+    if let Some(second) = argv.get(1).filter(|arg| is_subcommand_token(arg)) {
+        if let Some(op) = table.operations.iter().find(|op| {
+            op.cli.module == *module && op.cli.resource.is_none() && op.cli.verb == *second
+        }) {
+            let module_cmd = Command::new(module.clone())
+                .about(format!("CloudThinker {module} public API"))
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(verb_command(op, op.cli.verb.clone()));
+            return Command::new("cloudthinker")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(module_cmd);
+        }
+        let resource_ops: Vec<&Operation> = table
+            .operations
+            .iter()
+            .filter(|op| {
+                op.cli.module == *module && op.cli.resource.as_deref() == Some(second.as_str())
+            })
+            .collect();
+        if !resource_ops.is_empty() {
+            let mut resource_cmd = Command::new(second.clone())
+                .about(format!("{module} {second}"))
+                .subcommand_required(true)
+                .arg_required_else_help(true);
+            for op in resource_ops {
+                resource_cmd = resource_cmd.subcommand(verb_command(op, op.cli.verb.clone()));
+            }
+            let module_cmd = Command::new(module.clone())
+                .about(format!("CloudThinker {module} public API"))
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(resource_cmd);
+            return Command::new("cloudthinker")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(module_cmd);
+        }
+    }
+    if table.operations.iter().any(|op| op.cli.module == *module) {
+        return Command::new("cloudthinker")
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .subcommand(module_command(table, module));
+    }
+    command_tree(table)
 }
 
 fn parse_api(
@@ -262,50 +344,58 @@ pub async fn list(base_url: &str, workspace: Option<&str>, json: bool) -> ExitCo
     }
 }
 
+fn module_command(table: &OperationTable, module: &str) -> Command {
+    let mut direct: Vec<&Operation> = Vec::new();
+    let mut by_resource: BTreeMap<&str, Vec<&Operation>> = BTreeMap::new();
+    for op in table.operations.iter().filter(|op| op.cli.module == module) {
+        match op.cli.resource.as_deref() {
+            None => direct.push(op),
+            Some(resource) => by_resource.entry(resource).or_default().push(op),
+        }
+    }
+    build_module_command(module, &direct, &by_resource)
+}
+
+fn build_module_command(
+    module: &str,
+    direct: &[&Operation],
+    by_resource: &BTreeMap<&str, Vec<&Operation>>,
+) -> Command {
+    let mut module_cmd = Command::new(module.to_string())
+        .about(format!("CloudThinker {module} public API"))
+        .subcommand_required(true)
+        .arg_required_else_help(true);
+    for op in direct {
+        module_cmd = module_cmd.subcommand(verb_command(op, op.cli.verb.clone()));
+    }
+    for (resource, ops) in by_resource {
+        let mut resource_cmd = Command::new((*resource).to_string())
+            .about(format!("{module} {resource}"))
+            .subcommand_required(true)
+            .arg_required_else_help(true);
+        for op in ops {
+            resource_cmd = resource_cmd.subcommand(verb_command(op, op.cli.verb.clone()));
+        }
+        module_cmd = module_cmd.subcommand(resource_cmd);
+    }
+    module_cmd
+}
+
 fn command_tree(table: &OperationTable) -> Command {
     let mut root = Command::new("cloudthinker")
         .subcommand_required(true)
         .arg_required_else_help(true);
-    let mut modules: Vec<&str> = table
-        .operations
-        .iter()
-        .map(|op| op.cli.module.as_str())
-        .collect();
-    modules.sort_unstable();
-    modules.dedup();
-    for module in modules {
-        let ops: Vec<&Operation> = table
-            .operations
-            .iter()
-            .filter(|op| op.cli.module == module)
-            .collect();
-        let mut module_cmd = Command::new(module.to_string())
-            .about(format!("CloudThinker {module} public API"))
-            .subcommand_required(true)
-            .arg_required_else_help(true);
-        for op in ops.iter().filter(|op| op.cli.resource.is_none()) {
-            module_cmd = module_cmd.subcommand(verb_command(op, op.cli.verb.clone()));
+    type ModuleGroup<'a> = (Vec<&'a Operation>, BTreeMap<&'a str, Vec<&'a Operation>>);
+    let mut grouped: BTreeMap<&str, ModuleGroup<'_>> = BTreeMap::new();
+    for op in &table.operations {
+        let (direct, by_resource) = grouped.entry(op.cli.module.as_str()).or_default();
+        match op.cli.resource.as_deref() {
+            None => direct.push(op),
+            Some(resource) => by_resource.entry(resource).or_default().push(op),
         }
-        let mut resources: Vec<&str> = ops
-            .iter()
-            .filter_map(|op| op.cli.resource.as_deref())
-            .collect();
-        resources.sort_unstable();
-        resources.dedup();
-        for resource in resources {
-            let mut resource_cmd = Command::new(resource.to_string())
-                .about(format!("{module} {resource}"))
-                .subcommand_required(true)
-                .arg_required_else_help(true);
-            for op in ops
-                .iter()
-                .filter(|op| op.cli.resource.as_deref() == Some(resource))
-            {
-                resource_cmd = resource_cmd.subcommand(verb_command(op, op.cli.verb.clone()));
-            }
-            module_cmd = module_cmd.subcommand(resource_cmd);
-        }
-        root = root.subcommand(module_cmd);
+    }
+    for (module, (direct, by_resource)) in grouped {
+        root = root.subcommand(build_module_command(module, &direct, &by_resource));
     }
     root
 }

@@ -261,6 +261,23 @@ cloudthinker doctor --report --message "chat hangs on my VPN"
 cloudthinker doctor --report --out report.json     # save it, then email support@cloudthinker.io
 ```
 
+Let a coding agent fix it:
+
+```sh
+cloudthinker doctor --fix                # CloudThinker Agent, else the first installed of
+                                         # claude, codex, gemini, copilot, opencode, pi, droid, agy, kiro-cli
+cloudthinker doctor --fix --agent codex  # pick the agent
+cloudthinker doctor --fix --print        # print a block to paste into any agent
+```
+
+`--fix` runs the same checks, writes them with your last crash and a fix
+playbook to `doctor-fix/<time>/` in the settings folder (home folder, tokens and
+environment values removed), and starts the agent there. The agent asks what
+went wrong, runs a fix only after you say yes, and ends with
+`doctor --report` when it cannot fix the problem. An outside agent sends the facts
+to its own model provider, so `--fix` asks before it starts one; the playbook
+tells every agent never to read your login file. The newest 5 sessions are kept.
+
 `doctor --report` shows the exact report before it asks, and adds the recent
 CLI log only if you also say yes to that. Without a terminal it needs `--yes`
 and never adds the log.
@@ -605,8 +622,7 @@ cloudthinker logout                 # the selected or active workspace only
 cloudthinker logout --all           # every workspace for this host
 ```
 
-For CI and scripts, sign in with an access token (`ct_pat_...`) from the
-token page. Pipe it on stdin; the CLI refuses a token typed on screen:
+For CI and scripts, sign in with a workspace API token (`ct_sat_...`, or `ct_wit_...` from CI) from **Workspace settings → Access & keys → API tokens**. Pipe it on stdin; the CLI refuses a token typed on screen:
 
 ```sh
 cloudthinker login --token < token.txt

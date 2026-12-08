@@ -9,6 +9,13 @@ use crate::net_error::Why;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OsSupport {
     Current,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(
+            dead_code,
+            reason = "only a Linux kernel can need the compatibility fallback"
+        )
+    )]
     Fallback {
         note: &'static str,
     },
@@ -35,6 +42,7 @@ fn parse_version_pair(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
+#[cfg(target_os = "linux")]
 fn parse_linux_kernel(release: &str) -> Option<(String, OsSupport)> {
     let (major, minor) = parse_version_pair(release)?;
     let support = match (major, minor) {
@@ -51,6 +59,7 @@ fn parse_linux_kernel(release: &str) -> Option<(String, OsSupport)> {
     Some((release.trim().to_owned(), support))
 }
 
+#[cfg(target_os = "linux")]
 fn detect_wsl(kernel_release: Option<&str>) -> Option<&'static str> {
     if let Some(release) = kernel_release {
         let lower = release.to_ascii_lowercase();
@@ -70,6 +79,7 @@ fn detect_wsl(kernel_release: Option<&str>) -> Option<&'static str> {
     None
 }
 
+#[cfg(target_os = "linux")]
 fn linux_distro_name() -> String {
     if let Ok(text) = std::fs::read_to_string("/etc/os-release")
         && let Some(pretty) = text

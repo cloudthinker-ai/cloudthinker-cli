@@ -1,3 +1,41 @@
+## [0.13.10]
+
+- API calls, local reviews and remote uploads run faster.
+- Cyber commands start faster and download less.
+- Sign in a script or CI job with a workspace service account token (`ct_sat_...`) or a workload identity token (`ct_wit_...`): pipe it to `cloudthinker login --token`.
+- Cyber commands use the current Cyber API. Update to keep `cloudthinker cyber` working after the old API is removed.
+- Every list command accepts both `ls` and `list`, and `auth list` shows your saved logins.
+- `doctor` prints a long fix command in full on its own line instead of cutting it off.
+- A failed `chat` run says what happened in plain words, for example that your organization is out of credits.
+- When the server explains an error, such as a feature an admin turned off, the CLI shows that message and no longer sends a crash report for it.
+- `cloudthinker agent` no longer prints a tool search warning on every run, and it can check a Connection's saved status without running a live Test.
+- `cloudthinker cyber finding ls --status` now accepts canonical Cyber statuses (`confirmed`, `fixed`, `dismissed`, `needs-verification`, `accepted`) instead of retired `open` and `resolved` values.
+- Add `cloudthinker cyber pentest <target>` with a native Rust local Peer Git investigation engine (`cyber git` worktrees, safety-only `pre-commit`/`post-commit` hooks, `blob-put` offload, endpoint/CWE deduplication, global novelty Momentum, auto-generated `main:BOARD.md`, and `latest.bundle` crash recovery) matching the Cloud Pentest workflow with zero Python dependency.
+- Fix `cloudthinker cyber config` TOML escaping and parsing so `#` in quoted URLs and `\` in paths round-trip safely without injection.
+- Fix `cloudthinker cyber git integrate` exit status and counts when peer branches are blocked or conflicted, and target the teammate's own worktree in hook remediation commands.
+- Preserve multiline formatting in `cloudthinker cyber finding get` and `cloudthinker cyber probe surface` output.
+- `cloudthinker cyber pentest --mode fortress` teammates now coordinate only through `main:BOARD.md` and Git commits, matching the simplified Cloud Pentest Peer Git contract.
+- Add `cloudthinker cyber git check-novelty` with typed 4-state world tables (`confirmed`, `candidate`, `blocked`, `refuted`), high/critical evidence gating (`[NEEDS EVIDENCE]`), canonical endpoint/CWE normalization (bare paths to `GET /path`, `:id`/`{name}`/`<name>` placeholders to `{id}`, OWASP prose labels to `CWE-NNN`), same-endpoint sibling CWE warnings, and `BOARD.md` surface union in lockstep with Cloud Pentest.
+- Refresh the generated API client for Cyber Testing mode, Safety, stop-rule time caps and credit limits; `cloudthinker cyber` launches keep their current behaviour.
+- Add risk-ranked `unworked_surface` (`P1`–`P4` with write-verb boost), 8-bucket `coverage_by_class` / `coverage_gaps`, auto-clearing `blocked_auth_required` handoff, compact `BOARD.md` rendering, CWE synonym-family deduplication (`info_exposure`, `authz_access`, `file_exposure`), dated-log / embedded-ID / repeated-segment path normalization, and P1/P2-aware Momentum patience to `cloudthinker cyber git` in lockstep with Cloud Pentest.
+- Add collection-vs-`{id}` sibling deduplication, cross-verb `CWE-434` deduplication, and `CWE-538` `file_exposure` synonym-family deduplication to `cloudthinker cyber git check-novelty` in lockstep with Cloud Pentest.
+- `cloudthinker auth login --token` now says it takes a workspace API token (`ct_sat_…`); older `ct_pat_` personal tokens still work until they expire or an admin revokes them.
+- Compact `BOARD.md` at high cluster counts (>35 confirmed findings, 64-char summaries, 25-line Ruled-out cap, 12-line Notes cap) and add `CWE-321`/`CWE-693` to `client_config_crypto` in `cloudthinker cyber git` in lockstep with Cloud Pentest.
+- Cap `## Blocked` at 20 lines (`+N more`) in `BOARD.md` rendered by `cloudthinker cyber git` in lockstep with Cloud Pentest to keep large multi-peer boards under the 16 KiB limit.
+- Cyber local runs keep going through short network or server errors instead of stopping on the first failed status check.
+- `cyber run status --wait` exits 1 when the run ends failed or cancelled.
+- `cyber run open` checks local settings before it creates an App, and saves the App only after the run starts.
+- `cyber discover` reuses an earlier crawl only when its inputs match and its runner succeeded, and reports failures with exit 1 instead of 2.
+- `cyber run session` reads long transcripts in full and warns when it has to stop early.
+- `cyber config set` rejects keys with empty parts instead of writing invalid TOML.
+- API failures include the server's error code when available so users can report the specific failure.
+- Keep `cloudthinker cyber git` finding integration in lockstep with Fortress Cloud Pentest: collapse duplicate JWT-signature (`CWE-347`) and concurrent same-family or `GET` exposure findings, rank verified clean records ahead of forged or placeholder proofs, and guard uninstantiated placeholder tokens.
+- Harden `cloudthinker cyber git` integration parity with Fortress Cloud Pentest: strip NUL (`\x00`) bytes when writing JSON projections, expand unsigned-token forgery and single-quoted/apostrophe/setup-only placeholder guards, reject unwitnessed SPA HTML shell API false positives, and collapse same-severity `GET` `info_exposure` findings against confirmed `authz_access`.
+- Keep `cloudthinker cyber git` confirmation guards in lockstep with Fortress Cloud Pentest: reject `<date>`, `<md5>`, `<plaintext>`, and delimited single-letter placeholder tokens, demote unwitnessed self-referential `GET /*/2fa|mfa|totp/status` claims without cross-endpoint misuse proof, and preserve witness-verified findings with canonical `{id}` route titles.
+- `cloudthinker doctor --fix` starts a coding agent with your doctor checks, last crash and a fix playbook; it runs fixes only after you say yes and ends with `doctor --report` when it cannot fix the problem.
+- `--fix` uses CloudThinker Agent, else asks before starting the first installed of Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Pi, Droid, Antigravity or Kiro; `--agent` picks one and `--print` prints a block to paste into any agent.
+- A failing `doctor` and a crash now point to `doctor --fix`.
+
 ## [0.13.9]
 
 - Run `cloudthinker update` to install signed releases. Self-hosted servers follow stable releases.

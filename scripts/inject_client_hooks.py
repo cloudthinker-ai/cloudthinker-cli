@@ -3,8 +3,7 @@
 
 The orphan rule keeps the impl inside the generated crate, and `make gen`
 deletes that crate first, so the hook source lives in `client_hooks.rs` and
-this step re-appends it. The hook adds `cyber_vocabulary=2` to every
-`/api/v1/cyber/**` and `/api/v1/appsec/**` request, sends the CLI version and
+this step re-appends it. The hook sends the CLI version and
 command headers, and reports each call with its route template, read from the
 committed snapshot into `ROUTES`. Idempotent.
 """

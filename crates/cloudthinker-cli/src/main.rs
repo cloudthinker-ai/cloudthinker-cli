@@ -33,8 +33,8 @@ use cloudthinker_client::OriginSource;
 use cloudthinker_client::{
     APPROVALS_DEFAULT_LIMIT, APPROVALS_MAX_LIMIT, ApprovalKind, ApprovalListQuery,
     ConversationSearchMatchMode, ConversationSearchQuery, ConversationSearchTimeField,
-    CyberFindingStatus, CyberIntensity, CyberSeverity, CyberTriageState, FindingFilter,
-    IncidentStatus, PolicyImportMode, PolicyImportOptions, RecommendationStatus,
+    CyberFindingStatus, CyberIntensity, CyberSeverity, CyberTriageState, IncidentStatus,
+    PolicyImportMode, PolicyImportOptions, RecommendationStatus,
 };
 use uuid::Uuid;
 
@@ -144,19 +144,21 @@ impl From<RecommendationStatusArg> for RecommendationStatus {
 /// A finding's agent-owned status, as a `finding ls` filter.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum FindingStatusArg {
-    Open,
-    Resolved,
+    Confirmed,
+    Fixed,
     Dismissed,
     NeedsVerification,
+    Accepted,
 }
 
 impl From<FindingStatusArg> for CyberFindingStatus {
     fn from(value: FindingStatusArg) -> Self {
         match value {
-            FindingStatusArg::Open => CyberFindingStatus::Open,
-            FindingStatusArg::Resolved => CyberFindingStatus::Resolved,
+            FindingStatusArg::Confirmed => CyberFindingStatus::Confirmed,
+            FindingStatusArg::Fixed => CyberFindingStatus::Fixed,
             FindingStatusArg::Dismissed => CyberFindingStatus::Dismissed,
             FindingStatusArg::NeedsVerification => CyberFindingStatus::NeedsVerification,
+            FindingStatusArg::Accepted => CyberFindingStatus::Accepted,
         }
     }
 }
@@ -302,7 +304,7 @@ enum Command {
     },
     #[command(
         about = "Diagnose this machine: login, API access, Connections, the agent, releases, terminal, and install paths",
-        long_about = "Read the server address and its source, the selected credential source, the signed-in account and workspace, API reachability, and up to 20 recorded Connection test snapshots. Also read the installed agent version, the skills the agent will load, the newest release on your update channel (stable on app.cloudthinker.io, dev elsewhere; skipped when offline), what your terminal supports from its environment, AGENTS.md or CLAUDE.md in this folder, and every install path with the steps to remove CloudThinker. No provider test, retry, repair, browser, login, or model is started.\n\nStored credentials may refresh through the normal guarded authentication flow. Doctor does not inspect or migrate legacy keyring logins. If compatible file credentials are absent, run cloudthinker whoami to inspect or migrate an older login before signing in again. Workspace selection never changes the active login.\n\nRequests use a 3-second timeout, credential locks wait up to 1 second, and Connection reads share a 15-second budget with concurrency 4. Network work is budgeted to finish within 70 seconds; local filesystem stalls are outside this bound. A recorded success can come from persisted Connection status and is not a fresh provider test. Server version compatibility is not checked. A CLOUDTHINKER_URL that differs from the default saved by login --url warns.\n\nStatuses: healthy, warn, error, skipped, unknown. Pending tests and no installed Connections warn without failing. Unknown phases or omitted snapshots fail with exit 1. Exits retain the CLI contract: 0 success/warnings, 1 failed/incomplete checks or transport errors, 2 invalid selection/request, 3 authentication/permission, 4 an explicit diagnostic deadline, 130 interrupted Connection reads.\n\nSomething broke? Run doctor --report to see exactly what would be sent (your last crash, these checks and your --message, with no tokens, environment values, paths or names), then answer y to send it; the recent log goes only if you also say y to that. --out <FILE> saves the report for you to email to support@cloudthinker.io instead. Crash reports send by themselves; turn that off with cloudthinker config set reports.auto false, or set CLOUDTHINKER_CLI_NO_REPORTS=1 to never send any."
+        long_about = "Read the server address and its source, the selected credential source, the signed-in account and workspace, API reachability, and up to 20 recorded Connection test snapshots. Also read the installed agent version, the skills the agent will load, the newest release on your update channel (stable on app.cloudthinker.io, dev elsewhere; skipped when offline), what your terminal supports from its environment, AGENTS.md or CLAUDE.md in this folder, and every install path with the steps to remove CloudThinker. No provider test, retry, repair, browser, login, or model is started.\n\nStored credentials may refresh through the normal guarded authentication flow. Doctor does not inspect or migrate legacy keyring logins. If compatible file credentials are absent, run cloudthinker whoami to inspect or migrate an older login before signing in again. Workspace selection never changes the active login.\n\nRequests use a 3-second timeout, credential locks wait up to 1 second, and Connection reads share a 15-second budget with concurrency 4. Network work is budgeted to finish within 70 seconds; local filesystem stalls are outside this bound. A recorded success can come from persisted Connection status and is not a fresh provider test. Server version compatibility is not checked. A CLOUDTHINKER_URL that differs from the default saved by login --url warns.\n\nStatuses: healthy, warn, error, skipped, unknown. Pending tests and no installed Connections warn without failing. Unknown phases or omitted snapshots fail with exit 1. Exits retain the CLI contract: 0 success/warnings, 1 failed/incomplete checks or transport errors, 2 invalid selection/request, 3 authentication/permission, 4 an explicit diagnostic deadline, 130 interrupted Connection reads.\n\nSomething broke? Run doctor --report to see exactly what would be sent (your last crash, these checks and your --message, with no tokens, environment values, paths or names), then answer y to send it; the recent log goes only if you also say y to that. --out <FILE> saves the report for you to email to support@cloudthinker.io instead.\n\nWant it fixed? Run doctor --fix to start a coding agent on this machine (CloudThinker Agent first, then the first installed of Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Pi, Droid, Antigravity and Kiro; pick one with --agent) with these checks, your last crash and a fix playbook. It asks what went wrong, investigates, runs fixes only after you say yes, and ends with doctor --report when it cannot fix the problem. The session files go to doctor-fix/<time>/ in the CloudThinker settings folder, with your home folder, tokens and environment values removed. --print prints the playbook and facts to paste into any agent instead. Crash reports send by themselves; turn that off with cloudthinker config set reports.auto false, or set CLOUDTHINKER_CLI_NO_REPORTS=1 to never send any."
     )]
     Doctor {
         #[arg(
@@ -312,6 +314,8 @@ enum Command {
         json: bool,
         #[command(flatten)]
         report: commands::doctor::ReportArgs,
+        #[command(flatten)]
+        fix: commands::doctor_fix::FixArgs,
     },
     /// List or switch the workspace logins saved on this machine.
     Auth(AuthArgs),
@@ -373,7 +377,7 @@ struct LoginArgs {
     #[arg(long, hide = true)]
     no_browser: bool,
 
-    /// Read a CloudThinker access token (ct_pat_...) from stdin instead of signing in; for CI and scripts.
+    /// Read a workspace API token (ct_sat_... or ct_wit_...) from stdin instead of signing in; for CI and scripts.
     #[arg(long, conflicts_with_all = ["device_auth", "no_browser"])]
     token: bool,
 }
@@ -389,6 +393,7 @@ enum AuthSub {
     /// Print the current access token for a tool that shells out for a bearer; it is a secret.
     Token,
     /// List the workspace logins saved on this machine and mark the active one; `whoami` checks it live.
+    #[command(visible_aliases = ["list", "ls"])]
     Status {
         /// Print JSON on stdout instead of text.
         #[arg(long)]
@@ -551,6 +556,7 @@ enum ChatSub {
         timeout: u64,
     },
     /// List recent headless runs in the selected workspace.
+    #[command(visible_alias = "list")]
     Ls {
         /// Only show runs in this conversation.
         #[arg(long)]
@@ -617,6 +623,7 @@ struct CyberAppArgs {
 #[derive(Debug, Subcommand)]
 enum CyberAppSub {
     /// List Apps visible in the selected workspace.
+    #[command(visible_alias = "list")]
     Ls {
         /// Print JSON on stdout instead of text.
         #[arg(long)]
@@ -633,6 +640,7 @@ struct CyberDomainArgs {
 #[derive(Debug, Subcommand)]
 enum CyberDomainSub {
     /// List workspace domains and their ownership proof.
+    #[command(visible_alias = "list")]
     Ls {
         /// Print JSON on stdout instead of text.
         #[arg(long)]
@@ -713,39 +721,7 @@ enum CyberRunSub {
     },
     /// Resolve or create an App, check setup, start a local run, and attach this agent session.
     #[command(hide = true)]
-    Open {
-        /// Existing App UUID or exact App name.
-        #[arg(long)]
-        app: Option<String>,
-        /// Create an App when --app does not resolve.
-        #[arg(long)]
-        name: Option<String>,
-        /// Target used when creating an App.
-        #[arg(long)]
-        target: Option<String>,
-        /// Select OWASP API coverage when creating an App.
-        #[arg(long)]
-        api: bool,
-        /// How far a probe may push. Mode and scan-focus are derived, not set.
-        #[arg(long, value_enum)]
-        intensity: Option<IntensityArg>,
-        /// The agent session's conversation to attach the run to.
-        #[arg(long, env = "CLOUDTHINKER_CONVERSATION_ID")]
-        conversation_id: Option<Uuid>,
-        #[arg(
-            long = "include",
-            help = "Include a path or host pattern. May be repeated."
-        )]
-        include: Vec<String>,
-        #[arg(
-            long = "exclude",
-            help = "Exclude a path or host pattern. May be repeated."
-        )]
-        exclude: Vec<String>,
-        /// Print JSON on stdout instead of text.
-        #[arg(long)]
-        json: bool,
-    },
+    Open(commands::cyber::RunOpenArgs),
     /// Start a local run for an App without attaching an agent session.
     #[command(hide = true)]
     Launch {
@@ -754,16 +730,8 @@ enum CyberRunSub {
         /// How far a probe may push. Mode and scan-focus are derived, not set.
         #[arg(long, value_enum)]
         intensity: Option<IntensityArg>,
-        #[arg(
-            long = "include",
-            help = "Include a path or host pattern. May be repeated."
-        )]
-        include: Vec<String>,
-        #[arg(
-            long = "exclude",
-            help = "Exclude a path or host pattern. May be repeated."
-        )]
-        exclude: Vec<String>,
+        #[command(flatten)]
+        scope: commands::cyber::RunScopeOptions,
         /// Print JSON on stdout instead of text.
         #[arg(long)]
         json: bool,
@@ -881,8 +849,154 @@ enum CyberSub {
         #[arg(long)]
         json: bool,
     },
+    #[command(about = "Start a local security pentest against a reachable web or API target.")]
+    Pentest {
+        #[arg(help = "Target URL (http:// or https://).")]
+        target: String,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = commands::cyber_pentest::PentestMode::Aggressive,
+            help = "Testing depth and HTTP method policy (safe, aggressive, full, ultra, fortress)."
+        )]
+        mode: commands::cyber_pentest::PentestMode,
+        #[arg(
+            long,
+            value_parser = clap::value_parser!(u8).range(1..=16),
+            help = "Number of teammate worktrees to prepare (fortress mode only; defaults to 3)."
+        )]
+        teammates: Option<u8>,
+        #[arg(long, help = "Run UUID (generated automatically if omitted).")]
+        run_id: Option<Uuid>,
+        #[arg(long, help = "Directory to store the local investigation history.")]
+        state_dir: Option<std::path::PathBuf>,
+        #[arg(long, help = "Source repository path for white-box analysis.")]
+        repo: Option<std::path::PathBuf>,
+        #[arg(
+            long,
+            help = "Run the agent non-interactively and print the final summary."
+        )]
+        headless: bool,
+        #[arg(
+            long,
+            help = "Prepare the local investigation workspace and print the launch plan without starting the agent."
+        )]
+        dry_run: bool,
+        #[arg(
+            long,
+            help = "Print JSON on stdout instead of text (requires --headless or --dry-run)."
+        )]
+        json: bool,
+    },
+    #[command(
+        hide = true,
+        about = "Manage local Git investigation worktrees, safety hooks, blobs, and board state."
+    )]
+    Git(CyberGitArgs),
     #[command(external_subcommand)]
     Public(Vec<String>),
+}
+
+#[derive(Debug, Args)]
+struct CyberGitArgs {
+    #[command(subcommand)]
+    command: CyberGitSub,
+}
+
+#[derive(Debug, Subcommand)]
+enum CyberGitSub {
+    #[command(about = "Initialize repository/hooks and attach a peer worktree.")]
+    Join {
+        #[arg(
+            long,
+            help = "Peer Git root directory (defaults to CYBER_GIT_ROOT or cwd)."
+        )]
+        root: Option<std::path::PathBuf>,
+        #[arg(
+            long,
+            help = "Worker identifier (defaults to CYBER_GIT_WORKER or 'lead')."
+        )]
+        worker: Option<String>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(
+        name = "blob-put",
+        about = "Offload binary or >256 KiB artifacts to content-addressed blob storage."
+    )]
+    BlobPut {
+        #[arg(long, help = "Peer Git root directory.")]
+        root: Option<std::path::PathBuf>,
+        #[arg(long, help = "Path to the regular file to offload.")]
+        file: std::path::PathBuf,
+        #[arg(
+            long,
+            default_value = "application/octet-stream",
+            help = "Artifact media type."
+        )]
+        media_type: String,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Sweep and merge unmerged worker/* branches into main.")]
+    Integrate {
+        #[arg(long, help = "Peer Git root directory.")]
+        root: Option<std::path::PathBuf>,
+        #[arg(long, help = "Restrict integration to one worker.")]
+        worker: Option<String>,
+        #[arg(long, help = "Integrate one specific commit SHA.")]
+        commit: Option<String>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Restore main and projections from a recovery bundle.")]
+    Restore {
+        #[arg(long, help = "Peer Git root directory.")]
+        root: Option<std::path::PathBuf>,
+        #[arg(long, help = "Path to latest.bundle.")]
+        bundle: std::path::PathBuf,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Print the auto-generated main:BOARD.md investigation board.")]
+    Board {
+        #[arg(long, help = "Peer Git root directory.")]
+        root: Option<std::path::PathBuf>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Inspect deduplicated finding clusters and global novelty Momentum.")]
+    Clusters {
+        #[arg(long, help = "Peer Git root directory.")]
+        root: Option<std::path::PathBuf>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(
+        name = "check-novelty",
+        about = "Check whether an (endpoint, vuln_class, auth_context) probe is novel before executing."
+    )]
+    CheckNovelty {
+        #[arg(long, help = "Peer Git root directory.")]
+        root: Option<std::path::PathBuf>,
+        #[arg(long, help = "Endpoint URL or method+path to check.")]
+        endpoint: String,
+        #[arg(long, help = "Vulnerability class or CWE identifier.")]
+        vuln_class: String,
+        #[arg(
+            long,
+            default_value = "anon",
+            help = "Auth context label (default: anon)."
+        )]
+        auth_context: String,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(hide = true, about = "Internal managed Git hook entrypoint.")]
+    Hook {
+        #[arg(help = "Hook name (pre-commit or post-commit).")]
+        name: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -1008,6 +1122,7 @@ struct CyberFindingArgs {
 #[derive(Debug, Subcommand)]
 enum CyberFindingSub {
     /// List an App's findings.
+    #[command(visible_alias = "list")]
     Ls {
         /// The App ID; `cyber app ls` lists them.
         app_id: Uuid,
@@ -1170,6 +1285,7 @@ struct IncidentArgs {
 #[derive(Debug, Subcommand)]
 enum IncidentSub {
     /// List incidents in the selected workspace, newest first.
+    #[command(visible_alias = "list")]
     Ls {
         /// Only show incidents with this status.
         #[arg(long, value_enum)]
@@ -1209,6 +1325,7 @@ struct RecommendationsArgs {
 #[derive(Debug, Subcommand)]
 enum RecommendationsSub {
     /// List recommendations in the selected workspace, in board order.
+    #[command(visible_alias = "list")]
     Ls {
         /// Only show recommendations with this status.
         #[arg(long, value_enum)]
@@ -1290,7 +1407,8 @@ struct AgentsArgs {
 #[derive(Debug, Subcommand)]
 enum AgentsSub {
     #[command(
-        about = "List agents in the selected workspace and their chat-selection eligibility."
+        about = "List agents in the selected workspace and their chat-selection eligibility.",
+        visible_alias = "list"
     )]
     Ls {
         #[arg(long, help = "Print JSON on stdout instead of text.")]
@@ -1320,7 +1438,8 @@ struct WorkspaceArgs {
 #[derive(Debug, Subcommand)]
 enum WorkspaceSub {
     #[command(
-        about = "List the workspaces you can access, with your role, and mark the selected one."
+        about = "List the workspaces you can access, with your role, and mark the selected one.",
+        visible_alias = "list"
     )]
     Ls {
         #[arg(long, help = "Print a JSON array on stdout instead of text.")]
@@ -1417,6 +1536,19 @@ struct UpdateArgs {
     json: bool,
 }
 
+struct LazyCliConfig(std::sync::OnceLock<cloudthinker_client::CliConfig>);
+
+impl LazyCliConfig {
+    fn new() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+
+    fn get(&self) -> &cloudthinker_client::CliConfig {
+        self.0
+            .get_or_init(cloudthinker_client::CliConfig::load_default)
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum UpdateSub {
     #[command(
@@ -1474,16 +1606,16 @@ fn command_path_and_flags(matches: &clap::ArgMatches) -> (Option<String>, Vec<St
 }
 
 fn main() -> std::process::ExitCode {
+    let cli_config = LazyCliConfig::new();
     let mut command = Cli::command();
     if std::env::args()
         .skip(1)
         .any(|arg| matches!(arg.as_str(), "-h" | "--help" | "help"))
     {
-        let base_url = resolve_base_url(
-            std::env::var(cloudthinker_client::URL_ENV_VAR)
-                .ok()
-                .filter(|url| !url.trim().is_empty()),
-        );
+        let explicit = std::env::var(cloudthinker_client::URL_ENV_VAR)
+            .ok()
+            .filter(|url| !url.trim().is_empty());
+        let base_url = resolve_base_url(explicit, &cli_config);
         command = commands::public_api::annotate_help(command, &base_url);
     }
     let matches = command.get_matches();
@@ -1505,13 +1637,13 @@ fn main() -> std::process::ExitCode {
         option_env!("CLOUDTHINKER_BUILD_COMMIT"),
     );
     engine::crash::install_hook();
-    let origin_source = origin_source(&matches);
+    let origin_source = origin_source_with_config(&matches, &cli_config);
     drop_blank_env_selectors(&matches, &mut cli);
     cloudthinker_client::cli_log::init(cli.verbose);
     let (command_path, flags) = command_path_and_flags(&matches);
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
     cloudthinker_client::report::start_command(command_path.as_deref(), &flags);
-    let base_url = resolve_base_url(cli.url.clone());
+    let base_url = resolve_base_url(cli.url.take(), &cli_config);
     engine::crash::set_base_url(&base_url);
     engine::crash::first_run_notice();
     let _active_run = engine::crash::track_run(&base_url);
@@ -1527,7 +1659,9 @@ fn main() -> std::process::ExitCode {
             .process();
     }
     match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime.block_on(dispatch(cli, origin_source)).process(),
+        Ok(runtime) => runtime
+            .block_on(dispatch(cli, base_url, origin_source))
+            .process(),
         Err(error) => {
             engine::output::eprintln_error(&format!(
                 "CloudThinker could not start ({error}). Try again."
@@ -1558,7 +1692,15 @@ fn drop_blank_env_selectors(matches: &clap::ArgMatches, cli: &mut Cli) {
     }
 }
 
+#[cfg(test)]
 fn origin_source(matches: &clap::ArgMatches) -> OriginSource {
+    origin_source_with_config(matches, &LazyCliConfig::new())
+}
+
+fn origin_source_with_config(
+    matches: &clap::ArgMatches,
+    cli_config: &LazyCliConfig,
+) -> OriginSource {
     match matches.value_source("url") {
         Some(ValueSource::CommandLine) => OriginSource::Flag,
         Some(ValueSource::EnvVariable)
@@ -1568,22 +1710,16 @@ fn origin_source(matches: &clap::ArgMatches) -> OriginSource {
         {
             OriginSource::Environment
         }
-        _ if cloudthinker_client::CliConfig::load_default()
-            .saved_url()
-            .is_some() =>
-        {
-            OriginSource::Saved
-        }
+        _ if cli_config.get().saved_url().is_some() => OriginSource::Saved,
         _ => OriginSource::BuiltIn,
     }
 }
 
-fn resolve_base_url(explicit: Option<String>) -> String {
-    cloudthinker_client::resolve_base_url(
-        explicit,
-        &cloudthinker_client::CliConfig::load_default(),
-        DEFAULT_BASE_URL,
-    )
+fn resolve_base_url(explicit: Option<String>, cli_config: &LazyCliConfig) -> String {
+    if let Some(url) = explicit.filter(|url| !url.trim().is_empty()) {
+        return url;
+    }
+    cloudthinker_client::resolve_base_url(None, cli_config.get(), DEFAULT_BASE_URL)
 }
 
 fn shows_update_notice(command: &Command) -> bool {
@@ -1621,8 +1757,7 @@ async fn public_command(
     commands::public_api::run(base_url, workspace, yes, target).await
 }
 
-async fn dispatch(cli: Cli, origin_source: OriginSource) -> ExitCode {
-    let base_url = resolve_base_url(cli.url);
+async fn dispatch(cli: Cli, base_url: String, origin_source: OriginSource) -> ExitCode {
     let workspace = cli.workspace;
     let yes = cli.yes;
     let command = match (cli.command, cli.tui_mode) {
@@ -1709,7 +1844,7 @@ async fn run_command(
             commands::whoami::run(base_url, workspace.as_deref(), json).await
         }
         Command::Config(args) => commands::config::run(args),
-        Command::Doctor { json, report } => {
+        Command::Doctor { json, report, fix } => {
             commands::doctor::run(
                 base_url,
                 origin_source,
@@ -1717,6 +1852,7 @@ async fn run_command(
                 json,
                 yes,
                 report,
+                fix,
             )
             .await
         }
@@ -2107,154 +2243,15 @@ async fn run_command(
             CyberSub::Public(argv) => {
                 public_command(base_url, workspace.as_deref(), yes, Some("cyber"), argv).await
             }
-            CyberSub::App(args) => match args.command {
-                CyberAppSub::Ls { json } => {
-                    commands::cyber::list_apps(base_url, workspace.as_deref(), json).await
-                }
-            },
-            CyberSub::Domain(args) => match args.command {
-                CyberDomainSub::Ls { json } => {
-                    commands::cyber::list_domains(base_url, workspace.as_deref(), json).await
-                }
-                CyberDomainSub::Add { domain, json } => {
-                    commands::cyber::create_domain(base_url, workspace.as_deref(), &domain, json)
-                        .await
-                }
-                CyberDomainSub::Verify { domain_id, json } => {
-                    commands::cyber::check_domain(base_url, workspace.as_deref(), domain_id, json)
-                        .await
-                }
-            },
-            CyberSub::Run(args) => match args.command {
-                CyberRunSub::Open {
-                    app,
-                    name,
-                    target,
-                    api,
-                    intensity,
-                    conversation_id,
-                    include,
-                    exclude,
-                    json,
-                } => {
-                    commands::cyber::open_run(
-                        base_url,
-                        workspace.as_deref(),
-                        commands::cyber::RunOpenOptions {
-                            app_ref: app.as_deref(),
-                            app_name: name.as_deref(),
-                            target: target.as_deref(),
-                            api_coverage: api,
-                            intensity: intensity.map(Into::into),
-                            conversation_id,
-                            scope: commands::cyber::RunScopeOptions { include, exclude },
-                            json,
-                        },
-                    )
-                    .await
-                }
-                CyberRunSub::Launch {
-                    app_id,
-                    intensity,
-                    include,
-                    exclude,
-                    json,
-                } => {
-                    commands::cyber::run_launch(
-                        base_url,
-                        workspace.as_deref(),
-                        app_id,
-                        intensity.map(Into::into),
-                        commands::cyber::RunScopeOptions { include, exclude },
-                        json,
-                    )
-                    .await
-                }
-                CyberRunSub::Bind {
-                    run_id,
-                    conversation_id,
-                    json,
-                } => {
-                    commands::cyber::bind_run(
-                        base_url,
-                        workspace.as_deref(),
-                        run_id,
-                        conversation_id,
-                        json,
-                    )
-                    .await
-                }
-                CyberRunSub::Status {
-                    run_id,
-                    wait,
-                    timeout,
-                    json,
-                } => {
-                    if wait {
-                        commands::cyber::watch(
-                            base_url,
-                            workspace.as_deref(),
-                            run_id,
-                            timeout,
-                            json,
-                        )
-                        .await
-                    } else {
-                        commands::cyber::run_status(base_url, workspace.as_deref(), run_id, json)
-                            .await
-                    }
-                }
-                CyberRunSub::Cancel { run_id, json } => {
-                    commands::cyber::cancel(base_url, workspace.as_deref(), run_id, json).await
-                }
-                CyberRunSub::Checkpoint {
-                    run_id,
-                    input,
-                    json,
-                } => {
-                    commands::cyber::checkpoint(
-                        base_url,
-                        workspace.as_deref(),
-                        run_id,
-                        &input,
-                        json,
-                    )
-                    .await
-                }
-                CyberRunSub::Settle {
-                    run_id,
-                    failed,
-                    message,
-                    json,
-                } => {
-                    commands::cyber::settle(
-                        base_url,
-                        workspace.as_deref(),
-                        run_id,
-                        failed,
-                        message,
-                        json,
-                    )
-                    .await
-                }
-                CyberRunSub::Session { run_id, json } => {
-                    commands::cyber::run_session(base_url, workspace.as_deref(), run_id, json).await
-                }
-                CyberRunSub::Evidence {
-                    run_id,
-                    paths,
-                    json,
-                } => {
-                    commands::cyber::submit_evidence(
-                        base_url,
-                        workspace.as_deref(),
-                        run_id,
-                        &paths,
-                        json,
-                    )
-                    .await
-                }
-            },
+            CyberSub::App(args) => {
+                commands::cyber::app(base_url, workspace.as_deref(), args.command).await
+            }
+            CyberSub::Domain(args) => {
+                commands::cyber::domain(base_url, workspace.as_deref(), args.command).await
+            }
+            CyberSub::Run(args) => {
+                commands::cyber::run(base_url, workspace.as_deref(), args.command).await
+            }
             CyberSub::Discover {
                 run_id,
                 max_urls,
@@ -2271,122 +2268,12 @@ async fn run_command(
                 )
                 .await
             }
-            CyberSub::Probe(args) => match args.command {
-                CyberProbeSub::Plan { run_id, json } => {
-                    commands::cyber::plan(base_url, workspace.as_deref(), run_id, json).await
-                }
-                CyberProbeSub::Exec {
-                    run_id,
-                    rows,
-                    identity,
-                    json,
-                } => {
-                    commands::cyber::scan(
-                        base_url,
-                        workspace.as_deref(),
-                        run_id,
-                        &rows,
-                        identity.as_deref(),
-                        json,
-                    )
-                    .await
-                }
-                CyberProbeSub::Coverage { run_id, json } => {
-                    commands::cyber::coverage(base_url, workspace.as_deref(), run_id, json).await
-                }
-                CyberProbeSub::Surface { run_id, json } => {
-                    commands::cyber::surface(base_url, workspace.as_deref(), run_id, json).await
-                }
-                CyberProbeSub::Partition {
-                    run_id,
-                    themes,
-                    max_rows_per_shard,
-                    only_status,
-                    json,
-                } => {
-                    commands::cyber::partition(
-                        base_url,
-                        workspace.as_deref(),
-                        run_id,
-                        themes.as_deref(),
-                        max_rows_per_shard,
-                        only_status,
-                        json,
-                    )
-                    .await
-                }
-                CyberProbeSub::Ingest {
-                    run_id,
-                    plan_id,
-                    rows,
-                    status,
-                    reason,
-                    evidence,
-                    worker,
-                    json,
-                } => {
-                    commands::cyber::ingest(
-                        base_url,
-                        workspace.as_deref(),
-                        run_id,
-                        commands::cyber::IngestOptions {
-                            plan_id: &plan_id,
-                            rows: &rows,
-                            status: &status,
-                            reason: &reason,
-                            evidence: &evidence,
-                            worker: &worker,
-                            json,
-                        },
-                    )
-                    .await
-                }
-            },
-            CyberSub::Finding(args) => match args.command {
-                CyberFindingSub::Ls {
-                    app_id,
-                    page,
-                    take,
-                    status,
-                    triage,
-                    severity,
-                    json,
-                } => {
-                    let filter = FindingFilter {
-                        status: status.map(Into::into),
-                        triage_state: triage.map(Into::into),
-                        severity: severity.map(Into::into),
-                    };
-                    commands::cyber::findings_list(
-                        base_url,
-                        workspace.as_deref(),
-                        app_id,
-                        page,
-                        take,
-                        filter,
-                        json,
-                    )
-                    .await
-                }
-                CyberFindingSub::Get { finding_id, json } => {
-                    commands::cyber::finding_get(base_url, workspace.as_deref(), finding_id, json)
-                        .await
-                }
-                CyberFindingSub::Export {
-                    app_id,
-                    finding_id,
-                    json,
-                } => {
-                    commands::cyber::findings_export(
-                        base_url,
-                        workspace.as_deref(),
-                        app_id,
-                        finding_id,
-                        json,
-                    )
-                    .await
-                }
-            },
+            CyberSub::Probe(args) => {
+                commands::cyber::probe(base_url, workspace.as_deref(), args.command).await
+            }
+            CyberSub::Finding(args) => {
+                commands::cyber::finding(base_url, workspace.as_deref(), args.command).await
+            }
             CyberSub::Memory(args) => match args.command {
                 CyberMemorySub::Pull {
                     app_id,
@@ -2416,6 +2303,72 @@ async fn run_command(
                 } => commands::cyber_config::set(&key, &value, user, json),
             },
             CyberSub::Doctor { fix, json } => commands::cyber_doctor::doctor(fix, json).await,
+            CyberSub::Pentest {
+                target,
+                mode,
+                teammates,
+                run_id,
+                state_dir,
+                repo,
+                headless,
+                dry_run,
+                json,
+            } => {
+                commands::cyber_pentest::run(
+                    base_url,
+                    workspace.as_deref(),
+                    commands::cyber_pentest::PentestOptions {
+                        target,
+                        mode,
+                        teammates,
+                        run_id,
+                        state_dir,
+                        repo,
+                        headless,
+                        dry_run,
+                        json,
+                    },
+                )
+                .await
+            }
+            CyberSub::Git(args) => match args.command {
+                CyberGitSub::Join { root, worker, json } => {
+                    commands::cyber_git::cmd_join(root, worker, json)
+                }
+                CyberGitSub::BlobPut {
+                    root,
+                    file,
+                    media_type,
+                    json,
+                } => commands::cyber_git::cmd_blob_put(root, file, media_type, json),
+                CyberGitSub::Integrate {
+                    root,
+                    worker,
+                    commit,
+                    json,
+                } => commands::cyber_git::cmd_integrate(root, worker, commit, json),
+                CyberGitSub::Restore { root, bundle, json } => {
+                    commands::cyber_git::cmd_restore(root, bundle, json)
+                }
+                CyberGitSub::Board { root, json } => commands::cyber_git::cmd_board(root, json),
+                CyberGitSub::Clusters { root, json } => {
+                    commands::cyber_git::cmd_clusters(root, json)
+                }
+                CyberGitSub::CheckNovelty {
+                    root,
+                    endpoint,
+                    vuln_class,
+                    auth_context,
+                    json,
+                } => commands::cyber_git::cmd_check_novelty(
+                    root,
+                    endpoint,
+                    vuln_class,
+                    auth_context,
+                    json,
+                ),
+                CyberGitSub::Hook { name } => commands::cyber_git::cmd_hook(&name),
+            },
         },
         Command::Infra(args) => commands::infra::run(args).await,
         Command::Worker(args) => commands::worker::run(base_url, workspace.as_deref(), args).await,
@@ -2939,8 +2892,8 @@ mod tests {
         match cli.command.expect("a named subcommand") {
             Command::Cyber(args) => match args.command {
                 CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Open { intensity, .. } => {
-                        assert!(matches!(intensity, Some(IntensityArg::Aggressive)));
+                    CyberRunSub::Open(open) => {
+                        assert!(matches!(open.intensity, Some(IntensityArg::Aggressive)));
                     }
                     _ => panic!("expected cyber run open"),
                 },
@@ -2974,11 +2927,9 @@ mod tests {
         match open.command.expect("a named subcommand") {
             Command::Cyber(args) => match args.command {
                 CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Open {
-                        include, exclude, ..
-                    } => {
-                        assert_eq!(include, ["/health", "api.example.test"]);
-                        assert_eq!(exclude, ["/admin", "internal.example.test"]);
+                    CyberRunSub::Open(open) => {
+                        assert_eq!(open.scope.include, ["/health", "api.example.test"]);
+                        assert_eq!(open.scope.exclude, ["/admin", "internal.example.test"]);
                     }
                     _ => panic!("expected cyber run open"),
                 },
@@ -3006,11 +2957,9 @@ mod tests {
         match launch.command.expect("a named subcommand") {
             Command::Cyber(args) => match args.command {
                 CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Launch {
-                        include, exclude, ..
-                    } => {
-                        assert_eq!(include, ["/health", "api.example.test"]);
-                        assert_eq!(exclude, ["/admin", "internal.example.test"]);
+                    CyberRunSub::Launch { scope, .. } => {
+                        assert_eq!(scope.include, ["/health", "api.example.test"]);
+                        assert_eq!(scope.exclude, ["/admin", "internal.example.test"]);
                     }
                     _ => panic!("expected cyber run launch"),
                 },

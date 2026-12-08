@@ -60,9 +60,9 @@ pub use cyber::{
     Coverage, CoverageReport, CoverageRow, CoverageStatus, CyberApp, CyberDiscoveryTarget,
     CyberDomain, CyberExecutionHost, CyberExport, CyberFinding, CyberFindingPage,
     CyberFindingStatus, CyberIntensity, CyberMode, CyberRun, CyberRunBrief, CyberRunResult,
-    CyberSessionEntry, CyberSeverity, CyberTriageState, EvidenceFile, EvidenceReceipt,
-    EvidenceSkipped, FindingFilter, LocalCyberWorkspace, Observation, Partition, PlanCheck,
-    ProbeOutcome, SettleResult, Shard, Surface, WorkPlan,
+    CyberSessionEntry, CyberSessionTranscript, CyberSeverity, CyberTriageState, EvidenceFile,
+    EvidenceReceipt, EvidenceSkipped, FindingFilter, LocalCyberWorkspace, Observation, Partition,
+    PlanCheck, ProbeOutcome, SettleResult, Shard, Surface, WorkPlan,
 };
 #[cfg(test)]
 use cyber::{observation_batches, validate_observation_ids};
@@ -78,7 +78,7 @@ pub use policy::{
 };
 pub use public::{
     BodyField, BodyInput, JsonDocument, PublicCall, PublicReply, PublicSpec, QueryValue,
-    SpecFreshness, TokenView, cached_public_spec, check_personal_token, operation_summary,
+    SpecFreshness, TokenView, cached_public_spec, check_access_token, operation_summary,
     read_public_spec_file,
 };
 pub use recommendations::{RecommendationStatus, RecommendationView};
@@ -309,7 +309,8 @@ pub struct CtClient {
     // Anonymous client for endpoints that carry no bearer (exchange, refresh,
     // best-effort logout).
     anon_http: reqwest::Client,
-    probe_http: reqwest::Client,
+    // Built lazily on first public-API / probe / context download call.
+    probe_http: Mutex<Option<reqwest::Client>>,
     rejected_credential: Mutex<Option<[u8; 32]>>,
 }
 
@@ -333,11 +334,6 @@ impl CtClient {
             .redirect(same_origin_redirects())
             .build()
             .map_err(|e| CtError::Transport(format!("http client build: {e}")))?;
-        let probe_http = crate::tls::http_client_builder()
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| CtError::Transport(format!("probe client build: {e}")))?;
         let refresh = RefreshCoordinator::new(base_url.clone(), store.clone(), anon_http.clone());
         Ok(Self {
             base_url,
@@ -346,9 +342,26 @@ impl CtClient {
             refresh,
             http_cache: Mutex::new(None),
             anon_http,
-            probe_http,
+            probe_http: Mutex::new(None),
             rejected_credential: Mutex::new(None),
         })
+    }
+
+    pub(crate) fn probe_http(&self) -> CtResult<reqwest::Client> {
+        let mut guard = self
+            .probe_http
+            .lock()
+            .map_err(|_| CtError::Transport("probe http cache poisoned".into()))?;
+        if let Some(client) = guard.as_ref() {
+            return Ok(client.clone());
+        }
+        let client = crate::tls::http_client_builder()
+            .timeout(self.request_timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| CtError::Transport(format!("probe client build: {e}")))?;
+        *guard = Some(client.clone());
+        Ok(client)
     }
 
     pub fn base_url(&self) -> &str {
@@ -2301,11 +2314,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cyber_apps_transport_uses_the_allowlisted_appsec_route() {
+    async fn cyber_apps_transport_uses_the_allowlisted_cyber_route() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/api/v1/appsec/apps/"))
-            .and(query_param("cyber_vocabulary", "2"))
+            .and(path("/api/v1/cyber/apps/"))
+            .and(query_param_is_missing("cyber_vocabulary"))
             .respond_with(ResponseTemplate::new(409))
             .mount(&server)
             .await;
@@ -2327,7 +2340,7 @@ mod tests {
         let conversation_id = Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path(format!("/api/v1/appsec/runs/{run_id}/bind")))
+            .and(path(format!("/api/v1/cyber/runs/{run_id}/bind")))
             .and(body_json(
                 serde_json::json!({"conversation_id": conversation_id}),
             ))
@@ -2356,7 +2369,7 @@ mod tests {
         let app_id = Uuid::from_u128(1);
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path(format!("/api/v1/appsec/apps/{app_id}/runs")))
+            .and(path(format!("/api/v1/cyber/apps/{app_id}/runs")))
             .and(body_json(serde_json::json!({
                 "execution_host": "local",
                 "run_scope": {
@@ -2400,7 +2413,7 @@ mod tests {
         let app_id = Uuid::from_u128(1);
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path(format!("/api/v1/appsec/apps/{app_id}/runs")))
+            .and(path(format!("/api/v1/cyber/apps/{app_id}/runs")))
             .and(body_json(serde_json::json!({"execution_host": "local"})))
             .respond_with(ResponseTemplate::new(422))
             .expect(1)
@@ -2428,7 +2441,7 @@ mod tests {
         let app_id = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
         let server = MockServer::start().await;
         Mock::given(method("PATCH"))
-            .and(path(format!("/api/v1/appsec/apps/{app_id}")))
+            .and(path(format!("/api/v1/cyber/apps/{app_id}")))
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
@@ -2552,7 +2565,7 @@ mod tests {
                 })).collect::<Vec<_>>()
             })
         };
-        let endpoint = format!("/api/v1/appsec/runs/{run_id}/plan/{plan_id}/observations");
+        let endpoint = format!("/api/v1/cyber/runs/{run_id}/plan/{plan_id}/observations");
         Mock::given(method("POST"))
             .and(path(endpoint.clone()))
             .and(body_json(request_body(&first_rows)))
@@ -2599,7 +2612,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!(
-                "/api/v1/appsec/runs/{run_id}/plan/plan-1/observations"
+                "/api/v1/cyber/runs/{run_id}/plan/plan-1/observations"
             )))
             .respond_with(ResponseTemplate::new(200))
             .expect(0)
@@ -2640,7 +2653,7 @@ mod tests {
         let run_id = Uuid::from_u128(1);
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path(format!("/api/v1/appsec/runs/{run_id}/coverage")))
+            .and(path(format!("/api/v1/cyber/runs/{run_id}/coverage")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "coverage": {
                     "blockers": [],
@@ -2658,7 +2671,7 @@ mod tests {
             .await;
         Mock::given(method("POST"))
             .and(path(format!(
-                "/api/v1/appsec/runs/{run_id}/plan/plan-1/observations"
+                "/api/v1/cyber/runs/{run_id}/plan/plan-1/observations"
             )))
             .respond_with(ResponseTemplate::new(200))
             .expect(0)
