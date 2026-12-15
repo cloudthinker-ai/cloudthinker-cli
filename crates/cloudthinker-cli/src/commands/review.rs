@@ -355,7 +355,6 @@ fn threshold_code(fail_on: Option<FailOn>, hits: impl FnOnce(FailOn) -> i64) -> 
 }
 
 pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
-    let started = std::time::Instant::now();
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
         Err(error) => {
@@ -379,6 +378,12 @@ pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
             };
         }
     };
+    if !snapshot.skipped_files.is_empty() {
+        output::warn(&format!(
+            "Local review {}.",
+            local_review::skipped_summary(&snapshot.skipped_files)
+        ));
+    }
     let agent = match super::agent::prepare_local_review(options.base_url, options.workspace).await
     {
         Ok(agent) => agent,
@@ -408,17 +413,13 @@ pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
         "Reviewing {} changed file(s) from {scope}{parts} with a local read-only agent; CloudThinker provides inference.",
         snapshot.changed_files.len()
     ));
+    let started = std::time::Instant::now();
     let deadline = started + Duration::from_secs(options.timeout_secs);
     let mut answer = AgentAnswer::default();
     for (index, chunk) in chunks.iter().enumerate() {
         let part = (index + 1, chunks.len());
-        let timeout = deadline.saturating_duration_since(std::time::Instant::now());
-        if timeout.is_zero() {
-            output::eprintln_error(&format!(
-                "the review reached its {} s limit before part {} of {}; rerun with a longer --timeout",
-                options.timeout_secs, part.0, part.1
-            ));
-            return ExitCode::JobFailed;
+        if let Err(code) = check_part_timeout(deadline, options.timeout_secs, part) {
+            return code;
         }
         if chunks.len() > 1 {
             output::progress(&format!("Reviewing part {} of {}…", part.0, part.1));
@@ -436,22 +437,7 @@ pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
             Err(code) => return code,
         }
     }
-    let current = match local_review::collect_snapshot(&cwd, &review_scope) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            output::eprintln_error(&error.to_string());
-            return ExitCode::JobFailed;
-        }
-    };
-    if current.base_sha != snapshot.base_sha
-        || current.head_sha != snapshot.head_sha
-        || current.diff != snapshot.diff
-    {
-        output::eprintln_error(
-            "the review scope changed while the agent was working; rerun the review",
-        );
-        return ExitCode::JobFailed;
-    }
+    let stale_worktree = snapshot_is_stale(&cwd, &review_scope, &snapshot);
     let mut result = local_review::validate_result(&snapshot, answer);
     if result.dropped_findings > 0 {
         output::progress(&format!(
@@ -459,8 +445,15 @@ pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
             result.dropped_findings
         ));
     }
+    if stale_worktree {
+        output::warn(
+            "The worktree changed while the review was running; showing findings from the original snapshot and skipping upload. Rerun the review for the latest changes.",
+        );
+    }
     let known = !matches!(guidance, Guidance::Unknown);
-    if let (true, true, Ok(client), Some(identity)) = (options.upload, known, &client, &identity) {
+    if let (true, true, false, Ok(client), Some(identity)) =
+        (options.upload, known, stale_worktree, &client, &identity)
+    {
         result.uploaded = upload(client, identity, &snapshot, &result, started).await;
     }
     let rendered = if options.json {
@@ -477,6 +470,48 @@ pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
     })
 }
 
+fn snapshot_is_stale(
+    cwd: &std::path::Path,
+    review_scope: &ReviewScope,
+    original: &ReviewSnapshot,
+) -> bool {
+    match local_review::collect_snapshot(cwd, review_scope) {
+        Ok(current) => {
+            current.base_sha != original.base_sha
+                || current.head_sha != original.head_sha
+                || current.diff != original.diff
+        }
+        Err(_) => true,
+    }
+}
+
+fn check_part_timeout(
+    deadline: std::time::Instant,
+    timeout_secs: u64,
+    part: (usize, usize),
+) -> Result<Duration, ExitCode> {
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        output::eprintln_error(&format!(
+            "the review reached its {timeout_secs} s limit before part {} of {}; rerun the review with a longer --timeout",
+            part.0, part.1
+        ));
+        return Err(ExitCode::Timeout);
+    }
+    Ok(remaining)
+}
+
+fn remaining_chunk_timeout(deadline: std::time::Instant) -> Result<Duration, ExitCode> {
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        output::eprintln_error(
+            "timed out waiting for the local CloudThinker Agent; rerun the review with a longer --timeout",
+        );
+        return Err(ExitCode::Timeout);
+    }
+    Ok(remaining)
+}
+
 async fn review_chunk(
     agent: &super::agent::LocalReviewAgent,
     base_url: &str,
@@ -484,16 +519,16 @@ async fn review_chunk(
     prompt: &str,
     deadline: std::time::Instant,
 ) -> Result<AgentAnswer, ExitCode> {
-    let timeout = deadline.saturating_duration_since(std::time::Instant::now());
+    let timeout = remaining_chunk_timeout(deadline)?;
     let answer =
         super::agent::run_local_review(agent, base_url, &snapshot.repository, prompt, timeout)
             .await?;
     if let Ok(parsed) = local_review::parse_agent_answer(&answer) {
         return Ok(parsed);
     }
+    let timeout = remaining_chunk_timeout(deadline)?;
     output::warn("The review answer was not valid JSON; asking the agent once more.");
     let retry = local_review::retry_prompt(prompt);
-    let timeout = deadline.saturating_duration_since(std::time::Instant::now());
     let answer =
         super::agent::run_local_review(agent, base_url, &snapshot.repository, &retry, timeout)
             .await?;
@@ -589,7 +624,13 @@ async fn upload(
     };
     match client.upload_local_review(&upload).await {
         Ok(stored) if stored.repository_known && stored.id.is_some() => {
-            output::progress("Sent to CloudThinker: the PR review will credit these findings.");
+            if identity.branch.is_some() {
+                output::progress("Sent to CloudThinker: the PR review will credit these findings.");
+            } else {
+                output::warn(
+                    "Sent to CloudThinker from a detached HEAD; PR round-1 credit requires a branch.",
+                );
+            }
             true
         }
         Ok(_) => {
@@ -785,5 +826,51 @@ mod tests {
         };
         assert_eq!(FailOn::Low.remote_hits(&counts), i64::MAX);
         assert_eq!(FailOn::Critical.remote_hits(&counts), i64::MAX);
+    }
+
+    #[test]
+    fn remaining_chunk_timeout_returns_timeout_when_deadline_passed() {
+        let expired = std::time::Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(std::time::Instant::now);
+        assert_eq!(remaining_chunk_timeout(expired), Err(ExitCode::Timeout));
+        assert_eq!(
+            check_part_timeout(expired, 5, (2, 3)),
+            Err(ExitCode::Timeout)
+        );
+        let future = std::time::Instant::now() + Duration::from_secs(5);
+        assert!(remaining_chunk_timeout(future).is_ok_and(|left| !left.is_zero()));
+        assert!(check_part_timeout(future, 5, (2, 3)).is_ok_and(|left| !left.is_zero()));
+    }
+
+    #[test]
+    fn snapshot_is_stale_detects_modified_and_reverted_worktrees() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(temp.path())
+                .args(args)
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        run_git(&["init", "-q"]);
+        run_git(&["config", "user.email", "local-review@example.test"]);
+        run_git(&["config", "user.name", "Local Review"]);
+        std::fs::write(temp.path().join("src.rs"), "fn value() { 1 }\n").expect("init");
+        run_git(&["add", "src.rs"]);
+        run_git(&["commit", "-qm", "initial"]);
+
+        std::fs::write(temp.path().join("src.rs"), "fn value() { 2 }\n").expect("modify");
+        let scope = ReviewScope { base_ref: None };
+        let snapshot = local_review::collect_snapshot(temp.path(), &scope).expect("snapshot");
+        assert!(!snapshot_is_stale(temp.path(), &scope, &snapshot));
+
+        std::fs::write(temp.path().join("src.rs"), "fn value() { 3 }\n").expect("touch");
+        assert!(snapshot_is_stale(temp.path(), &scope, &snapshot));
+
+        std::fs::write(temp.path().join("src.rs"), "fn value() { 1 }\n").expect("revert");
+        assert!(snapshot_is_stale(temp.path(), &scope, &snapshot));
     }
 }

@@ -59,13 +59,35 @@ impl PkceChallenge {
 
 /// Build the consent-page URL `{base}/auth/cli?challenge=&port=&state=`.
 pub fn consent_url(base_url: &str, challenge: &str, port: u16, state: &str) -> CtResult<String> {
+    consent_url_with_scopes(base_url, challenge, port, state, &[])
+}
+
+pub fn consent_url_with_scopes(
+    base_url: &str,
+    challenge: &str,
+    port: u16,
+    state: &str,
+    scopes: &[String],
+) -> CtResult<String> {
     let mut url =
         url::Url::parse(base_url).map_err(|e| CtError::Login(format!("invalid base url: {e}")))?;
     url.set_path("/auth/cli");
-    url.query_pairs_mut()
-        .append_pair("challenge", challenge)
-        .append_pair("port", &port.to_string())
-        .append_pair("state", state);
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs
+            .append_pair("challenge", challenge)
+            .append_pair("port", &port.to_string())
+            .append_pair("state", state);
+        let filtered: Vec<&str> = scopes
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default")
+            .collect();
+        if !filtered.is_empty() {
+            pairs.append_pair("scope", &filtered.join(","));
+        }
+    }
     Ok(url.to_string())
 }
 

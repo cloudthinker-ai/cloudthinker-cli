@@ -622,7 +622,7 @@ cloudthinker logout                 # the selected or active workspace only
 cloudthinker logout --all           # every workspace for this host
 ```
 
-For CI and scripts, sign in with a workspace API token (`ct_sat_...`, or `ct_wit_...` from CI) from **Workspace settings → Access & keys → API tokens**. Pipe it on stdin; the CLI refuses a token typed on screen:
+For CI and scripts, sign in with a workspace API token (`ct_sat_...`, or `ct_wit_...` from CI) from **Settings → Workspace → Access**. Pipe it on stdin; the CLI refuses a token typed on screen:
 
 ```sh
 cloudthinker login --token < token.txt

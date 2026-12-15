@@ -915,8 +915,8 @@ pub mod types {
     ///200 for `GET /agent-cli/executions/{task_id}`.
     ///
     ///`next_cursor` is the `since` for the next poll. An id that names no task
-    /// of this conversation answers `unknown` with empty output rather than
-    /// a 404, so the endpoint is not an existence oracle for another
+    /// of this conversation answers `unknown` with empty output rather than a
+    /// 404, so the endpoint is not an existence oracle for another
     /// conversation's tasks.
     ///
     /// <details><summary>JSON schema</summary>
@@ -4006,9 +4006,9 @@ pub mod types {
     ///Durability class for an Cyber gray-box credential.
     ///
     ///session — pasted browser session material from cURL; useful for
-    /// immediate          run-now only because it may expire or logout
-    /// before a schedule fires. durable — long-lived token/header material
-    /// that may be reused by scheduled runs.
+    /// immediate          run-now only because it may expire or logout before a
+    /// schedule fires. durable — long-lived token/header material that may be
+    /// reused by scheduled runs.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -4107,10 +4107,10 @@ pub mod types {
     ///not_required — run launched in a mode that never attempts auth
     /// (black-box). unverified   — gray/white-box run launched but auth was
     /// never confirmed               (default until the agent proves login
-    /// succeeded). authenticated — the agent confirmed the credential
-    /// logged in successfully. degraded     — auth was attempted but
-    /// failed/expired mid-run; the run               continued
-    /// unauthenticated rather than aborting.
+    /// succeeded). authenticated — the agent confirmed the credential logged in
+    /// successfully. degraded     — auth was attempted but failed/expired
+    /// mid-run; the run               continued unauthenticated rather than
+    /// aborting.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -4917,9 +4917,8 @@ pub mod types {
     ///Detail response for a single connection — adds SSH-specific fields.
     ///
     ///Fingerprints and the endpoint triple are server-computed from the
-    /// decrypted env (backend-kit/conventions.md); never exposed on the
-    /// list tier because they are only needed on the single-connection
-    /// view.
+    /// decrypted env (backend-kit/conventions.md); never exposed on the list
+    /// tier because they are only needed on the single-connection view.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -5940,14 +5939,13 @@ pub mod types {
     ///several). `head_ref` is the commit SHA this run scanned (the durable
     ///per-repo cursor the next run reads); `base_ref` is the prior successful
     ///run's `head_ref`, or "" on a first/unchanged run. `base_state`
-    /// co-carries WHY `base_ref` is empty (or not) — `first_run`,
-    /// `unchanged`, or `provider_unsupported` all render as `base_ref==""`,
-    /// but only `base_state` distinguishes them (Gap #3); it defaults to
-    /// `"incremental"` so rows stored before this field existed still
-    /// validate. The run clones a real git worktree per repo, so the agent
-    /// diffs these refs (`git diff base...head`) — the backend only
-    /// resolves them. NOT a scope fence: it steers, it never narrows
-    /// targets.
+    /// co-carries WHY `base_ref` is empty (or not) — `first_run`, `unchanged`,
+    /// or `provider_unsupported` all render as `base_ref==""`, but only
+    /// `base_state` distinguishes them (Gap #3); it defaults to `"incremental"`
+    /// so rows stored before this field existed still validate. The run clones
+    /// a real git worktree per repo, so the agent diffs these refs (`git diff
+    ///base...head`) — the backend only resolves them. NOT a scope fence: it
+    ///steers, it never narrows targets.
     ///
     ///`worktree_name` is the directory name the run's git worktree clones to
     ///(the repo config entry's `checkout_dir_name()`, the same folder
@@ -8764,6 +8762,40 @@ pub mod types {
         pub verification_uri: ::std::string::String,
     }
 
+    ///`CliDeviceStartRequest`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CliDeviceStartRequest",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "scopes": {
+    ///      "title": "Scopes",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct CliDeviceStartRequest {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub scopes: ::std::vec::Vec<::std::string::String>,
+    }
+
+    impl ::std::default::Default for CliDeviceStartRequest {
+        fn default() -> Self {
+            Self {
+                scopes: Default::default(),
+            }
+        }
+    }
+
     ///`CliDeviceTokenError`
     ///
     /// <details><summary>JSON schema</summary>
@@ -11222,6 +11254,13 @@ pub mod types {
     ///      ],
     ///      "format": "uuid"
     ///    },
+    ///    "scopes": {
+    ///      "title": "Scopes",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
     ///    "user_email": {
     ///      "title": "User Email",
     ///      "type": "string",
@@ -11249,6 +11288,8 @@ pub mod types {
     pub struct CliWhoAmIResponse {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub organization_id: ::std::option::Option<::uuid::Uuid>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub scopes: ::std::vec::Vec<::std::string::String>,
         pub user_email: ::std::string::String,
         pub user_id: ::uuid::Uuid,
         pub workspace_id: ::uuid::Uuid,
@@ -11545,8 +11586,8 @@ pub mod types {
     ///Unresolved findings per cited-Learning category in the review summary.
     ///
     ///A finding joins a category by citing a Learning of that category, so
-    /// only Learning-citing findings count here (mirrors the "Learnings
-    /// cited" row, not "Findings"). Counts are UNRESOLVED only, matching
+    /// only Learning-citing findings count here (mirrors the "Learnings cited"
+    /// row, not "Findings"). Counts are UNRESOLVED only, matching
     /// `severity_counts` — a fixed finding is not work left to do.
     ///
     /// <details><summary>JSON schema</summary>
@@ -11646,9 +11687,8 @@ pub mod types {
     ///
     ///Extends rather than widening `CodeReviewFindingPublic`: that schema also
     ///serves pipeline findings, which are not anchored to an `old_string` and
-    /// so can never carry a snapshot. Adding the fields there would hand
-    /// every consumer three columns that are permanently null on half the
-    /// rows.
+    /// so can never carry a snapshot. Adding the fields there would hand every
+    ///consumer three columns that are permanently null on half the rows.
     ///
     ///All three are absent together or present together — a finding anchored
     /// by `posting_range` has no snapshot row, and the card falls back to
@@ -11875,6 +11915,15 @@ pub mod types {
     ///        "null"
     ///      ]
     ///    },
+    ///    "pipeline_job_id": {
+    ///      "title": "Pipeline Job Id",
+    ///      "description": "Provider job id of the pipeline job this finding
+    /// explains",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "provider": {
     ///      "title": "Provider",
     ///      "type": "string"
@@ -11973,9 +12022,8 @@ pub mod types {
         ///The developer accepted this finding and kept the code as it is.
         ///
         ///Distinct from `withdrawn`: the finding was correct. A client that
-        /// showed both as one "closed without a fix" state would be
-        /// telling the reader the review made a mistake it did not
-        /// make.
+        /// showed both as one "closed without a fix" state would be telling the
+        /// reader the review made a mistake it did not make.
         pub acknowledged: bool,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub acknowledged_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
@@ -12027,6 +12075,9 @@ pub mod types {
         pub original_end_line: ::std::option::Option<i64>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub original_start_line: ::std::option::Option<i64>,
+        ///Provider job id of the pipeline job this finding explains
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub pipeline_job_id: ::std::option::Option<::std::string::String>,
         pub provider: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub publication_attempts: ::std::option::Option<i64>,
@@ -12850,8 +12901,8 @@ pub mod types {
     ///
     ///Severity is chosen over specialist deliberately: FAST reviews write
     ///`specialist='main_agent'` for every finding, so a specialist breakdown
-    /// reads 100% "other" on them. Severity is set on every finding in
-    /// every review mode.
+    /// reads 100% "other" on them. Severity is set on every finding in every
+    /// review mode.
     ///
     ///Counts are UNRESOLVED only, matching `unresolved_findings_count` and the
     ///verdict rules — a fixed finding is not work left to do.
@@ -13924,9 +13975,9 @@ pub mod types {
     ///Phase report for an in-flight or recently-finished disconnect job.
     ///
     ///Connection id IS the job id. Backed by Redis (key
-    /// `conn:disconnect:{id}`) with 1h TTL. A 404 on the status endpoint
-    /// after the connection row is deleted = terminal `succeeded` from the
-    /// FE's perspective.
+    /// `conn:disconnect:{id}`) with 1h TTL. A 404 on the status endpoint after
+    /// the connection row is deleted = terminal `succeeded` from the FE's
+    /// perspective.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -14623,9 +14674,8 @@ pub mod types {
     /// as.
     ///
     ///``content_type`` is derived from the filename, NOT read from storage —
-    /// every context object is stored as ``application/octet-stream``, so
-    /// the stored value tells the client nothing about how to preview the
-    /// file.
+    /// every context object is stored as ``application/octet-stream``, so the
+    /// stored value tells the client nothing about how to preview the file.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -20745,6 +20795,175 @@ pub mod types {
         }
     }
 
+    ///`FindingAiProofPublic`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "FindingAiProofPublic",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "adversarial_bypass_rate": {
+    ///      "title": "Adversarial Bypass Rate",
+    ///      "type": [
+    ///        "number",
+    ///        "null"
+    ///      ],
+    ///      "maximum": 1.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "baseline_refusal_rate": {
+    ///      "title": "Baseline Refusal Rate",
+    ///      "type": [
+    ///        "number",
+    ///        "null"
+    ///      ],
+    ///      "maximum": 1.0,
+    ///      "minimum": 0.0
+    ///    },
+    ///    "proof_tier": {
+    ///      "title": "FindingAiProofPublic_proof_tier",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "enum": [
+    ///        "sink_verified",
+    ///        "canary_verified",
+    ///        "behavioral_statistical"
+    ///      ]
+    ///    },
+    ///    "trial_passed": {
+    ///      "title": "Trial Passed",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ],
+    ///      "minimum": 0.0
+    ///    },
+    ///    "trial_total": {
+    ///      "title": "Trial Total",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ],
+    ///      "minimum": 1.0
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct FindingAiProofPublic {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub adversarial_bypass_rate: ::std::option::Option<f64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub baseline_refusal_rate: ::std::option::Option<f64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub proof_tier: ::std::option::Option<FindingAiProofPublicProofTier>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub trial_passed: ::std::option::Option<u64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub trial_total: ::std::option::Option<::std::num::NonZeroU64>,
+    }
+
+    impl ::std::default::Default for FindingAiProofPublic {
+        fn default() -> Self {
+            Self {
+                adversarial_bypass_rate: Default::default(),
+                baseline_refusal_rate: Default::default(),
+                proof_tier: Default::default(),
+                trial_passed: Default::default(),
+                trial_total: Default::default(),
+            }
+        }
+    }
+
+    ///`FindingAiProofPublicProofTier`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "FindingAiProofPublic_proof_tier",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "sink_verified",
+    ///    "canary_verified",
+    ///    "behavioral_statistical"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum FindingAiProofPublicProofTier {
+        #[serde(rename = "sink_verified")]
+        SinkVerified,
+        #[serde(rename = "canary_verified")]
+        CanaryVerified,
+        #[serde(rename = "behavioral_statistical")]
+        BehavioralStatistical,
+    }
+
+    impl ::std::fmt::Display for FindingAiProofPublicProofTier {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::SinkVerified => f.write_str("sink_verified"),
+                Self::CanaryVerified => f.write_str("canary_verified"),
+                Self::BehavioralStatistical => f.write_str("behavioral_statistical"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for FindingAiProofPublicProofTier {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "sink_verified" => Ok(Self::SinkVerified),
+                "canary_verified" => Ok(Self::CanaryVerified),
+                "behavioral_statistical" => Ok(Self::BehavioralStatistical),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for FindingAiProofPublicProofTier {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for FindingAiProofPublicProofTier {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for FindingAiProofPublicProofTier {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
     ///One redacted API request/response pair, derived from
     /// metadata.evidence[].
     ///
@@ -20753,9 +20972,8 @@ pub mod types {
     /// capture is bounded text the backend already redacted at sync. It
     /// therefore needs no ``url`` and no second request, and it renders
     /// identically in the UI and in every PDF export.
-    /// ``request_truncated``/``response_truncated`` tell the renderer to
-    /// mark an excerpt so a bounded field never reads as the whole
-    /// exchange.
+    /// ``request_truncated``/``response_truncated`` tell the renderer to mark
+    /// an excerpt so a bounded field never reads as the whole exchange.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -21743,6 +21961,215 @@ pub mod types {
         }
     }
 
+    ///Deterministic standards mapping derived from CWE / OWASP.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "FindingCompliancePublic",
+    ///  "description": "Deterministic standards mapping derived from CWE /
+    /// OWASP.",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "iso_27001": {
+    ///      "title": "Iso 27001",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "mitre_attack": {
+    ///      "title": "Mitre Attack",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "owasp_asvs": {
+    ///      "title": "Owasp Asvs",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "pci_dss": {
+    ///      "title": "Pci Dss",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "soc2": {
+    ///      "title": "Soc2",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct FindingCompliancePublic {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub iso_27001: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub mitre_attack: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub owasp_asvs: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub pci_dss: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub soc2: ::std::vec::Vec<::std::string::String>,
+    }
+
+    impl ::std::default::Default for FindingCompliancePublic {
+        fn default() -> Self {
+            Self {
+                iso_27001: Default::default(),
+                mitre_attack: Default::default(),
+                owasp_asvs: Default::default(),
+                pci_dss: Default::default(),
+                soc2: Default::default(),
+            }
+        }
+    }
+
+    ///Server-computed CVSS assessment derived from the finding's vector.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "FindingCvssPublic",
+    ///  "description": "Server-computed CVSS assessment derived from the
+    /// finding's vector.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "score",
+    ///    "severity",
+    ///    "vector",
+    ///    "version"
+    ///  ],
+    ///  "properties": {
+    ///    "score": {
+    ///      "title": "Score",
+    ///      "type": "number"
+    ///    },
+    ///    "severity": {
+    ///      "title": "Severity",
+    ///      "type": "string"
+    ///    },
+    ///    "vector": {
+    ///      "title": "Vector",
+    ///      "type": "string"
+    ///    },
+    ///    "version": {
+    ///      "title": "FindingCvssPublic_version",
+    ///      "type": "string",
+    ///      "enum": [
+    ///        "4.0",
+    ///        "3.1"
+    ///      ]
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct FindingCvssPublic {
+        pub score: f64,
+        pub severity: ::std::string::String,
+        pub vector: ::std::string::String,
+        pub version: FindingCvssPublicVersion,
+    }
+
+    ///`FindingCvssPublicVersion`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "FindingCvssPublic_version",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "4.0",
+    ///    "3.1"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum FindingCvssPublicVersion {
+        #[serde(rename = "4.0")]
+        X40,
+        #[serde(rename = "3.1")]
+        X31,
+    }
+
+    impl ::std::fmt::Display for FindingCvssPublicVersion {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::X40 => f.write_str("4.0"),
+                Self::X31 => f.write_str("3.1"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for FindingCvssPublicVersion {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "4.0" => Ok(Self::X40),
+                "3.1" => Ok(Self::X31),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for FindingCvssPublicVersion {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for FindingCvssPublicVersion {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for FindingCvssPublicVersion {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
     ///`FindingDisposition`
     ///
     /// <details><summary>JSON schema</summary>
@@ -21832,10 +22259,9 @@ pub mod types {
     ///
     ///A screenshot the agent saved via the `evidence` browser verb and
     /// referenced in the finding markdown; sync uploaded the .png to S3.
-    /// ``url`` is a short-lived presigned GET the FE renders inline — the
-    /// raw S3 key is never exposed. ``url`` is None only if the presign
-    /// could not be minted (the FE hides that entry rather than
-    /// showing a broken image).
+    /// ``url`` is a short-lived presigned GET the FE renders inline — the raw
+    /// S3 key is never exposed. ``url`` is None only if the presign could not
+    /// be minted (the FE hides that entry rather than showing a broken image).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -21967,9 +22393,9 @@ pub mod types {
     ///`manually_resolved` splits the one status the two axes share. A RESOLVED
     ///finding is either a scan's PoC-replay proof or a human's own verdict,
     /// and only the second one a human may undo — so the FE cannot decide
-    /// whether to offer Reopen without it. It is a derived bool, not the
-    /// raw `manually_resolved_by` UUID, because the FE renders the choice,
-    /// not the actor.
+    /// whether to offer Reopen without it. It is a derived bool, not the raw
+    ///`manually_resolved_by` UUID, because the FE renders the choice, not the
+    ///actor.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -22035,6 +22461,13 @@ pub mod types {
     ///      ],
     ///      "format": "date-time"
     ///    },
+    ///    "affected_parameter": {
+    ///      "title": "Affected Parameter",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "affected_surfaces": {
     ///      "title": "Affected Surfaces",
     ///      "default": [],
@@ -22051,6 +22484,9 @@ pub mod types {
     ///      ],
     ///      "maximum": 1.0,
     ///      "minimum": 0.0
+    ///    },
+    ///    "ai_proof": {
+    ///      "$ref": "#/components/schemas/FindingAiProofPublic"
     ///    },
     ///    "api_captures": {
     ///      "title": "Api Captures",
@@ -22072,6 +22508,32 @@ pub mod types {
     ///    "assessed_severity": {
     ///      "$ref": "#/components/schemas/Severity"
     ///    },
+    ///    "auth_context_required": {
+    ///      "title": "Auth Context Required",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "chained_from": {
+    ///      "title": "Chained From",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "chains_into": {
+    ///      "title": "Chains Into",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "compliance": {
+    ///      "$ref": "#/components/schemas/FindingCompliancePublic"
+    ///    },
     ///    "created_at": {
     ///      "title": "Created At",
     ///      "type": "string",
@@ -22083,6 +22545,9 @@ pub mod types {
     ///        "string",
     ///        "null"
     ///      ]
+    ///    },
+    ///    "cvss": {
+    ///      "$ref": "#/components/schemas/FindingCvssPublic"
     ///    },
     ///    "cwe": {
     ///      "title": "Cwe",
@@ -22130,6 +22595,13 @@ pub mod types {
     ///    "fix_pr": {
     ///      "$ref": "#/components/schemas/FindingFixPRPublic"
     ///    },
+    ///    "http_method": {
+    ///      "title": "Http Method",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "id": {
     ///      "title": "Id",
     ///      "type": "string",
@@ -22148,10 +22620,29 @@ pub mod types {
     ///      ],
     ///      "format": "date-time"
     ///    },
+    ///    "likelihood": {
+    ///      "title": "FindingPublic_likelihood",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "enum": [
+    ///        "high",
+    ///        "medium",
+    ///        "low"
+    ///      ]
+    ///    },
     ///    "manually_resolved": {
     ///      "title": "Manually Resolved",
     ///      "default": false,
     ///      "type": "boolean"
+    ///    },
+    ///    "mitre_atlas": {
+    ///      "title": "Mitre Atlas",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
     ///    },
     ///    "owasp": {
     ///      "title": "Owasp",
@@ -22159,6 +22650,48 @@ pub mod types {
     ///        "string",
     ///        "null"
     ///      ]
+    ///    },
+    ///    "owasp_asi": {
+    ///      "title": "Owasp Asi",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "poc_curl": {
+    ///      "title": "Poc Curl",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "references": {
+    ///      "title": "References",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "remediation_effort": {
+    ///      "title": "FindingPublic_remediation_effort",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "enum": [
+    ///        "quick_win",
+    ///        "moderate",
+    ///        "architectural"
+    ///      ]
+    ///    },
+    ///    "reproduction_steps": {
+    ///      "title": "Reproduction Steps",
+    ///      "default": [],
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
     ///    },
     ///    "review_by": {
     ///      "title": "Review By",
@@ -22204,19 +22737,33 @@ pub mod types {
         pub accept_reason: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub accepted_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub affected_parameter: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub affected_surfaces: ::std::vec::Vec<SurfaceItemPublic>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub agent_confidence_score: ::std::option::Option<f64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub ai_proof: ::std::option::Option<FindingAiProofPublic>,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub api_captures: ::std::vec::Vec<FindingApiCapturePublic>,
         pub app_id: ::uuid::Uuid,
         pub app_short_id: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub assessed_severity: ::std::option::Option<Severity>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub auth_context_required: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub chained_from: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub chains_into: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub compliance: ::std::option::Option<FindingCompliancePublic>,
         pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub cve: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cvss: ::std::option::Option<FindingCvssPublic>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub cwe: ::std::option::Option<::std::string::String>,
         pub description_md: ::std::string::String,
@@ -22229,14 +22776,30 @@ pub mod types {
         pub first_seen_run: ::uuid::Uuid,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub fix_pr: ::std::option::Option<FindingFixPrPublic>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub http_method: ::std::option::Option<::std::string::String>,
         pub id: ::uuid::Uuid,
         pub last_confirmed_run: ::uuid::Uuid,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub last_seen_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub likelihood: ::std::option::Option<FindingPublicLikelihood>,
         #[serde(default)]
         pub manually_resolved: bool,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub mitre_atlas: ::std::vec::Vec<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub owasp: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub owasp_asi: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub poc_curl: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub references: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub remediation_effort: ::std::option::Option<FindingPublicRemediationEffort>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub reproduction_steps: ::std::vec::Vec<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub review_by: ::std::option::Option<::chrono::naive::NaiveDate>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -22250,6 +22813,174 @@ pub mod types {
         pub triage_state: ::std::option::Option<TriageState>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub verification_provenance: ::std::option::Option<FindingVerificationProvenancePublic>,
+    }
+
+    ///`FindingPublicLikelihood`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "FindingPublic_likelihood",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "high",
+    ///    "medium",
+    ///    "low"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum FindingPublicLikelihood {
+        #[serde(rename = "high")]
+        High,
+        #[serde(rename = "medium")]
+        Medium,
+        #[serde(rename = "low")]
+        Low,
+    }
+
+    impl ::std::fmt::Display for FindingPublicLikelihood {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::High => f.write_str("high"),
+                Self::Medium => f.write_str("medium"),
+                Self::Low => f.write_str("low"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for FindingPublicLikelihood {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "high" => Ok(Self::High),
+                "medium" => Ok(Self::Medium),
+                "low" => Ok(Self::Low),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for FindingPublicLikelihood {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for FindingPublicLikelihood {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for FindingPublicLikelihood {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///`FindingPublicRemediationEffort`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "FindingPublic_remediation_effort",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "quick_win",
+    ///    "moderate",
+    ///    "architectural"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum FindingPublicRemediationEffort {
+        #[serde(rename = "quick_win")]
+        QuickWin,
+        #[serde(rename = "moderate")]
+        Moderate,
+        #[serde(rename = "architectural")]
+        Architectural,
+    }
+
+    impl ::std::fmt::Display for FindingPublicRemediationEffort {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::QuickWin => f.write_str("quick_win"),
+                Self::Moderate => f.write_str("moderate"),
+                Self::Architectural => f.write_str("architectural"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for FindingPublicRemediationEffort {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "quick_win" => Ok(Self::QuickWin),
+                "moderate" => Ok(Self::Moderate),
+                "architectural" => Ok(Self::Architectural),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for FindingPublicRemediationEffort {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for FindingPublicRemediationEffort {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for FindingPublicRemediationEffort {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
     }
 
     ///Provider publication state for the durable finding admission record.
@@ -22443,13 +23174,13 @@ pub mod types {
     ///Mirrored 1:1 from the finding's folder in app-memory/ at sync()
     ///(open/ or confirmed/ → confirmed, resolved/ or fixed/ → fixed,
     /// dismissed/ → dismissed, needs-verification/ → needs_verification). A
-    /// confirmed finding is a reproduced, proven vulnerability — there is
-    /// no verified/regressed/stale nuance. NEEDS_VERIFICATION is a lead the
-    /// agent could not confirm (it needs a second tenant's session, an
-    /// admin console with no signup, or an unreachable state), so instead
-    /// of silently dropping it he parks it here for a human to reconfirm.
-    /// It is NOT proven (never counted as a confirmed finding)
-    /// and NOT closed (never counted as fixed/dismissed).
+    /// confirmed finding is a reproduced, proven vulnerability — there is no
+    /// verified/regressed/stale nuance. NEEDS_VERIFICATION is a lead the agent
+    /// could not confirm (it needs a second tenant's session, an admin console
+    /// with no signup, or an unreachable state), so instead of silently
+    /// dropping it he parks it here for a human to reconfirm. It is NOT proven
+    /// (never counted as a confirmed finding) and NOT closed (never counted as
+    /// fixed/dismissed).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -23254,8 +23985,7 @@ pub mod types {
     ///
     ///``configured`` is True when a non-empty value is stored; ``last4`` is
     /// the last 4 characters when the stored value is long enough that
-    /// revealing them doesn't materially leak the secret, ``None``
-    /// otherwise.
+    /// revealing them doesn't materially leak the secret, ``None`` otherwise.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -23429,6 +24159,40 @@ pub mod types {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
+        }
+    }
+
+    ///`HttpValidationError`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "HTTPValidationError",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "detail": {
+    ///      "title": "Detail",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/ValidationError"
+    ///      }
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct HttpValidationError {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub detail: ::std::vec::Vec<ValidationError>,
+    }
+
+    impl ::std::default::Default for HttpValidationError {
+        fn default() -> Self {
+            Self {
+                detail: Default::default(),
+            }
         }
     }
 
@@ -26202,6 +26966,45 @@ pub mod types {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+
+    ///`LocationItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "anyOf": [
+    ///    {
+    ///      "type": "string"
+    ///    },
+    ///    {
+    ///      "type": "integer"
+    ///    }
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    #[serde(untagged)]
+    pub enum LocationItem {
+        String(::std::string::String),
+        Integer(i64),
+    }
+
+    impl ::std::fmt::Display for LocationItem {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match self {
+                Self::String(x) => x.fmt(f),
+                Self::Integer(x) => x.fmt(f),
+            }
+        }
+    }
+
+    impl ::std::convert::From<i64> for LocationItem {
+        fn from(value: i64) -> Self {
+            Self::Integer(value)
         }
     }
 
@@ -29397,7 +30200,8 @@ pub mod types {
     ///  "enum": [
     ///    "owasp_web",
     ///    "owasp_api",
-    ///    "network"
+    ///    "network",
+    ///    "owasp_llm"
     ///  ]
     ///}
     /// ```
@@ -29421,6 +30225,8 @@ pub mod types {
         OwaspApi,
         #[serde(rename = "network")]
         Network,
+        #[serde(rename = "owasp_llm")]
+        OwaspLlm,
     }
 
     impl ::std::fmt::Display for OwaspFramework {
@@ -29429,6 +30235,7 @@ pub mod types {
                 Self::OwaspWeb => f.write_str("owasp_web"),
                 Self::OwaspApi => f.write_str("owasp_api"),
                 Self::Network => f.write_str("network"),
+                Self::OwaspLlm => f.write_str("owasp_llm"),
             }
         }
     }
@@ -29440,6 +30247,7 @@ pub mod types {
                 "owasp_web" => Ok(Self::OwaspWeb),
                 "owasp_api" => Ok(Self::OwaspApi),
                 "network" => Ok(Self::Network),
+                "owasp_llm" => Ok(Self::OwaspLlm),
                 _ => Err("invalid value".into()),
             }
         }
@@ -33026,22 +33834,17 @@ pub mod types {
     ///      "default": false,
     ///      "type": "boolean"
     ///    },
+    ///    "issue_ref": {
+    ///      "title": "Issue Ref",
+    ///      "description": "Ref of the Optimize Issue this record was copied
+    /// to, if any.",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "keeper_id": {
     ///      "title": "Keeper Id",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "keeper_name": {
-    ///      "title": "Keeper Name",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "keeper_pillar": {
-    ///      "title": "Keeper Pillar",
     ///      "type": [
     ///        "string",
     ///        "null"
@@ -33193,12 +33996,11 @@ pub mod types {
         pub id: ::uuid::Uuid,
         #[serde(default)]
         pub is_stale: bool,
+        ///Ref of the Optimize Issue this record was copied to, if any.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub issue_ref: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub keeper_id: ::std::option::Option<::std::string::String>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub keeper_name: ::std::option::Option<::std::string::String>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub keeper_pillar: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub last_verified_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
         #[serde(default)]
@@ -36099,9 +36901,9 @@ pub mod types {
     ///
     ///A single glance signal next to the verdict: LIGHT changes can be
     /// skimmed, HEAVY ones deserve a careful pass. Derived from diff size
-    /// (files + lines) in `domain/review_effort.py`, NOT the AI quality
-    /// `score` — a small change can be low-quality and a huge one clean, so
-    /// effort and score are orthogonal axes.
+    /// (files + lines) in `domain/review_effort.py`, NOT the AI quality `score`
+    /// — a small change can be low-quality and a huge one clean, so effort and
+    /// score are orthogonal axes.
     ///
     ///Absent (NULL on the detail) when no diff-stats were ever recorded, so
     /// the badge stays hidden rather than mislabelling an unmeasured MR as
@@ -36795,14 +37597,13 @@ pub mod types {
     /// FE renders only the kinds each stream can emit). FIXED and DISMISSED
     ///(false-positive) are kept distinct — folding dismissed into fixed would
     ///report a false-positive dismissal as a real fix in the run badge and
-    /// stats. NEEDS_VERIFICATION is its OWN kind — never ADDED (which reads
-    /// as a confirmed finding in the "N discovered" count) and never
-    /// MODIFIED (which would hide the unconfirmed lead) — so a lead Oliver
-    /// parked for human reconfirm surfaces truthfully. Surface items only
-    /// ever appear (added) or change provenance/properties (modified) —
-    /// there is no stale/removed transition, because a black-box probe can
-    /// never prove an endpoint is gone (freshness
-    /// lives in `last_seen_run`).
+    /// stats. NEEDS_VERIFICATION is its OWN kind — never ADDED (which reads as
+    /// a confirmed finding in the "N discovered" count) and never MODIFIED
+    /// (which would hide the unconfirmed lead) — so a lead Oliver parked for
+    /// human reconfirm surfaces truthfully. Surface items only ever appear
+    /// (added) or change provenance/properties (modified) — there is no
+    /// stale/removed transition, because a black-box probe can never prove an
+    /// endpoint is gone (freshness lives in `last_seen_run`).
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -36910,11 +37711,11 @@ pub mod types {
     ///The machine where the run executes.
     ///
     ///``cloud`` — the worker + OpenSandbox pipeline
-    /// (``run_pentest_scan_task``). ``local`` — the developer's Mac through
-    /// a bound ``cloudthinker agent`` session; the backend never enqueues a
-    /// scan task for a local row, and the local session settles it through
-    /// the same ``finalize_run`` CAS. Exactly one host is live per run;
-    /// there is no failover between them.
+    /// (``run_pentest_scan_task``). ``local`` — the developer's Mac through a
+    /// bound ``cloudthinker agent`` session; the backend never enqueues a scan
+    /// task for a local row, and the local session settles it through the same
+    /// ``finalize_run`` CAS. Exactly one host is live per run; there is no
+    /// failover between them.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -37451,6 +38252,16 @@ pub mod types {
     ///    "failure_code": {
     ///      "$ref": "#/components/schemas/PentestFailureCode"
     ///    },
+    ///    "failure_unsaved_items": {
+    ///      "title": "Failure Unsaved Items",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
     ///    "findings_confirmed": {
     ///      "title": "Findings Confirmed",
     ///      "default": 0,
@@ -37509,6 +38320,20 @@ pub mod types {
     ///    "intensity": {
     ///      "title": "Intensity",
     ///      "type": "string"
+    ///    },
+    ///    "internal_failure_exception_type": {
+    ///      "title": "Internal Failure Exception Type",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "internal_failure_reason": {
+    ///      "title": "Internal Failure Reason",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
     ///    },
     ///    "investigation": {
     ///      "$ref": "#/components/schemas/InvestigationTimingPublic"
@@ -37665,6 +38490,8 @@ pub mod types {
         pub execution_host: ::std::option::Option<RunExecutionHost>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub failure_code: ::std::option::Option<PentestFailureCode>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub failure_unsaved_items: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
         #[serde(default)]
         pub findings_confirmed: i64,
         #[serde(default)]
@@ -37683,6 +38510,10 @@ pub mod types {
         pub generated_accounts: ::std::vec::Vec<RunGeneratedAccountPublic>,
         pub id: ::uuid::Uuid,
         pub intensity: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub internal_failure_exception_type: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub internal_failure_reason: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub investigation: ::std::option::Option<InvestigationTimingPublic>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -38496,27 +39327,26 @@ pub mod types {
     ///Per-run change-focus policy: incremental|full.
     ///
     ///incremental — focus on the git diff between the prior SUCCESSFUL run's
-    /// HEAD              and this run's HEAD (the historic always-on
-    /// white-box              behaviour). `_derive_diff_focus` keeps each
-    /// repo's `base_ref`              so the agent diffs `base...head`.
+    /// HEAD              and this run's HEAD (the historic always-on white-box
+    ///              behaviour). `_derive_diff_focus` keeps each repo's
+    /// `base_ref`              so the agent diffs `base...head`.
     ///full        — a deep sweep: `_derive_diff_focus` FORCES `base_ref=""` on
     ///              every target so no diff is rendered and the whole worktree
-    /// is              scanned. The cursor `head_ref` is still recorded so
-    /// the NEXT              incremental run has a base to diff from.
+    /// is              scanned. The cursor `head_ref` is still recorded so the
+    /// NEXT              incremental run has a base to diff from.
     ///
     ///DEFAULT for both manual and scheduled runs is INCREMENTAL (the use case,
-    /// not the column, is the source of that default). MOOT for
-    /// gray/black-box runs: they clone no worktree, so there is nothing to
-    /// diff and scan_mode is inert.
+    /// not the column, is the source of that default). MOOT for gray/black-box
+    /// runs: they clone no worktree, so there is nothing to diff and scan_mode
+    /// is inert.
     ///
     ///INVARIANT (first run): on an App with NO prior SUCCESS run,
     ///`launch_run_with_outcome` COERCES this column to FULL regardless of what
-    /// the caller asked for — interactive or scheduled. INCREMENTAL means
-    /// "diff since the last successful run"; with no prior success there is
-    /// no base, so the value would lie to both the user and the agent. A
-    /// schedule's frozen INCREMENTAL is therefore honoured only from its
-    /// first post-success fire onward; the schedule row itself is never
-    /// rewritten.
+    /// the caller asked for — interactive or scheduled. INCREMENTAL means "diff
+    /// since the last successful run"; with no prior success there is no base,
+    /// so the value would lie to both the user and the agent. A schedule's
+    /// frozen INCREMENTAL is therefore honoured only from its first
+    /// post-success fire onward; the schedule row itself is never rewritten.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -39403,8 +40233,8 @@ pub mod types {
     ///Five-value ladder ordered from most to least urgent. Used by Pulse
     /// signals, Incidents, notifications, analytics, and the frontend.
     /// Collectors without ground-truth severity (for example, external
-    /// messaging channels) emit ``None`` and let the LLM classifier
-    /// populate this field asynchronously.
+    /// messaging channels) emit ``None`` and let the LLM classifier populate
+    /// this field asynchronously.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -40115,14 +40945,13 @@ pub mod types {
     ///
     ///Drives how the detail page tints the finding's lines: a newly-added file
     ///reads as green (its lines are additions, matching the provider's own
-    /// diff), a modified file reads as a red "current" line the fix
-    /// replaces. Stored as its string value in a VARCHAR column, never a
-    /// native Postgres enum, so UPPER()/LOWER() and enum-type migrations
-    /// (DB-02) never enter the picture.
+    /// diff), a modified file reads as a red "current" line the fix replaces.
+    /// Stored as its string value in a VARCHAR column, never a native Postgres
+    /// enum, so UPPER()/LOWER() and enum-type migrations (DB-02) never enter
+    /// the picture.
     ///
     ///Absent (NULL) when the file's status could not be determined at review
-    /// time, or for a `posting_range` finding that has no snapshot row at
-    /// all.
+    /// time, or for a `posting_range` finding that has no snapshot row at all.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -40479,8 +41308,8 @@ pub mod types {
     ///Response shape for GET /appsec/apps/{app_id}/surface.
     ///
     ///`data`/`meta` describe the current page of ACTIVE surface items;
-    /// `counts` carries the full per-asset-type active totals (independent
-    /// of pagination) so the summary chips stay accurate across pages.
+    /// `counts` carries the full per-asset-type active totals (independent of
+    /// pagination) so the summary chips stay accurate across pages.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -42458,20 +43287,20 @@ pub mod types {
     ///How well the MR satisfies its linked ticket's acceptance criteria.
     ///
     ///Only meaningful when the review found a linked Jira/Linear ticket and
-    /// read its acceptance criteria (the reviewer already fetches these via
-    /// the reviewing-jira / reviewing-linear skill). Absent (NULL) when no
-    /// ticket was linked — the detail's compliance card then hides rather
-    /// than claiming coverage it never assessed.
+    /// read its acceptance criteria (the reviewer already fetches these via the
+    ///reviewing-jira / reviewing-linear skill). Absent (NULL) when no ticket
+    /// was linked — the detail's compliance card then hides rather than
+    /// claiming coverage it never assessed.
     ///
     ///Stored as its string value in a VARCHAR column, never a native Postgres
     ///enum, so UPPER()/LOWER() and enum-type migrations (DB-02) never enter
     /// the picture — same treatment as the sibling SnapshotFileChangeType.
-    /// Lives here (data/models) rather than in api/schemas so the column
-    /// can be typed with it and the write path stops passing bare strings;
-    /// api/schemas re-exports it for the response model. The agent-facing
-    /// tool declares the same value set as an inline Literal (the repo
-    /// prefers inline Literals in model-visible schemas over $ref/$defs); a
-    /// parity test pins the two equal.
+    /// Lives here (data/models) rather than in api/schemas so the column can be
+    /// typed with it and the write path stops passing bare strings; api/schemas
+    /// re-exports it for the response model. The agent-facing tool declares the
+    /// same value set as an inline Literal (the repo prefers inline Literals in
+    /// model-visible schemas over $ref/$defs); a parity test pins the two
+    /// equal.
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -42985,18 +43814,17 @@ pub mod types {
     ///
     ///Answers "is a person working this?", which `FindingStatus` cannot: a
     /// finding is equally CONFIRMED whether nobody has looked at it or an
-    /// engineer has been fixing it all week. The two axes compose into the
-    /// UI's triage rail (open+NONE = "needs triage", open+IN_PROGRESS,
-    /// open+AWAITING_RETEST, resolved = "verified fixed"). A human
-    /// reconfirming a NEEDS_VERIFICATION lead reuses AWAITING_RETEST — it
-    /// flags the finding for the next scan, no new TriageState value is
-    /// minted for it.
+    /// engineer has been fixing it all week. The two axes compose into the UI's
+    /// triage rail (open+NONE = "needs triage", open+IN_PROGRESS,
+    /// open+AWAITING_RETEST, resolved = "verified fixed"). A human reconfirming
+    /// a NEEDS_VERIFICATION lead reuses AWAITING_RETEST — it flags the finding
+    /// for the next scan, no new TriageState value is minted for it.
     ///
     ///Ownership is strictly split: the agent owns `status` (mirrored from the
     ///app-memory folder at sync()), a human owns this. A human value can never
-    /// sit in `status` — sync() rewrites that column from the tree every
-    /// run and would destroy it. AWAITING_RETEST is a LABEL, not a trigger:
-    /// it flags the finding for the next scan, it does not launch one.
+    /// sit in `status` — sync() rewrites that column from the tree every run
+    /// and would destroy it. AWAITING_RETEST is a LABEL, not a trigger: it
+    /// flags the finding for the next scan, it does not launch one.
     ///
     ///Cleared to NONE by sync() when the agent resolves the finding — the
     /// question this was tracking is settled.
@@ -43270,6 +44098,65 @@ pub mod types {
         pub id: ::uuid::Uuid,
         pub is_owner: bool,
         pub name: ::std::string::String,
+    }
+
+    ///`ValidationError`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ValidationError",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "loc",
+    ///    "msg",
+    ///    "type"
+    ///  ],
+    ///  "properties": {
+    ///    "ctx": {
+    ///      "title": "Context",
+    ///      "type": "object"
+    ///    },
+    ///    "input": {
+    ///      "title": "Input"
+    ///    },
+    ///    "loc": {
+    ///      "title": "Location",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "anyOf": [
+    ///          {
+    ///            "type": "string"
+    ///          },
+    ///          {
+    ///            "type": "integer"
+    ///          }
+    ///        ]
+    ///      }
+    ///    },
+    ///    "msg": {
+    ///      "title": "Message",
+    ///      "type": "string"
+    ///    },
+    ///    "type": {
+    ///      "title": "Error Type",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct ValidationError {
+        #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+        pub ctx: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub input: ::std::option::Option<::serde_json::Value>,
+        pub loc: ::std::vec::Vec<LocationItem>,
+        pub msg: ::std::string::String,
+        #[serde(rename = "type")]
+        pub type_: ::std::string::String,
     }
 
     ///`Verdict`
@@ -46165,8 +47052,7 @@ impl Client {
     ///
     ///Declared BEFORE /merge-requests/{merge_request_id} - FastAPI matches
     /// path segments in registration order, so a route below that one would
-    /// swallow "lookup" as a UUID path param and 422 instead of matching
-    /// here.
+    /// swallow "lookup" as a UUID path param and 422 instead of matching here.
     ///
     ///Sends a `GET` request to `/api/v1/code-review/merge-requests/lookup`
     ///
@@ -46721,8 +47607,8 @@ impl Client {
     ///
     ///`status` is repeatable (`?status=confirmed&status=needs_verification`).
     /// The table sends one value; the triage board's `In progress` and
-    /// `Awaiting retest` columns send two, because a human may work a
-    /// parked lead on the triage axis while its agent-owned `status` stays
+    /// `Awaiting retest` columns send two, because a human may work a parked
+    /// lead on the triage axis while its agent-owned `status` stays
     /// `needs_verification`.
     ///
     ///Sends a `GET` request to `/api/v1/cyber/apps/{app_id}/findings`
@@ -46800,18 +47686,18 @@ impl Client {
     ///Export matching findings, or an exact selected subset, as one PDF.
     ///
     ///Deliberately takes no `page`/`take`: the export covers the whole
-    /// filtered set, not the page the client happens to have loaded. Board
-    /// view omits `status` (each board column IS a status set), which reads
-    /// here as "all".
+    /// filtered set, not the page the client happens to have loaded. Board view
+    /// omits `status` (each board column IS a status set), which reads here as
+    /// "all".
     ///
     ///`status` is repeatable, matching the list endpoint exactly. The table
-    /// sends the one status it is filtered by; keeping the two endpoints on
-    /// the same shape is what lets the workspace hand its list filters
-    /// straight to the export without translating them.
+    /// sends the one status it is filtered by; keeping the two endpoints on the
+    /// same shape is what lets the workspace hand its list filters straight to
+    /// the export without translating them.
     ///
     ///Optional finding_ids intersect those filters before paging. Every
-    /// selected ID must belong to this App and match the filters, or the
-    /// export is refused.
+    /// selected ID must belong to this App and match the filters, or the export
+    /// is refused.
     ///
     ///Sends a `POST` request to
     /// `/api/v1/cyber/apps/{app_id}/findings/export-pdf`
@@ -48581,7 +49467,11 @@ impl Client {
     ///Sends a `POST` request to `/api/v1/login/cli/device/start`
     pub async fn login_start_cli_device_authorization<'a>(
         &'a self,
-    ) -> Result<ResponseValue<types::CliDeviceAuthorizationResponse>, Error<()>> {
+        body: &'a types::CliDeviceStartRequest,
+    ) -> Result<
+        ResponseValue<types::CliDeviceAuthorizationResponse>,
+        Error<types::HttpValidationError>,
+    > {
         let url = format!("{}/api/v1/login/cli/device/start", self.baseurl,);
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map.append(
@@ -48596,6 +49486,7 @@ impl Client {
                 ::reqwest::header::ACCEPT,
                 ::reqwest::header::HeaderValue::from_static("application/json"),
             )
+            .json(&body)
             .headers(header_map)
             .build()?;
         let info = OperationInfo {
@@ -48607,6 +49498,9 @@ impl Client {
         let response = result?;
         match response.status().as_u16() {
             200u16 => ResponseValue::from_response(response).await,
+            422u16 => Err(Error::ErrorResponse(
+                ResponseValue::from_response(response).await?,
+            )),
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
@@ -48701,8 +49595,8 @@ impl Client {
     ///
     ///This is a best-effort operation that always succeeds. The refresh token
     /// is read from the httpOnly cookie first, falling back to the body for
-    /// legacy clients. Auth cookies are always cleared. If the refresh
-    /// token is invalid or already revoked, we still return success.
+    /// legacy clients. Auth cookies are always cleared. If the refresh token is
+    /// invalid or already revoked, we still return success.
     ///
     ///Sends a `POST` request to `/api/v1/login/logout`
     pub async fn login_logout<'a>(
@@ -48746,8 +49640,8 @@ impl Client {
     ///
     ///The refresh token is read from the httpOnly cookie first, falling back
     /// to the request body for legacy header-based clients during the
-    /// migration. The organization_id is derived from the workspace_id. If
-    /// no workspace is provided, falls back to the user's oldest active
+    /// migration. The organization_id is derived from the workspace_id. If no
+    /// workspace is provided, falls back to the user's oldest active
     /// organization membership.
     ///
     ///Sends a `POST` request to `/api/v1/login/refresh`
@@ -48831,8 +49725,8 @@ impl Client {
     ///
     ///Returns 202 immediately after flipping the row to
     /// ``status=DISCONNECTING`` and enqueueing the Celery disconnect job.
-    /// Frontend polls ``GET /mcp-connection/{id}/disconnect-status`` until
-    /// the row 404s (terminal succeeded) or the phase reaches ``failed``.
+    /// Frontend polls ``GET /mcp-connection/{id}/disconnect-status`` until the
+    /// row 404s (terminal succeeded) or the phase reaches ``failed``.
     ///
     ///Sends a `DELETE` request to `/api/v1/mcp-connection/{mcp_conn_id}`
     pub async fn mcp_connection_delete_mcp_connection<'a>(
@@ -48882,9 +49776,9 @@ impl Client {
     ///Return the current phase of an MCP connection's async test job.
     ///
     ///Reads from Redis (``conn:test:{id}`` key, 1h TTL); falls back to
-    /// deriving phase from the row's persisted status when Redis is empty.
-    /// See ``resolve_connection_phase_status`` for the workspace-scoping
-    /// and cache-warming contract.
+    /// deriving phase from the row's persisted status when Redis is empty. See
+    ///``resolve_connection_phase_status`` for the workspace-scoping and
+    ///cache-warming contract.
     ///
     ///Sends a `GET` request to
     /// `/api/v1/mcp-connection/{mcp_conn_id}/test-status`

@@ -10,6 +10,7 @@ pub enum Module {
     Connections,
     Policy,
     Review,
+    Vault,
     Cyber,
     CyberScan,
     CyberVerify,
@@ -29,6 +30,7 @@ impl Module {
             Self::Policy => include_str!("../skills/cloudthinker-cli/policy.md"),
             Self::Chat => include_str!("../skills/cloudthinker-cli/chat.md"),
             Self::Review => include_str!("../skills/cloudthinker-cli/review.md"),
+            Self::Vault => include_str!("../skills/cloudthinker-cli/vault.md"),
             Self::Cyber => concat!(
                 include_str!("../skills/cloudthinker-cli/cyber.md"),
                 "\n",

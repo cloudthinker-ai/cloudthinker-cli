@@ -37,9 +37,12 @@ A workspace admin may give you a workspace API token (`ct_sat_...` or `ct_wit_..
 cloudthinker auth status
 cloudthinker auth status --json
 cloudthinker auth switch '<workspace-id-or-name>'
+cloudthinker workspace use '<workspace-id-or-name>'
+cloudthinker auth refresh --scope vault:delete
+cloudthinker auth refresh --reset-scopes
 ```
 
-`auth status` lists the stored workspace logins for the host and marks the active one without a network call or a token. `auth switch` changes the active login; prefer `--workspace` for a single command.
+`auth status` lists the stored workspace logins for the host and marks the active one without a network call or a token. `auth switch` and `workspace use` change the active login (`workspace use` can also switch to another workspace in the same organization without re-opening the browser); prefer `--workspace` for a single command. `auth login` and `auth logout` are aliases for `login` and `logout`. `auth refresh --scope <scope>` adds an opt-in destructive scope (`vault:delete`, `connections:delete`) via browser or headless device-code approval (`--device-auth`), and `whoami` displays the active `scopes`.
 
 ## Accessible workspaces
 

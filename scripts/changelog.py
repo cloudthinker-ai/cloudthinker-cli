@@ -10,6 +10,11 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
+def git_paths(root, *args):
+    output = subprocess.check_output(["git", "-C", str(root), *args, "-z"])
+    return [path for path in os.fsdecode(output).split("\0") if path]
+
+
 def packages(root):
     cli = "cli" if (root / "cli/Cargo.toml").is_file() else "."
     return {
@@ -28,9 +33,9 @@ def bullets(path):
 
 
 def check(root, base, labels=""):
-    changes = git(root, "diff", "--name-only", "--no-renames", base).splitlines()
-    changes += git(root, "ls-files", "--others", "--exclude-standard").splitlines()
-    tracked_before = set(git(root, "ls-tree", "-r", "--name-only", base).splitlines())
+    changes = git_paths(root, "diff", "--name-only", "--no-renames", base)
+    changes += git_paths(root, "ls-files", "--others", "--exclude-standard")
+    tracked_before = set(git_paths(root, "ls-tree", "-r", "--name-only", base))
     errors = []
     for package, prefixes in packages(root).items():
         changelog = f"{package}/CHANGELOG.md".removeprefix("./")

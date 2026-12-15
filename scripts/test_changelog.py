@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -44,6 +46,38 @@ class ChangelogTests(unittest.TestCase):
             changelog.write_text("rewritten history")
             with self.assertRaises(ValueError):
                 check(root, base, "no-changelog")
+
+    def test_cli_requires_fragment_for_source_path_with_unicode(self):
+        with tempfile.TemporaryDirectory(prefix="ct-changelog-") as directory:
+            root = Path(directory)
+            git(root, "init", "-q")
+            git(root, "config", "user.name", "Fixture")
+            git(root, "config", "user.email", "fixture@example.invalid")
+            git(root, "config", "core.quotePath", "true")
+            script = root / "cli/scripts/changelog.py"
+            script.parent.mkdir(parents=True)
+            script.write_bytes(Path(__file__).with_name("changelog.py").read_bytes())
+            (root / "cli/Cargo.toml").write_text("fixture")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "initial")
+            source = root / "cli/crates/cloudthinker-cli/src/café.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text("pub fn sample() {}")
+            command = [sys.executable, str(script), "check", "--base", "HEAD"]
+
+            for tracked in (False, True):
+                with self.subTest(tracked=tracked):
+                    if tracked:
+                        git(root, "add", str(source))
+                    result = subprocess.run(command, capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("source changed without a new", result.stderr)
+
+            fragment = root / "cli/.changes/café.md"
+            fragment.parent.mkdir()
+            fragment.write_text("- Added a sample.\n")
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_ca_ad_10_mirror_paths_nested_fragments_and_first_appearance_order(self):
         with tempfile.TemporaryDirectory(prefix="ct-changelog-") as directory:

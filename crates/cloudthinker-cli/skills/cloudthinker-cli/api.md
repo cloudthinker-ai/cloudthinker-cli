@@ -1,6 +1,6 @@
 # Call the CloudThinker public API
 
-Use this module to read or change workspace data through the public API: incidents and signals, reviews and releases, cost findings and anomalies, Cyber apps and findings, Connections, runs and pending approvals.
+Use this module to read or change workspace data through the public API: incidents and signals, reviews and releases, Optimize Issues, Cyber apps and findings, Connections, runs and pending approvals.
 Establish the host and workspace with `cloudthinker whoami` first.
 
 ## Find the operation
@@ -21,7 +21,7 @@ Set `WORKSPACE_ID` and `REVIEW_ID` to the IDs you want to use.
 cloudthinker resolve incidents list --status OPEN --severity critical
 cloudthinker resolve incidents list --all            # follow every page, at most 10,000 items
 cloudthinker review reviews get "$REVIEW_ID"
-cloudthinker api GET "/v1/workspaces/$WORKSPACE_ID/optimize/findings" --query status=pending
+cloudthinker api GET "/v1/workspaces/$WORKSPACE_ID/optimize/issues" --query kind=saving
 ```
 
 - IDs are UUIDs and go in order as positional arguments.

@@ -219,3 +219,183 @@ async fn a_host_that_does_not_resolve_is_blocked_as_unresolved() {
     assert!(reply.contains("Blocked by the Worker egress policy: missing.test did not resolve."));
     assert!(!reply.contains("private"));
 }
+
+#[tokio::test]
+async fn idle_tunnel_times_out_and_releases_connection_permit() {
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream.local_addr().unwrap();
+    let upstream_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = upstream.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 256];
+                while let Ok(n) = stream.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    if stream.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let allowlist = dir.path().join("allowlist");
+    std::fs::write(&allowlist, "allowed.test\n").unwrap();
+    let resolver: Resolver =
+        Arc::new(move |_host, _port| Box::pin(async move { Ok(vec![upstream_addr]) }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = listener.local_addr().unwrap();
+    let port = upstream_addr.port();
+    let proxy_task = tokio::spawn(serve_with_limits(
+        listener,
+        ProxyConfig {
+            allowlist_file: allowlist,
+            allowed_ports: BTreeSet::from([port]),
+            resolver,
+            address_allowed: Arc::new(|ip: IpAddr| ip.is_loopback()),
+        },
+        1,
+        Duration::from_millis(120),
+    ));
+
+    let mut idle_tunnel = send(
+        proxy,
+        format!("CONNECT allowed.test:{port} HTTP/1.1\r\n\r\n").as_bytes(),
+    )
+    .await;
+    let mut buf = [0u8; 256];
+    let n = idle_tunnel.read(&mut buf).await.unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
+
+    // after the idle timeout and release the single connection semaphore permit.
+    let eof = tokio::time::timeout(Duration::from_secs(2), idle_tunnel.read(&mut buf))
+        .await
+        .expect("idle tunnel should be closed by timeout")
+        .unwrap();
+    assert_eq!(eof, 0);
+
+    let mut follow_up = tokio::time::timeout(
+        Duration::from_secs(2),
+        send(
+            proxy,
+            format!("CONNECT allowed.test:{port} HTTP/1.1\r\n\r\n").as_bytes(),
+        ),
+    )
+    .await
+    .expect("released permit must allow a subsequent connection");
+    let n = tokio::time::timeout(Duration::from_secs(2), follow_up.read(&mut buf))
+        .await
+        .expect("follow-up connection should establish")
+        .unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
+    follow_up.write_all(b"pong").await.unwrap();
+    let n = follow_up.read(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], b"pong");
+
+    proxy_task.abort();
+    upstream_task.abort();
+}
+
+#[tokio::test]
+async fn active_tunnel_stays_open_past_idle_timeout_while_traffic_flows() {
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream.local_addr().unwrap();
+    let upstream_task = tokio::spawn(async move {
+        let Ok((mut stream, _)) = upstream.accept().await else {
+            return;
+        };
+        let mut buf = [0u8; 256];
+        while let Ok(n) = stream.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            if stream.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let allowlist = dir.path().join("allowlist");
+    std::fs::write(&allowlist, "allowed.test\n").unwrap();
+    let resolver: Resolver =
+        Arc::new(move |_host, _port| Box::pin(async move { Ok(vec![upstream_addr]) }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = listener.local_addr().unwrap();
+    let port = upstream_addr.port();
+    let proxy_task = tokio::spawn(serve_with_limits(
+        listener,
+        ProxyConfig {
+            allowlist_file: allowlist,
+            allowed_ports: BTreeSet::from([port]),
+            resolver,
+            address_allowed: Arc::new(|ip: IpAddr| ip.is_loopback()),
+        },
+        4,
+        Duration::from_millis(250),
+    ));
+
+    let mut tunnel = send(
+        proxy,
+        format!("CONNECT allowed.test:{port} HTTP/1.1\r\n\r\n").as_bytes(),
+    )
+    .await;
+    let mut buf = [0u8; 256];
+    let n = tunnel.read(&mut buf).await.unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
+
+    // 4 exchanges * 100ms = 400ms (> 250ms idle timeout): must remain open while active.
+    for round in 0..4 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let payload = format!("msg-{round}");
+        tunnel.write_all(payload.as_bytes()).await.unwrap();
+        let n = tokio::time::timeout(Duration::from_secs(1), tunnel.read(&mut buf))
+            .await
+            .expect("active tunnel must stay open")
+            .unwrap();
+        assert_eq!(&buf[..n], payload.as_bytes());
+    }
+
+    // Once traffic stops, the tunnel closes after the idle timeout.
+    let eof = tokio::time::timeout(Duration::from_secs(2), tunnel.read(&mut buf))
+        .await
+        .expect("tunnel should close once idle")
+        .unwrap();
+    assert_eq!(eof, 0);
+
+    proxy_task.abort();
+    upstream_task.abort();
+}
+
+#[tokio::test]
+async fn keepalive_is_enabled_on_client_and_upstream_sockets() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accept_task = tokio::spawn(async move { listener.accept().await.unwrap().0 });
+
+    let upstream = connect_any(&[addr])
+        .await
+        .expect("connect_any should succeed");
+    let accepted = accept_task.await.unwrap();
+    let client = enable_keepalive(accepted).unwrap();
+
+    let upstream_std = upstream.into_std().unwrap();
+    let upstream_keepalive = TcpSocket::from_std_stream(upstream_std.try_clone().unwrap())
+        .keepalive()
+        .unwrap();
+    assert!(
+        upstream_keepalive,
+        "upstream socket must enable SO_KEEPALIVE"
+    );
+
+    let client_std = client.into_std().unwrap();
+    let client_keepalive = TcpSocket::from_std_stream(client_std.try_clone().unwrap())
+        .keepalive()
+        .unwrap();
+    assert!(client_keepalive, "client socket must enable SO_KEEPALIVE");
+}

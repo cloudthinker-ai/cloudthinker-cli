@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -440,12 +440,14 @@ struct Session {
     last_used: Instant,
 }
 
+type SessionSlot = Arc<tokio::sync::Mutex<Option<Session>>>;
+
 pub struct Containers {
     runtime: Option<Runtime>,
     label: String,
     state: PathBuf,
     user: String,
-    sessions: tokio::sync::Mutex<HashMap<String, Session>>,
+    sessions: Mutex<HashMap<String, SessionSlot>>,
     assignments: Mutex<HashMap<Uuid, String>>,
 }
 
@@ -457,7 +459,7 @@ impl Containers {
             label: label(installation, workdir),
             state: state.join(STATE_DIR),
             user,
-            sessions: tokio::sync::Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
             assignments: Mutex::new(HashMap::new()),
         }
     }
@@ -470,6 +472,57 @@ impl Containers {
         self.runtime.is_some()
     }
 
+    fn slot(&self, key: &str) -> SessionSlot {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slot) = sessions.get(key) {
+            return Arc::clone(slot);
+        }
+        let slot = Arc::new(tokio::sync::Mutex::new(None));
+        sessions.insert(key.to_owned(), Arc::clone(&slot));
+        slot
+    }
+
+    fn existing_slot(&self, key: &str) -> Option<SessionSlot> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+    }
+
+    fn prune_empty_slot(&self, key: &str, slot: &SessionSlot) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if sessions
+            .get(key)
+            .is_some_and(|current| Arc::ptr_eq(current, slot) && Arc::strong_count(current) == 2)
+        {
+            sessions.remove(key);
+        }
+    }
+
+    fn track_assignment(&self, assignment: Uuid, key: &str) {
+        self.assignments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(assignment, key.to_owned());
+    }
+
+    fn has_active_assignments(&self, key: &str) -> bool {
+        self.assignments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|assigned| assigned == key)
+    }
+
+    fn has_other_assignment(&self, key: &str, assignment: Uuid) -> bool {
+        self.assignments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|(id, assigned)| *id != assignment && assigned == key)
+    }
+
     pub async fn ensure(
         &self,
         assignment: Uuid,
@@ -480,37 +533,74 @@ impl Containers {
     ) -> Result<Target, &'static str> {
         let runtime = self.runtime.as_ref().ok_or(UNAVAILABLE_CODE)?;
         let names = Names::of(folder);
+        let key = names.key();
         let image = policy
             .image
-            .clone()
+            .as_deref()
             .filter(|image| !image.trim().is_empty())
-            .unwrap_or_else(default_sandbox_image);
-        self.assignments
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(assignment, names.key().to_owned());
+            .map_or_else(default_sandbox_image, str::to_owned);
         let allowlist_dir = self.state.join(&names.session);
-        let mut sessions = self.sessions.lock().await;
-        let reusable = match sessions.get_mut(names.key()) {
-            Some(session) => {
-                if session.allowlist != policy.egress_allowlist {
-                    rewrite_allowlist(&session.allowlist_dir, &policy.egress_allowlist).await?;
-                    session.allowlist = policy.egress_allowlist.clone();
+        let slot = self.slot(key);
+        let mut guard = slot.lock().await;
+        if let Some(session) = guard.as_mut() {
+            let is_running = self.running(runtime, &session.names.session).await;
+            if is_running {
+                if session.image == image {
+                    if session.allowlist != policy.egress_allowlist {
+                        rewrite_allowlist(&session.allowlist_dir, &policy.egress_allowlist).await?;
+                        session.allowlist = policy.egress_allowlist.clone();
+                    }
+                    session.last_used = Instant::now();
+                    self.track_assignment(assignment, key);
+                    return Ok(self.target(runtime, &names));
                 }
-                session.image == image
+                if self.has_other_assignment(key, assignment)
+                    || busy(runtime, &session.names.session).await
+                {
+                    telemetry::emit(
+                        Level::Warn,
+                        "container_in_use",
+                        Fields {
+                            assignment_id: Some(assignment),
+                            error_code: Some(UNAVAILABLE_CODE),
+                            ..Fields::default()
+                        },
+                        "Could not replace the session container because another command or assignment is still using it.",
+                    );
+                    return Err(UNAVAILABLE_CODE);
+                }
+                if let Some(stale) = guard.take() {
+                    self.teardown(runtime, &stale.names).await;
+                }
+            } else if busy(runtime, &session.names.session).await {
+                if session.image == image {
+                    if session.allowlist != policy.egress_allowlist {
+                        rewrite_allowlist(&session.allowlist_dir, &policy.egress_allowlist).await?;
+                        session.allowlist = policy.egress_allowlist.clone();
+                    }
+                    session.last_used = Instant::now();
+                    self.track_assignment(assignment, key);
+                    return Ok(self.target(runtime, &names));
+                }
+                telemetry::emit(
+                    Level::Warn,
+                    "container_in_use",
+                    Fields {
+                        assignment_id: Some(assignment),
+                        error_code: Some(UNAVAILABLE_CODE),
+                        ..Fields::default()
+                    },
+                    "Could not replace the session container because another command or assignment is still using it.",
+                );
+                return Err(UNAVAILABLE_CODE);
+            } else if let Some(stale) = guard.take() {
+                self.teardown(runtime, &stale.names).await;
             }
-            None => false,
-        };
-        if reusable && self.running(runtime, &names.session).await {
-            if let Some(session) = sessions.get_mut(names.key()) {
-                session.last_used = Instant::now();
-            }
-            return Ok(self.target(runtime, &names));
         }
-        if let Some(stale) = sessions.remove(names.key()) {
-            self.teardown(runtime, &stale.names).await;
+        if let Err(code) = rewrite_allowlist(&allowlist_dir, &policy.egress_allowlist).await {
+            self.prune_empty_slot(key, &slot);
+            return Err(code);
         }
-        rewrite_allowlist(&allowlist_dir, &policy.egress_allowlist).await?;
         let mut extra_rw = Vec::new();
         if served != folder {
             extra_rw.push(served);
@@ -534,18 +624,17 @@ impl Containers {
                 &format!("Could not start the session container: {reason}."),
             );
             self.teardown(runtime, &names).await;
+            self.prune_empty_slot(key, &slot);
             return Err(UNAVAILABLE_CODE);
         }
-        sessions.insert(
-            names.key().to_owned(),
-            Session {
-                names: names.clone(),
-                image,
-                allowlist_dir,
-                allowlist: policy.egress_allowlist.clone(),
-                last_used: Instant::now(),
-            },
-        );
+        *guard = Some(Session {
+            names: names.clone(),
+            image,
+            allowlist_dir,
+            allowlist: policy.egress_allowlist.clone(),
+            last_used: Instant::now(),
+        });
+        self.track_assignment(assignment, key);
         Ok(self.target(runtime, &names))
     }
 
@@ -559,8 +648,13 @@ impl Containers {
         let Some(key) = key else {
             return;
         };
-        let mut sessions = self.sessions.lock().await;
-        if let Some(session) = sessions.get_mut(&key)
+        let Some(slot) = self.existing_slot(&key) else {
+            return;
+        };
+        let Ok(mut guard) = slot.try_lock() else {
+            return;
+        };
+        if let Some(session) = guard.as_mut()
             && session.allowlist != policy.egress_allowlist
             && rewrite_allowlist(&session.allowlist_dir, &policy.egress_allowlist)
                 .await
@@ -581,22 +675,40 @@ impl Containers {
         let Some(runtime) = self.runtime.as_ref() else {
             return;
         };
-        let mut sessions = self.sessions.lock().await;
-        let idle: Vec<String> = sessions
+        let entries: Vec<(String, SessionSlot)> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|(_, session)| session.last_used.elapsed() >= IDLE_LIMIT)
-            .map(|(key, _)| key.clone())
+            .map(|(key, slot)| (key.clone(), Arc::clone(slot)))
             .collect();
-        for key in idle {
+        for (key, slot) in entries {
+            let Ok(mut guard) = slot.try_lock() else {
+                continue;
+            };
+            let is_idle = match guard.as_ref() {
+                Some(session) => session.last_used.elapsed() >= IDLE_LIMIT,
+                None => {
+                    self.prune_empty_slot(&key, &slot);
+                    continue;
+                }
+            };
+            if !is_idle || self.has_active_assignments(&key) {
+                continue;
+            }
             if busy(runtime, &key).await {
-                if let Some(session) = sessions.get_mut(&key) {
+                if let Some(session) = guard.as_mut() {
                     session.last_used = Instant::now();
                 }
                 continue;
             }
-            if let Some(session) = sessions.remove(&key) {
+            if self.has_active_assignments(&key) {
+                continue;
+            }
+            if let Some(session) = guard.take() {
                 self.teardown(runtime, &session.names).await;
             }
+            self.prune_empty_slot(&key, &slot);
         }
     }
 
@@ -604,11 +716,19 @@ impl Containers {
         let Some(runtime) = self.runtime.as_ref() else {
             return;
         };
-        let mut sessions = self.sessions.lock().await;
-        for (_, session) in sessions.drain() {
-            self.teardown(runtime, &session.names).await;
+        let entries: Vec<SessionSlot> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+            .map(|(_, slot)| slot)
+            .collect();
+        for slot in entries {
+            let mut guard = slot.lock().await;
+            if let Some(session) = guard.take() {
+                self.teardown(runtime, &session.names).await;
+            }
         }
-        drop(sessions);
         self.remove_labelled().await;
     }
 
@@ -698,6 +818,19 @@ impl Containers {
         )
         .await;
         let _ = admin(runtime, &network_remove_argv(&[names.network.as_str()])).await;
+    }
+
+    #[cfg(test)]
+    async fn backdate_last_used_for_test(&self, folder: &Path, age: Duration) {
+        let names = Names::of(folder);
+        if let Some(slot) = self.existing_slot(names.key()) {
+            let mut guard = slot.lock().await;
+            if let Some(session) = guard.as_mut()
+                && let Some(earlier) = Instant::now().checked_sub(age)
+            {
+                session.last_used = earlier;
+            }
+        }
     }
 }
 
@@ -1035,5 +1168,322 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(leftovers, [std::ffi::OsString::from(ALLOWLIST_FILE)]);
+    }
+
+    struct FakeDocker {
+        program: PathBuf,
+        started_marker: PathBuf,
+        release_gate: PathBuf,
+        busy_file: PathBuf,
+        rm_log: PathBuf,
+    }
+
+    fn write_fake_docker(dir: &Path, slow_container: Option<&str>) -> FakeDocker {
+        use std::os::unix::fs::PermissionsExt;
+
+        let program = dir.join("fake-docker");
+        let started_marker = dir.join("started");
+        let release_gate = dir.join("release");
+        let busy_file = dir.join("busy");
+        let rm_log = dir.join("rm.log");
+        let slow_name = slow_container.unwrap_or("");
+        let script = format!(
+            r#"#!/bin/sh
+set -eu
+cmd="${{1:-}}"
+case "$cmd" in
+  rm)
+    printf '%s\n' "$*" >> "{rm_log}"
+    exit 0
+    ;;
+  network)
+    exit 0
+    ;;
+  run)
+    name=""
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--name" ]; then
+        name="$arg"
+        break
+      fi
+      prev="$arg"
+    done
+    if [ -n "{slow_name}" ] && [ "$name" = "{slow_name}" ]; then
+      : > "{started_marker}"
+      while [ ! -f "{release_gate}" ]; do
+        sleep 0.02
+      done
+    fi
+    exit 0
+    ;;
+  inspect)
+    case "${{3:-}}" in
+      *State.Running*) echo "true" ;;
+      *) echo "10.89.0.2" ;;
+    esac
+    exit 0
+    ;;
+  exec)
+    if [ -f "{busy_file}" ]; then
+      cat "{busy_file}"
+    else
+      echo "2"
+    fi
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+"#,
+            rm_log = rm_log.display(),
+            slow_name = slow_name,
+            started_marker = started_marker.display(),
+            release_gate = release_gate.display(),
+            busy_file = busy_file.display(),
+        );
+        std::fs::write(&program, script).unwrap();
+        let mut perms = std::fs::metadata(&program).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&program, perms).unwrap();
+        FakeDocker {
+            program,
+            started_marker,
+            release_gate,
+            busy_file,
+            rm_log,
+        }
+    }
+
+    fn policy(image: &str, allowlist: &[&str]) -> api::WorkerIsolationPolicy {
+        api::WorkerIsolationPolicy {
+            egress_allowlist: allowlist.iter().map(|s| (*s).to_owned()).collect(),
+            image: Some(image.to_owned()),
+            mode: api::WorkerIsolationPolicyMode::Container,
+        }
+    }
+
+    fn fake_runtime(program: &Path) -> Runtime {
+        Runtime {
+            program: program.to_path_buf(),
+            version: "docker 27.0.0".into(),
+            rootless: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_container_start_on_one_key_does_not_block_other_keys_or_heartbeats() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        private_directory(&state).unwrap();
+        let served = temp.path().join("repo");
+        let folder_a = temp.path().join("wt-a");
+        let folder_b = temp.path().join("wt-b");
+        let folder_c = temp.path().join("wt-c");
+        let bundles = temp.path().join("bundles");
+        for dir in [&served, &folder_a, &folder_b, &folder_c, &bundles] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let names_a = Names::of(&folder_a);
+        let names_b = Names::of(&folder_b);
+        let fake = write_fake_docker(temp.path(), Some(&names_a.proxy));
+        let containers = Arc::new(Containers::new(
+            Some(fake_runtime(&fake.program)),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            &state,
+        ));
+
+        let assignment_a = Uuid::new_v4();
+        let assignment_b = Uuid::new_v4();
+        let assignment_c = Uuid::new_v4();
+        let base_policy = policy("sandbox:v1", &["api.github.com"]);
+
+        containers
+            .ensure(assignment_b, &base_policy, &folder_b, &served, &bundles)
+            .await
+            .unwrap();
+
+        let slow_containers = Arc::clone(&containers);
+        let slow_policy = base_policy.clone();
+        let slow_folder_a = folder_a.clone();
+        let slow_served = served.clone();
+        let slow_bundles = bundles.clone();
+        let slow_task = tokio::spawn(async move {
+            slow_containers
+                .ensure(
+                    assignment_a,
+                    &slow_policy,
+                    &slow_folder_a,
+                    &slow_served,
+                    &slow_bundles,
+                )
+                .await
+        });
+
+        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        while !fake.started_marker.exists() {
+            assert!(
+                Instant::now() < wait_deadline,
+                "slow container start never reached docker run"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let updated_policy = policy("sandbox:v1", &["api.github.com", "crates.io"]);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            containers.refresh_allowlist(assignment_b, &updated_policy),
+        )
+        .await
+        .expect("refresh_allowlist on sibling key must not block");
+        let allowlist_b = std::fs::read_to_string(
+            state
+                .join(STATE_DIR)
+                .join(&names_b.session)
+                .join(ALLOWLIST_FILE),
+        )
+        .unwrap();
+        assert_eq!(allowlist_b, "api.github.com\ncrates.io\n");
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            containers.refresh_allowlist(assignment_a, &updated_policy),
+        )
+        .await
+        .expect("refresh_allowlist on starting key must not block");
+
+        tokio::time::timeout(Duration::from_secs(5), containers.reap_idle())
+            .await
+            .expect("reap_idle must not block while another key is starting");
+
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            containers.ensure(assignment_c, &base_policy, &folder_c, &served, &bundles),
+        )
+        .await
+        .expect("ensure on independent key must not block")
+        .unwrap();
+
+        std::fs::write(&fake.release_gate, "go").unwrap();
+        slow_task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn reap_idle_skips_actively_referenced_shared_container_until_released() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        private_directory(&state).unwrap();
+        let served = temp.path().join("repo");
+        let bundles = temp.path().join("bundles");
+        std::fs::create_dir(&served).unwrap();
+        std::fs::create_dir(&bundles).unwrap();
+        let fake = write_fake_docker(temp.path(), None);
+        let containers = Containers::new(
+            Some(fake_runtime(&fake.program)),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            &state,
+        );
+        let assignment = Uuid::new_v4();
+        let pol = policy("sandbox:v1", &["api.github.com"]);
+
+        containers
+            .ensure(assignment, &pol, &served, &served, &bundles)
+            .await
+            .unwrap();
+        std::fs::write(&fake.rm_log, "").unwrap();
+        containers
+            .backdate_last_used_for_test(&served, IDLE_LIMIT + Duration::from_secs(60))
+            .await;
+
+        containers.reap_idle().await;
+        assert_eq!(
+            std::fs::read_to_string(&fake.rm_log).unwrap(),
+            "",
+            "reap_idle must not tear down a container referenced by a live assignment"
+        );
+
+        containers.forget_assignment(assignment);
+        containers.reap_idle().await;
+        assert!(
+            std::fs::read_to_string(&fake.rm_log)
+                .unwrap()
+                .contains(&Names::of(&served).session),
+            "reap_idle must tear down the idle container once no assignment references it"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_does_not_tear_down_shared_container_while_referenced_or_busy() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        private_directory(&state).unwrap();
+        let served = temp.path().join("repo");
+        let bundles = temp.path().join("bundles");
+        std::fs::create_dir(&served).unwrap();
+        std::fs::create_dir(&bundles).unwrap();
+        let fake = write_fake_docker(temp.path(), None);
+        let containers = Containers::new(
+            Some(fake_runtime(&fake.program)),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            &state,
+        );
+        let assignment_a = Uuid::new_v4();
+        let assignment_b = Uuid::new_v4();
+        let policy_v1 = policy("sandbox:v1", &["api.github.com"]);
+        let policy_v2 = policy("sandbox:v2", &["crates.io"]);
+
+        containers
+            .ensure(assignment_a, &policy_v1, &served, &served, &bundles)
+            .await
+            .unwrap();
+        std::fs::write(&fake.rm_log, "").unwrap();
+
+        let err = containers
+            .ensure(assignment_b, &policy_v2, &served, &served, &bundles)
+            .await
+            .err();
+        assert_eq!(err, Some(UNAVAILABLE_CODE));
+        assert_eq!(
+            std::fs::read_to_string(&fake.rm_log).unwrap(),
+            "",
+            "ensure must not tear down a container referenced by another assignment"
+        );
+        let allowlist = std::fs::read_to_string(
+            state
+                .join(STATE_DIR)
+                .join(Names::of(&served).session)
+                .join(ALLOWLIST_FILE),
+        )
+        .unwrap();
+        assert_eq!(allowlist, "api.github.com\n");
+
+        containers.forget_assignment(assignment_a);
+        std::fs::write(&fake.busy_file, "4\n").unwrap();
+        let err = containers
+            .ensure(assignment_b, &policy_v2, &served, &served, &bundles)
+            .await
+            .err();
+        assert_eq!(err, Some(UNAVAILABLE_CODE));
+        assert_eq!(
+            std::fs::read_to_string(&fake.rm_log).unwrap(),
+            "",
+            "ensure must not tear down a busy container"
+        );
+
+        std::fs::write(&fake.busy_file, "2\n").unwrap();
+        containers
+            .ensure(assignment_b, &policy_v2, &served, &served, &bundles)
+            .await
+            .unwrap();
+        assert!(
+            std::fs::read_to_string(&fake.rm_log)
+                .unwrap()
+                .contains(&Names::of(&served).session),
+            "ensure may replace the container once it is neither referenced nor busy"
+        );
     }
 }

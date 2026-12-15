@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use cloudthinker_client::{
     CliConfig, CtClient, Loopback, PkceChallenge, StoredToken, TokenStore, check_access_token,
-    cli_config_path, consent_url, persistent_store, wait_for_device_token,
+    cli_config_path, consent_url_with_scopes, persistent_store, wait_for_device_token,
 };
 use cloudthinker_client::{CtError, CtResult};
 use cloudthinker_client::{URL_ENV_VAR, display_origin, origin_of, other_origin};
@@ -19,16 +19,18 @@ use crate::engine::output;
 /// Consent code TTL — mirrors the server's one-time-code lifetime.
 const LOGIN_WAIT: Duration = Duration::from_secs(300);
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct LoginOptions {
     pub no_browser: bool,
     pub device_auth: bool,
     pub remember_url: bool,
+    pub scopes: Vec<String>,
 }
 
 pub async fn run(base_url: &str, options: LoginOptions) -> ExitCode {
+    let remember = options.remember_url;
     let code = log_in(base_url, options).await;
-    if code == ExitCode::Ok && options.remember_url {
+    if code == ExitCode::Ok && remember {
         remember_url(base_url);
     }
     code
@@ -143,25 +145,37 @@ async fn log_in(base_url: &str, options: LoginOptions) -> ExitCode {
     };
     match flow {
         LoginFlow::Device => {
-            return run_device_login(&client, store.as_ref(), no_browser || headless).await;
+            return run_device_login(
+                &client,
+                store.as_ref(),
+                no_browser || headless,
+                &options.scopes,
+            )
+            .await;
         }
         LoginFlow::HeadlessDevice(reason) => {
             output::progress(&login_mode::switch_line(reason));
-            return run_device_login(&client, store.as_ref(), true).await;
+            return run_device_login(&client, store.as_ref(), true, &options.scopes).await;
         }
         LoginFlow::Browser => {}
     }
 
     let pkce = PkceChallenge::generate();
     let loopback = match loopback_or_device_login(Loopback::bind(pkce.state.clone()), || {
-        run_device_login(&client, store.as_ref(), no_browser)
+        run_device_login(&client, store.as_ref(), no_browser, &options.scopes)
     })
     .await
     {
         Ok(loopback) => loopback,
         Err(code) => return code,
     };
-    let url = match consent_url(base_url, &pkce.challenge, loopback.port(), &pkce.state) {
+    let url = match consent_url_with_scopes(
+        base_url,
+        &pkce.challenge,
+        loopback.port(),
+        &pkce.state,
+        &options.scopes,
+    ) {
         Ok(url) => url,
         Err(err) => return report_login(&err, base_url),
     };
@@ -316,8 +330,13 @@ async fn offering_copy<T>(_offered: bool, _url: &str, wait: impl Future<Output =
     Some(wait.await)
 }
 
-async fn run_device_login(client: &CtClient, store: &dyn TokenStore, no_browser: bool) -> ExitCode {
-    let authorization = match client.start_device_authorization().await {
+async fn run_device_login(
+    client: &CtClient,
+    store: &dyn TokenStore,
+    no_browser: bool,
+    scopes: &[String],
+) -> ExitCode {
+    let authorization = match client.start_device_authorization(scopes).await {
         Ok(authorization) => authorization,
         Err(err) => return report_login(&err, client.base_url()),
     };

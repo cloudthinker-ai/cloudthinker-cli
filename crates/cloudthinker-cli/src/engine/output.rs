@@ -296,6 +296,8 @@ pub struct WhoamiEnvelope {
     pub user_email: String,
     pub workspace_id: Uuid,
     pub workspace_name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
 }
 
 impl From<&CliIdentity> for WhoamiEnvelope {
@@ -306,6 +308,7 @@ impl From<&CliIdentity> for WhoamiEnvelope {
             user_email: identity.user_email.clone(),
             workspace_id: identity.workspace_id,
             workspace_name: identity.workspace_name.clone(),
+            scopes: identity.scopes.clone(),
         }
     }
 }
@@ -319,13 +322,24 @@ pub fn emit_whoami(identity: &CliIdentity, json: bool) -> Result<(), String> {
 }
 
 fn format_whoami(identity: &CliIdentity) -> String {
-    format!(
+    let base = format!(
         "host={} email={} workspace={} ({})",
         terminal_text(&identity.host),
         terminal_text(&identity.user_email),
         terminal_text(&identity.workspace_name),
         identity.workspace_id
-    )
+    );
+    if identity.scopes.is_empty() {
+        base
+    } else {
+        let scopes = identity
+            .scopes
+            .iter()
+            .map(|scope| terminal_text(scope))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("{base} scopes={scopes}")
+    }
 }
 
 pub fn shell_word(value: &str) -> String {
@@ -1711,11 +1725,29 @@ mod tests {
             user_email: "user\u{1b}]0;owned\u{7}@example.com".into(),
             workspace_id: Uuid::from_u128(1),
             workspace_name: "Prod\u{202e}txt".into(),
+            scopes: Vec::new(),
         };
 
         assert_eq!(
             format_whoami(&identity),
             "host=api.exampleforged email=user]0;owned@example.com workspace=Prodtxt (00000000-0000-0000-0000-000000000001)"
+        );
+    }
+
+    #[test]
+    fn whoami_includes_sanitized_scopes_when_present() {
+        let identity = CliIdentity {
+            host: "https://app.cloudthinker.io".into(),
+            user_id: Uuid::from_u128(2),
+            user_email: "dev@example.com".into(),
+            workspace_id: Uuid::from_u128(1),
+            workspace_name: "Prod".into(),
+            scopes: vec!["default".into(), "vault:delete\u{1b}[31m".into()],
+        };
+
+        assert_eq!(
+            format_whoami(&identity),
+            "host=https://app.cloudthinker.io email=dev@example.com workspace=Prod (00000000-0000-0000-0000-000000000001) scopes=default,vault:delete[31m"
         );
     }
 

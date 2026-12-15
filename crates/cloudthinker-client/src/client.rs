@@ -35,6 +35,8 @@ mod public;
 mod recommendations;
 mod reviews;
 mod trace;
+mod vault;
+mod web_url;
 mod workspaces;
 #[cfg(test)]
 use crate::review_url::{MrCoordinates, MrProvider};
@@ -90,6 +92,11 @@ pub use reviews::{
     ReviewVerdict, ReviewView, valid_setup_web_url,
 };
 pub use trace::{ConversationTrace, TRACE_MAX_MESSAGES};
+pub use vault::{
+    VaultDeleteOutcome, VaultKeyList, VaultKeyView, VaultListScope, VaultScope, VaultSetOutcome,
+    validate_vault_key,
+};
+pub use web_url::{WebPage, build_web_url};
 pub use workspaces::{WorkspaceView, Workspaces};
 
 pub const DEFAULT_BASE_URL: &str = "https://app.cloudthinker.io";
@@ -128,6 +135,7 @@ pub struct CliIdentity {
     pub user_email: String,
     pub workspace_id: Uuid,
     pub workspace_name: String,
+    pub scopes: Vec<String>,
 }
 
 /// Terminal + non-terminal run states, serialized with the API's wire values.
@@ -684,13 +692,30 @@ impl CtClient {
             user_email: api.user_email,
             workspace_id: api.workspace_id,
             workspace_name: api.workspace_name,
+            scopes: api.scopes,
         }
     }
 
+    pub async fn switch_workspace_via_refresh(
+        &self,
+        target_workspace_id: Uuid,
+        target_workspace_name: &str,
+    ) -> CtResult<StoredToken> {
+        self.refresh
+            .switch_workspace(target_workspace_id, target_workspace_name)
+            .await
+    }
+
     /// Start an outbound-only login for machines where loopback callbacks fail.
-    pub async fn start_device_authorization(&self) -> CtResult<DeviceAuthorization> {
+    pub async fn start_device_authorization(
+        &self,
+        scopes: &[String],
+    ) -> CtResult<DeviceAuthorization> {
         let api = cloudthinker_api::Client::new_with_client(&self.base_url, self.anon_http.clone());
-        let response = match api.login_start_cli_device_authorization().await {
+        let body = cloudthinker_api::types::CliDeviceStartRequest {
+            scopes: scopes.to_vec(),
+        };
+        let response = match api.login_start_cli_device_authorization(&body).await {
             Ok(response) => response.into_inner(),
             Err(error) => return Err(to_ct_error_at(error, &self.base_url).await),
         };
@@ -1730,7 +1755,7 @@ mod tests {
             .await;
 
         let client = CtClient::new(server.uri(), Arc::new(MockTokenStore::new(None))).unwrap();
-        let authorization = client.start_device_authorization().await.unwrap();
+        let authorization = client.start_device_authorization(&[]).await.unwrap();
 
         assert_eq!(authorization.user_code, "BCDF-GHJK");
         assert_eq!(authorization.expires_in, Duration::from_secs(600));

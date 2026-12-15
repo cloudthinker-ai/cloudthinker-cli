@@ -12,7 +12,7 @@ const MAX_DIFF_BYTES: usize = 512 * 1024;
 const MAX_CHUNK_BYTES: usize = 40 * 1024;
 const MAX_PATH_LIST_BYTES: usize = MAX_FILES * 4 * 1024;
 const MAX_FINDINGS: usize = 200;
-const MAX_ANSWER_BYTES: usize = 64 * 1024;
+pub const MAX_ANSWER_BYTES: usize = 64 * 1024;
 const MAX_TITLE_BYTES: usize = 300;
 const MAX_EXPLANATION_BYTES: usize = 4_000;
 const MAX_SUGGESTED_FIX_BYTES: usize = 4_000;
@@ -34,6 +34,56 @@ pub struct ReviewScope {
     pub base_ref: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    TooLarge,
+    Binary,
+    NonUtf8,
+    Symlink,
+    Submodule,
+    NonRegular,
+}
+
+impl SkipReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TooLarge => "exceeds 128 KiB limit",
+            Self::Binary => "binary",
+            Self::NonUtf8 => "not UTF-8 text",
+            Self::Symlink => "symlink",
+            Self::Submodule => "submodule",
+            Self::NonRegular => "non-regular file",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SkippedFile {
+    pub path: String,
+    pub reason: SkipReason,
+}
+
+pub fn skipped_summary(skipped: &[SkippedFile]) -> String {
+    const MAX_LISTED: usize = 5;
+    let listed = skipped
+        .iter()
+        .take(MAX_LISTED)
+        .map(|file| format!("{} ({})", file.path, file.reason.label()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if skipped.len() > MAX_LISTED {
+        format!(
+            "skipped {} file(s): {}, and {} more",
+            skipped.len(),
+            listed,
+            skipped.len() - MAX_LISTED
+        )
+    } else {
+        format!("skipped {} file(s): {listed}", skipped.len())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ReviewSnapshot {
     pub repository: PathBuf,
@@ -41,6 +91,7 @@ pub struct ReviewSnapshot {
     pub head_sha: String,
     pub diff: String,
     pub changed_files: Vec<String>,
+    pub skipped_files: Vec<SkippedFile>,
     pub changed_lines: BTreeMap<String, BTreeSet<u64>>,
 }
 
@@ -404,20 +455,82 @@ pub fn collect_snapshot(cwd: &Path, scope: &ReviewScope) -> Result<ReviewSnapsho
         .to_string();
     let base_sha = resolve_base_sha(&repository, &head_sha, scope.base_ref.as_deref())?;
     let filters = filter_overrides(&repository)?;
-    let mut changed_files = tracked_paths(&repository, &filters, &base_sha)?;
+    let tracked = tracked_raw_entries(&repository, &filters, &base_sha)?;
     let untracked = untracked_paths(&repository)?;
-    changed_files.extend(untracked.iter().cloned());
-    enforce_file_limit(changed_files.len())?;
-    if changed_files.is_empty() {
+    if tracked.is_empty() && untracked.is_empty() {
         return Err(ReviewError::InvalidScope(
             "there are no changes in the selected review scope".into(),
         ));
     }
-    validate_changed_files(&repository, &changed_files)?;
-    let mut diff = tracked_diff(&repository, &filters, &base_sha)?;
+    for path in tracked.keys().chain(untracked.iter()) {
+        validate_path(path).map_err(ReviewError::UnsupportedInput)?;
+    }
+    let mut skipped_map: BTreeMap<String, SkipReason> = BTreeMap::new();
+    let mut skipped_tracked: BTreeMap<String, SkipReason> = BTreeMap::new();
+    let mut reviewable_tracked: BTreeSet<String> = BTreeSet::new();
+    for (path, entry) in tracked {
+        match classify_tracked_file(&repository, &path, &entry)? {
+            Some(reason) => {
+                skipped_tracked.insert(path.clone(), reason);
+                skipped_map.insert(path, reason);
+            }
+            None => {
+                reviewable_tracked.insert(path);
+            }
+        }
+    }
+    if !reviewable_tracked.is_empty() {
+        let query = TrackedDiffQuery {
+            repository: &repository,
+            filters: &filters,
+            base_sha: &base_sha,
+            included: &reviewable_tracked,
+            excluded: &skipped_tracked,
+        };
+        let binaries = tracked_binary_paths(&query)?;
+        for path in binaries {
+            if reviewable_tracked.remove(&path) {
+                skipped_tracked.insert(path.clone(), SkipReason::Binary);
+                skipped_map.insert(path, SkipReason::Binary);
+            }
+        }
+    }
+    enforce_file_limit(reviewable_tracked.len())?;
+    let mut diff = if reviewable_tracked.is_empty() {
+        String::new()
+    } else {
+        let query = TrackedDiffQuery {
+            repository: &repository,
+            filters: &filters,
+            base_sha: &base_sha,
+            included: &reviewable_tracked,
+            excluded: &skipped_tracked,
+        };
+        tracked_diff(&query)?
+    };
+    let mut changed_files = reviewable_tracked;
     for path in untracked {
         let remaining = MAX_DIFF_BYTES.saturating_sub(diff.len());
-        diff.push_str(&untracked_diff(&repository, &path, remaining)?);
+        match untracked_diff(&repository, &path, remaining)? {
+            UntrackedOutcome::Diff(patch) => {
+                changed_files.insert(path);
+                enforce_file_limit(changed_files.len())?;
+                diff.push_str(&patch);
+            }
+            UntrackedOutcome::Skip(reason) => {
+                skipped_map.insert(path, reason);
+            }
+        }
+    }
+    let skipped_files: Vec<SkippedFile> = skipped_map
+        .into_iter()
+        .map(|(path, reason)| SkippedFile { path, reason })
+        .collect();
+    if changed_files.is_empty() {
+        return Err(ReviewError::UnsupportedInput(format!(
+            "no reviewable changes remain; {}",
+            skipped_summary(&skipped_files)
+        )));
     }
     validate_diff(&diff)?;
     let changed_lines = changed_line_map(&diff).map_err(ReviewError::UnsupportedInput)?;
@@ -427,6 +540,7 @@ pub fn collect_snapshot(cwd: &Path, scope: &ReviewScope) -> Result<ReviewSnapsho
         head_sha,
         diff,
         changed_files: changed_files.into_iter().collect(),
+        skipped_files,
         changed_lines,
     })
 }
@@ -515,12 +629,43 @@ fn with_filters<'a>(filters: &'a [String], args: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-fn tracked_paths(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrackedKind {
+    Regular,
+    Symlink,
+    Submodule,
+}
+
+struct TrackedEntry {
+    kind: TrackedKind,
+    old_sha: String,
+}
+
+impl TrackedEntry {
+    fn has_old_blob(&self) -> bool {
+        !self.old_sha.is_empty() && self.old_sha.bytes().any(|byte| byte != b'0')
+    }
+}
+
+struct TrackedDiffQuery<'a> {
+    repository: &'a Path,
+    filters: &'a [String],
+    base_sha: &'a str,
+    included: &'a BTreeSet<String>,
+    excluded: &'a BTreeMap<String, SkipReason>,
+}
+
+enum UntrackedOutcome {
+    Diff(String),
+    Skip(SkipReason),
+}
+
+fn tracked_raw_entries(
     repository: &Path,
     filters: &[String],
     base_sha: &str,
-) -> Result<BTreeSet<String>, ReviewError> {
-    let paths = git_bytes_limited(
+) -> Result<BTreeMap<String, TrackedEntry>, ReviewError> {
+    let bytes = git_bytes_limited(
         repository,
         &with_filters(
             filters,
@@ -529,7 +674,8 @@ fn tracked_paths(
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-renames",
-                "--name-only",
+                "--no-abbrev",
+                "--raw",
                 "-z",
                 base_sha,
                 "--",
@@ -538,7 +684,172 @@ fn tracked_paths(
         MAX_PATH_LIST_BYTES,
         "review file list",
     )?;
-    parse_paths(&paths)
+    parse_raw_entries(&bytes)
+}
+
+fn parse_raw_entries(bytes: &[u8]) -> Result<BTreeMap<String, TrackedEntry>, ReviewError> {
+    let mut entries: BTreeMap<String, TrackedEntry> = BTreeMap::new();
+    let mut tokens = bytes.split(|byte| *byte == 0).peekable();
+    while let Some(header_bytes) = tokens.next() {
+        if header_bytes.is_empty() {
+            continue;
+        }
+        let header = std::str::from_utf8(header_bytes)
+            .map_err(|_| ReviewError::Git("git returned non-UTF-8 raw diff metadata".into()))?;
+        let mut fields = header
+            .strip_prefix(':')
+            .ok_or_else(|| ReviewError::Git("unexpected git raw diff metadata".into()))?
+            .split_ascii_whitespace();
+        let old_mode = fields
+            .next()
+            .ok_or_else(|| ReviewError::Git("missing old mode in git raw diff metadata".into()))?;
+        let new_mode = fields
+            .next()
+            .ok_or_else(|| ReviewError::Git("missing new mode in git raw diff metadata".into()))?;
+        let old_sha = fields.next().ok_or_else(|| {
+            ReviewError::Git("missing old object in git raw diff metadata".into())
+        })?;
+        let kind = if old_mode == "160000" || new_mode == "160000" {
+            TrackedKind::Submodule
+        } else if old_mode == "120000" || new_mode == "120000" {
+            TrackedKind::Symlink
+        } else {
+            TrackedKind::Regular
+        };
+        let path_bytes = tokens
+            .next()
+            .ok_or_else(|| ReviewError::Git("missing path in git raw diff metadata".into()))?;
+        let path = String::from_utf8(path_bytes.to_vec())
+            .map_err(|_| ReviewError::UnsupportedInput("changed path is not valid UTF-8".into()))?;
+        entries
+            .entry(path)
+            .and_modify(|existing| {
+                if existing.kind == TrackedKind::Regular {
+                    existing.kind = kind;
+                }
+            })
+            .or_insert_with(|| TrackedEntry {
+                kind,
+                old_sha: old_sha.to_string(),
+            });
+    }
+    Ok(entries)
+}
+
+fn classify_tracked_file(
+    repository: &Path,
+    path: &str,
+    entry: &TrackedEntry,
+) -> Result<Option<SkipReason>, ReviewError> {
+    if entry.kind == TrackedKind::Submodule {
+        return Ok(Some(SkipReason::Submodule));
+    }
+    if entry.kind == TrackedKind::Symlink {
+        return Ok(Some(SkipReason::Symlink));
+    }
+    let absolute = repository.join(path);
+    match std::fs::symlink_metadata(&absolute) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                Ok(Some(SkipReason::Symlink))
+            } else if !metadata.file_type().is_file() {
+                Ok(Some(SkipReason::NonRegular))
+            } else if metadata.len() > MAX_FILE_BYTES {
+                Ok(Some(SkipReason::TooLarge))
+            } else {
+                Ok(None)
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if entry.has_old_blob() && git_blob_size(repository, &entry.old_sha)? > MAX_FILE_BYTES {
+                Ok(Some(SkipReason::TooLarge))
+            } else {
+                Ok(None)
+            }
+        }
+        Err(error) => Err(ReviewError::Io(format!("cannot inspect {path}: {error}"))),
+    }
+}
+
+fn git_blob_size(repository: &Path, sha: &str) -> Result<u64, ReviewError> {
+    let text = git_text(repository, &["cat-file", "-s", sha])?;
+    text.trim()
+        .parse::<u64>()
+        .map_err(|_| ReviewError::Git(format!("unexpected git object size for {sha}")))
+}
+
+fn tracked_git_diff_bytes(
+    query: &TrackedDiffQuery<'_>,
+    extra_global_args: &[&str],
+    diff_args: &[&str],
+    limit: usize,
+    label: &str,
+) -> Result<Vec<u8>, ReviewError> {
+    let use_literal = !query.excluded.is_empty() && query.included.len() <= query.excluded.len();
+    let exclude_specs: Vec<String> = if !query.excluded.is_empty() && !use_literal {
+        query
+            .excluded
+            .keys()
+            .map(|path| format!(":(exclude,literal){path}"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut args = Vec::with_capacity(
+        query.filters.len()
+            + extra_global_args.len()
+            + diff_args.len()
+            + query
+                .included
+                .len()
+                .min(exclude_specs.len().saturating_add(1))
+            + 5,
+    );
+    args.extend(query.filters.iter().map(String::as_str));
+    args.extend(extra_global_args.iter().copied());
+    if use_literal {
+        args.push("--literal-pathspecs");
+    }
+    args.push("diff");
+    args.extend(diff_args.iter().copied());
+    args.push(query.base_sha);
+    args.push("--");
+    if use_literal {
+        args.extend(query.included.iter().map(String::as_str));
+    } else if !exclude_specs.is_empty() {
+        args.push(".");
+        args.extend(exclude_specs.iter().map(String::as_str));
+    }
+    git_bytes_limited(query.repository, &args, limit, label)
+}
+
+fn tracked_binary_paths(query: &TrackedDiffQuery<'_>) -> Result<BTreeSet<String>, ReviewError> {
+    let bytes = tracked_git_diff_bytes(
+        query,
+        &[],
+        &[
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--numstat",
+            "-z",
+        ],
+        MAX_PATH_LIST_BYTES,
+        "review file list",
+    )?;
+    let mut binaries = BTreeSet::new();
+    for entry in bytes
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+    {
+        if let Some(path_bytes) = entry.strip_prefix(b"-\t-\t") {
+            let path = String::from_utf8(path_bytes.to_vec()).map_err(|_| {
+                ReviewError::UnsupportedInput("changed path is not valid UTF-8".into())
+            })?;
+            binaries.insert(path);
+        }
+    }
+    Ok(binaries)
 }
 
 fn untracked_paths(repository: &Path) -> Result<BTreeSet<String>, ReviewError> {
@@ -560,56 +871,26 @@ fn enforce_file_limit(count: usize) -> Result<(), ReviewError> {
     Ok(())
 }
 
-fn validate_changed_files(
-    repository: &Path,
-    changed_files: &BTreeSet<String>,
-) -> Result<(), ReviewError> {
-    for path in changed_files {
-        validate_path(path).map_err(ReviewError::UnsupportedInput)?;
-        let absolute = repository.join(path);
-        let metadata = match std::fs::symlink_metadata(&absolute) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(ReviewError::Io(format!("cannot inspect {path}: {error}")));
-            }
-        };
-        if !metadata.file_type().is_file() {
-            return Err(ReviewError::UnsupportedInput(format!(
-                "unsupported non-regular file in review scope: {path}"
-            )));
-        }
-        if metadata.len() > MAX_FILE_BYTES {
-            return Err(ReviewError::UnsupportedInput(format!(
-                "{path} exceeds the 128 KiB per-file review limit"
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn tracked_diff(
-    repository: &Path,
-    filters: &[String],
-    base_sha: &str,
-) -> Result<String, ReviewError> {
-    let bytes = git_bytes_limited(
-        repository,
-        &with_filters(
-            filters,
-            &[
-                "-c",
-                "core.quotePath=false",
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--no-renames",
-                "--unified=3",
-                base_sha,
-                "--",
-            ],
-        ),
+fn tracked_diff(query: &TrackedDiffQuery<'_>) -> Result<String, ReviewError> {
+    let bytes = tracked_git_diff_bytes(
+        query,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "-c",
+            "diff.noprefix=false",
+            "-c",
+            "diff.mnemonicPrefix=false",
+        ],
+        &[
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--unified=3",
+        ],
         MAX_DIFF_BYTES,
         "review diff",
     )?;
@@ -631,20 +912,23 @@ fn untracked_file_mode(metadata: &std::fs::Metadata) -> &'static str {
     "100644"
 }
 
-fn untracked_diff(repository: &Path, path: &str, limit: usize) -> Result<String, ReviewError> {
+fn untracked_diff(
+    repository: &Path,
+    path: &str,
+    limit: usize,
+) -> Result<UntrackedOutcome, ReviewError> {
     const NO_NEWLINE: &str = "\\ No newline at end of file\n";
     let absolute = repository.join(path);
     let metadata = std::fs::symlink_metadata(&absolute)
         .map_err(|error| ReviewError::Io(format!("cannot inspect {path}: {error}")))?;
+    if metadata.file_type().is_symlink() {
+        return Ok(UntrackedOutcome::Skip(SkipReason::Symlink));
+    }
     if !metadata.file_type().is_file() {
-        return Err(ReviewError::UnsupportedInput(format!(
-            "unsupported non-regular file in review scope: {path}"
-        )));
+        return Ok(UntrackedOutcome::Skip(SkipReason::NonRegular));
     }
     if metadata.len() > MAX_FILE_BYTES {
-        return Err(ReviewError::UnsupportedInput(format!(
-            "{path} exceeds the 128 KiB per-file review limit"
-        )));
+        return Ok(UntrackedOutcome::Skip(SkipReason::TooLarge));
     }
     let file = std::fs::File::open(&absolute)
         .map_err(|error| ReviewError::Io(format!("cannot read {path}: {error}")))?;
@@ -653,21 +937,17 @@ fn untracked_diff(repository: &Path, path: &str, limit: usize) -> Result<String,
         .read_to_end(&mut bytes)
         .map_err(|error| ReviewError::Io(format!("cannot read {path}: {error}")))?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(ReviewError::UnsupportedInput(format!(
-            "{path} exceeds the 128 KiB per-file review limit"
-        )));
+        return Ok(UntrackedOutcome::Skip(SkipReason::TooLarge));
     }
     if bytes.is_empty() {
-        return Ok(String::new());
+        return Ok(UntrackedOutcome::Diff(String::new()));
     }
     if bytes.contains(&0) {
-        return Err(ReviewError::UnsupportedInput(format!(
-            "binary file is not supported in local review: {path}"
-        )));
+        return Ok(UntrackedOutcome::Skip(SkipReason::Binary));
     }
-    let text = String::from_utf8(bytes).map_err(|_| {
-        ReviewError::UnsupportedInput(format!("{path} is not UTF-8 text and cannot be reviewed"))
-    })?;
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(UntrackedOutcome::Skip(SkipReason::NonUtf8));
+    };
     let has_trailing_newline = text.ends_with('\n');
     let body = text.strip_suffix('\n').unwrap_or(&text);
     let line_count = body.split('\n').count();
@@ -705,26 +985,61 @@ fn untracked_diff(repository: &Path, path: &str, limit: usize) -> Result<String,
     if !has_trailing_newline {
         diff.push_str(NO_NEWLINE);
     }
-    Ok(diff)
+    Ok(UntrackedOutcome::Diff(diff))
 }
 
 fn validate_diff(diff: &str) -> Result<(), ReviewError> {
-    if diff.contains("Binary files ") || diff.contains("GIT binary patch") {
-        return Err(ReviewError::UnsupportedInput(
-            "binary files are not supported in local review".into(),
-        ));
-    }
-    if diff.lines().any(|line| {
-        line.starts_with("new file mode 120000")
-            || line.starts_with("new mode 120000")
-            || line.starts_with("new file mode 160000")
-            || line.starts_with("new mode 160000")
-            || line.starts_with("old mode 120000")
-            || line.starts_with("old mode 160000")
-    }) {
-        return Err(ReviewError::UnsupportedInput(
-            "symlinks and submodules are not supported in local review".into(),
-        ));
+    let mut hunk: Option<Hunk> = None;
+    for row in diff.lines() {
+        if let Some(open) = hunk
+            .as_mut()
+            .filter(|open| open.old_left > 0 || open.new_left > 0)
+        {
+            match row.as_bytes().first() {
+                Some(b'+') => {
+                    open.new_left = open.new_left.saturating_sub(1);
+                }
+                Some(b' ') => {
+                    open.old_left = open.old_left.saturating_sub(1);
+                    open.new_left = open.new_left.saturating_sub(1);
+                }
+                Some(b'-') => {
+                    open.old_left = open.old_left.saturating_sub(1);
+                }
+                Some(b'\\') => {}
+                _ => {
+                    hunk = None;
+                }
+            }
+            if hunk.is_some() {
+                continue;
+            }
+        }
+        hunk = None;
+        if row.starts_with("@@ ") {
+            if let Some(parsed) = parse_hunk(row) {
+                hunk = Some(parsed);
+            }
+            continue;
+        }
+        if row.starts_with("Binary files ") || row == "GIT binary patch" {
+            return Err(ReviewError::UnsupportedInput(
+                "binary files are not supported in local review".into(),
+            ));
+        }
+        if row.starts_with("new file mode 120000")
+            || row.starts_with("new mode 120000")
+            || row.starts_with("deleted file mode 120000")
+            || row.starts_with("old mode 120000")
+            || row.starts_with("new file mode 160000")
+            || row.starts_with("new mode 160000")
+            || row.starts_with("deleted file mode 160000")
+            || row.starts_with("old mode 160000")
+        {
+            return Err(ReviewError::UnsupportedInput(
+                "symlinks and submodules are not supported in local review".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -806,7 +1121,29 @@ fn validate_finding(
 struct Hunk {
     old_left: u64,
     new_left: u64,
+    new_end: u64,
     line: u64,
+    has_additions: bool,
+    deletion_anchors: Vec<u64>,
+}
+
+fn flush_pure_deletion_hunk(
+    hunk: Option<Hunk>,
+    current_file: Option<&str>,
+    changed: &mut BTreeMap<String, BTreeSet<u64>>,
+) {
+    let Some(open) = hunk else {
+        return;
+    };
+    if open.has_additions || open.deletion_anchors.is_empty() {
+        return;
+    }
+    if let Some(path) = current_file {
+        changed
+            .entry(path.to_string())
+            .or_default()
+            .extend(open.deletion_anchors);
+    }
 }
 
 fn changed_line_map(diff: &str) -> Result<BTreeMap<String, BTreeSet<u64>>, String> {
@@ -822,6 +1159,7 @@ fn changed_line_map(diff: &str) -> Result<BTreeMap<String, BTreeSet<u64>>, Strin
             match row.as_bytes().first() {
                 Some(b'+') => {
                     open.new_left = open.new_left.checked_sub(1).ok_or_else(malformed)?;
+                    open.has_additions = true;
                     if let Some(path) = &current_file {
                         changed
                             .entry(path.clone())
@@ -837,13 +1175,17 @@ fn changed_line_map(diff: &str) -> Result<BTreeMap<String, BTreeSet<u64>>, Strin
                 }
                 Some(b'-') => {
                     open.old_left = open.old_left.checked_sub(1).ok_or_else(malformed)?;
+                    let anchor = open.line.clamp(1, open.new_end);
+                    if open.deletion_anchors.last() != Some(&anchor) {
+                        open.deletion_anchors.push(anchor);
+                    }
                 }
                 Some(b'\\') => {}
                 _ => return Err(malformed()),
             }
             continue;
         }
-        hunk = None;
+        flush_pure_deletion_hunk(hunk.take(), current_file.as_deref(), &mut changed);
         if row.starts_with("diff --git ") || row == "+++ /dev/null" {
             current_file = None;
         } else if let Some(path) = row.strip_prefix("+++ b/") {
@@ -852,6 +1194,7 @@ fn changed_line_map(diff: &str) -> Result<BTreeMap<String, BTreeSet<u64>>, Strin
             hunk = Some(parse_hunk(row).ok_or_else(malformed)?);
         }
     }
+    flush_pure_deletion_hunk(hunk.take(), current_file.as_deref(), &mut changed);
     Ok(changed)
 }
 
@@ -859,10 +1202,18 @@ fn parse_hunk(header: &str) -> Option<Hunk> {
     let mut ranges = header.strip_prefix("@@ ")?.split(' ');
     let (_, old_left) = parse_range(ranges.next()?.strip_prefix('-')?)?;
     let (line, new_left) = parse_range(ranges.next()?.strip_prefix('+')?)?;
+    let new_end = if new_left == 0 {
+        line.max(1)
+    } else {
+        line.saturating_add(new_left).saturating_sub(1).max(1)
+    };
     Some(Hunk {
         old_left,
         new_left,
+        new_end,
         line,
+        has_additions: false,
+        deletion_anchors: Vec::new(),
     })
 }
 
@@ -1253,17 +1604,30 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn collect_snapshot_rejects_symlinks() {
+    fn collect_snapshot_skips_symlinks_and_errors_when_nothing_else_changed() {
         use std::os::unix::fs::symlink;
 
         let temp = repository();
         symlink("src.rs", temp.path().join("linked.rs")).expect("symlink");
         let error = collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).unwrap_err();
-        assert!(error.to_string().contains("non-regular"));
+        assert!(error.to_string().contains("no reviewable changes remain"));
+        assert!(error.to_string().contains("symlink"));
+
+        fs::write(temp.path().join("src.rs"), "fn value() { 2 }\n").expect("source");
+        let snapshot =
+            collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).expect("snapshot");
+        assert_eq!(snapshot.changed_files, vec!["src.rs"]);
+        assert_eq!(
+            snapshot.skipped_files,
+            vec![SkippedFile {
+                path: "linked.rs".into(),
+                reason: SkipReason::Symlink,
+            }]
+        );
     }
 
     #[test]
-    fn collect_snapshot_rejects_submodules() {
+    fn collect_snapshot_skips_submodules_and_errors_when_only_submodule_changed() {
         let temp = repository();
         let submodule = TempDir::new().expect("submodule tempdir");
         git(submodule.path(), &["init", "-q"]);
@@ -1285,8 +1649,185 @@ mod tests {
             .status()
             .expect("submodule add");
         assert!(output.success());
+        let snapshot =
+            collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).expect("snapshot");
+        assert_eq!(snapshot.changed_files, vec![".gitmodules"]);
+        assert_eq!(
+            snapshot.skipped_files,
+            vec![SkippedFile {
+                path: "nested".into(),
+                reason: SkipReason::Submodule,
+            }]
+        );
+
+        git(temp.path(), &["commit", "-qm", "add submodule"]);
+        fs::write(
+            temp.path().join("nested").join("module.rs"),
+            "fn module() { 2 }\n",
+        )
+        .expect("update submodule");
+        git(&temp.path().join("nested"), &["commit", "-qam", "bump"]);
         let error = collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).unwrap_err();
-        assert!(error.to_string().contains("non-regular"));
+        assert!(error.to_string().contains("no reviewable changes remain"));
+        assert!(error.to_string().contains("submodule"));
+    }
+
+    #[test]
+    fn collect_snapshot_skips_oversized_binary_and_non_utf8_files_alongside_code() {
+        let temp = repository();
+        fs::write(temp.path().join("asset.bin"), [0_u8, 1, 2]).expect("tracked binary");
+        fs::write(temp.path().join("lock.json"), "{}\n").expect("tracked lockfile");
+        git(temp.path(), &["add", "asset.bin", "lock.json"]);
+        git(temp.path(), &["commit", "-qm", "add assets"]);
+
+        fs::write(temp.path().join("src.rs"), "fn value() { 2 }\n").expect("code change");
+        fs::write(temp.path().join("asset.bin"), [0_u8, 1, 3]).expect("modified binary");
+        fs::write(
+            temp.path().join("lock.json"),
+            vec![b'x'; MAX_FILE_BYTES as usize + 1],
+        )
+        .expect("oversized tracked");
+        fs::write(temp.path().join("new.bin"), [0_u8, 9, 8]).expect("untracked binary");
+        fs::write(
+            temp.path().join("huge.txt"),
+            vec![b'a'; MAX_FILE_BYTES as usize + 1],
+        )
+        .expect("oversized untracked");
+        fs::write(temp.path().join("latin.txt"), [0xff_u8, 0xfe]).expect("non-utf8 untracked");
+
+        let snapshot =
+            collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).expect("snapshot");
+        assert_eq!(snapshot.changed_files, vec!["src.rs"]);
+        assert_eq!(
+            snapshot.skipped_files,
+            vec![
+                SkippedFile {
+                    path: "asset.bin".into(),
+                    reason: SkipReason::Binary,
+                },
+                SkippedFile {
+                    path: "huge.txt".into(),
+                    reason: SkipReason::TooLarge,
+                },
+                SkippedFile {
+                    path: "latin.txt".into(),
+                    reason: SkipReason::NonUtf8,
+                },
+                SkippedFile {
+                    path: "lock.json".into(),
+                    reason: SkipReason::TooLarge,
+                },
+                SkippedFile {
+                    path: "new.bin".into(),
+                    reason: SkipReason::Binary,
+                },
+            ]
+        );
+        let summary = skipped_summary(&snapshot.skipped_files);
+        assert!(summary.contains("skipped 5 file(s)"));
+        assert!(summary.contains("asset.bin (binary)"));
+        assert!(summary.contains("lock.json (exceeds 128 KiB limit)"));
+        assert!(summary.contains("latin.txt (not UTF-8 text)"));
+
+        let mut six = snapshot.skipped_files.clone();
+        six.push(SkippedFile {
+            path: "z.bin".into(),
+            reason: SkipReason::Binary,
+        });
+        assert!(skipped_summary(&six).contains("and 1 more"));
+    }
+
+    #[test]
+    fn collect_snapshot_allows_literal_binary_markers_in_source_and_validates_headers() {
+        let temp = repository();
+        fs::write(
+            temp.path().join("src.rs"),
+            "fn markers() {\n    let a = \"Binary files a/x and b/x differ\";\n    let b = \"GIT binary patch\";\n    let c = \"new file mode 120000\";\n    let d = \"new file mode 160000\";\n}\n",
+        )
+        .expect("source with literal markers");
+        let snapshot =
+            collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).expect("snapshot");
+        assert_eq!(snapshot.changed_files, vec!["src.rs"]);
+        assert!(snapshot.diff.contains("Binary files a/x and b/x differ"));
+        assert!(snapshot.diff.contains("GIT binary patch"));
+
+        let binary_header = "diff --git a/img.png b/img.png\nindex 111..222 100644\nBinary files a/img.png and b/img.png differ\n";
+        assert!(
+            validate_diff(binary_header)
+                .unwrap_err()
+                .to_string()
+                .contains("binary files")
+        );
+        let symlink_header =
+            "diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n";
+        assert!(
+            validate_diff(symlink_header)
+                .unwrap_err()
+                .to_string()
+                .contains("symlinks and submodules")
+        );
+    }
+
+    #[test]
+    fn collect_snapshot_ignores_repo_local_diff_prefix_config() {
+        for (key, value) in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true")] {
+            let temp = repository();
+            git(temp.path(), &["config", key, value]);
+            fs::write(temp.path().join("src.rs"), "fn value() { 2 }\n").expect("source");
+            let snapshot =
+                collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).expect("snapshot");
+            assert!(
+                snapshot.diff.contains("+++ b/src.rs\n"),
+                "expected canonical dst prefix for {key}={value}"
+            );
+            assert_eq!(
+                snapshot.changed_lines.get("src.rs"),
+                Some(&BTreeSet::from([1]))
+            );
+            assert!(!dropped(&snapshot, inference_finding("high", 1)));
+        }
+    }
+
+    #[test]
+    fn changed_line_map_anchors_pure_deletion_hunks_to_nearest_surviving_line() {
+        let temp = repository();
+        fs::write(
+            temp.path().join("src.rs"),
+            "fn guard(x: i32) -> i32 {\n    let a = x;\n    let b = a;\n    if b < 0 {\n        return 0;\n    }\n    let c = b + 1;\n    let d = c + 1;\n    d\n}\n",
+        )
+        .expect("initial multi-line file");
+        git(temp.path(), &["commit", "-qam", "add guard"]);
+        fs::write(
+            temp.path().join("src.rs"),
+            "fn guard(x: i32) -> i32 {\n    let a = x;\n    let b = a;\n    let c = b + 1;\n    let d = c + 1;\n    d\n}\n",
+        )
+        .expect("delete guard");
+        let snapshot =
+            collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).expect("snapshot");
+        assert_eq!(
+            snapshot.changed_lines.get("src.rs"),
+            Some(&BTreeSet::from([4]))
+        );
+        assert!(!dropped(&snapshot, inference_finding("high", 4)));
+        assert!(dropped(&snapshot, inference_finding("high", 1)));
+
+        let eof_diff = "diff --git a/src.rs b/src.rs\n--- a/src.rs\n+++ b/src.rs\n@@ -2,4 +2,3 @@\n line2\n line3\n line4\n-line5\n";
+        assert_eq!(
+            changed_line_map(eof_diff).expect("eof deletion"),
+            BTreeMap::from([("src.rs".to_string(), BTreeSet::from([4]))])
+        );
+
+        let empty_after_delete = "diff --git a/src.rs b/src.rs\n--- a/src.rs\n+++ b/src.rs\n@@ -1,2 +0,0 @@\n-line1\n-line2\n";
+        assert_eq!(
+            changed_line_map(empty_after_delete).expect("empty deletion"),
+            BTreeMap::from([("src.rs".to_string(), BTreeSet::from([1]))])
+        );
+
+        let zero_context_delete = "diff --git a/src.rs b/src.rs\n--- a/src.rs\n+++ b/src.rs\n@@ -5,2 +4,0 @@\n-old5\n-old6\n";
+        assert_eq!(
+            changed_line_map(zero_context_delete).expect("zero context deletion"),
+            BTreeMap::from([("src.rs".to_string(), BTreeSet::from([4]))])
+        );
     }
 
     #[test]

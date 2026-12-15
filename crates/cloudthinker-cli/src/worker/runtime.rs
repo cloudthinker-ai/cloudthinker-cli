@@ -39,6 +39,7 @@ const ABANDONED_JOURNAL_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const OPERATION_UNAVAILABLE_CODE: &str = "EXECUTOR_OPERATION_UNAVAILABLE";
 const SAVED_RESULT_RETRY_EVERY: Duration = Duration::from_secs(60);
 const SAVED_RESULT_JOURNAL_AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+const ASSIGNMENT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Default)]
 pub struct Signals {
@@ -568,6 +569,25 @@ async fn serve(
     tokens: (CancellationToken, CancellationToken),
     permits: Arc<Semaphore>,
 ) -> CtResult<()> {
+    serve_with_idle_timeout(
+        client,
+        executor,
+        lease,
+        tokens,
+        permits,
+        ASSIGNMENT_IDLE_TIMEOUT,
+    )
+    .await
+}
+
+async fn serve_with_idle_timeout(
+    client: WorkerClient,
+    executor: Arc<WorkdirExecutor>,
+    lease: api::AssignmentLease,
+    tokens: (CancellationToken, CancellationToken),
+    permits: Arc<Semaphore>,
+    idle_timeout: Duration,
+) -> CtResult<()> {
     let (drain, abort) = tokens;
     let Some(lease) = announce(
         &client,
@@ -661,13 +681,18 @@ async fn serve(
     let mut outcome=async { loop {
         if cancel.is_cancelled() {break stopped(&abort);}
         if drain.is_cancelled() && operations.is_empty() {break Ok(());}
-        if operations.is_empty() && last_operation.elapsed()>Duration::from_secs(30) {break Ok(());}
+        if operations.is_empty() && last_operation.elapsed() > idle_timeout {
+            break Ok(());
+        }
         let available = 4 - operations.len();
         tokio::select! {
             _=cancel.cancelled()=>break stopped(&abort),
             completed=operations.join_next(), if !operations.is_empty()=>{
                 match completed {
-                    Some(Ok((id,Ok(()))))=>{active.remove(&id);},
+                    Some(Ok((id,Ok(()))))=>{
+                        active.remove(&id);
+                        last_operation=std::time::Instant::now();
+                    },
                     Some(Ok((_,Err(error))))=>break Err(error),
                     _=>break Err(CtError::Protocol("operation task stopped".into())),
                 }
@@ -710,7 +735,7 @@ async fn serve(
                 }
                 journal.apply(move |j| j.advance_cursor(j.cursor().max(after))).await?;
             }
-            _=tokio::time::sleep(Duration::from_secs(30).saturating_sub(last_operation.elapsed())), if operations.is_empty()=>break Ok(()),
+            _=tokio::time::sleep(idle_timeout.saturating_sub(last_operation.elapsed())), if operations.is_empty()=>break Ok(()),
         }
     } }.await;
     if outcome.is_err() {
@@ -1634,5 +1659,216 @@ mod tests {
         let result = task.await.expect("retry task");
 
         assert!(matches!(result, Err(CtError::Transport(_))));
+    }
+
+    #[tokio::test]
+    async fn long_running_operation_resets_idle_timer_on_completion() {
+        use std::collections::BTreeMap;
+        use std::sync::Mutex;
+
+        use axum::{
+            Router,
+            extract::{Path, State},
+            http::{StatusCode, header::CONTENT_TYPE},
+            routing::{get, post},
+        };
+        use cloudthinker_client::auth::worker_store::private_directory;
+        use serde_json::json;
+
+        use super::super::config::WorkdirIdentity;
+        use super::super::sandbox::SandboxContext;
+
+        fn json_response<T: serde::Serialize>(
+            value: &T,
+        ) -> ([(axum::http::HeaderName, &'static str); 1], String) {
+            (
+                [(CONTENT_TYPE, "application/json")],
+                serde_json::to_string(value).unwrap(),
+            )
+        }
+
+        struct MockState {
+            lease: api::AssignmentLease,
+            op1: api::OperationEnvelope,
+            op2: api::OperationEnvelope,
+            completed: Mutex<Vec<Uuid>>,
+            releases: AtomicUsize,
+        }
+
+        fn query_after(uri: &axum::http::Uri) -> u64 {
+            uri.query()
+                .and_then(|q| {
+                    q.split('&')
+                        .find_map(|pair| pair.strip_prefix("after="))
+                        .and_then(|value| value.parse().ok())
+                })
+                .unwrap_or(0)
+        }
+
+        let target_id = Uuid::new_v4();
+        let worker_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+        let assignment_id = Uuid::new_v4();
+        let lease = api::AssignmentLease {
+            assignment_id,
+            fence_token: 1,
+            lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+            lease_token: "lease-token".into(),
+            session_id,
+            state: api::AssignmentState::Active,
+            target_id,
+            worker_id,
+            filesystem_id: None,
+            workspace_mode: None,
+            sandbox: None,
+            isolation: None,
+        };
+        let make_op = |seq: i64, script: &str| -> api::OperationEnvelope {
+            serde_json::from_value(json!({
+                "target_id": target_id,
+                "session_id": session_id,
+                "assignment_id": assignment_id,
+                "operation_id": Uuid::new_v4(),
+                "operation_sequence": seq,
+                "fence_token": 1,
+                "lease_token": "lease-token",
+                "nonce": format!("nonce-{seq}"),
+                "deadline_at": (Utc::now() + chrono::Duration::seconds(30)).to_rfc3339(),
+                "effect": "mutation",
+                "payload": {
+                    "kind": "script",
+                    "script": script,
+                    "timeout": 10.0,
+                },
+                "request_digest": format!("{seq:064}"),
+            }))
+            .unwrap()
+        };
+        let op1 = make_op(1, "sleep 0.55");
+        let op2 = make_op(2, "printf ok");
+        let op1_id = op1.operation_id;
+        let op2_id = op2.operation_id;
+        let state = Arc::new(MockState {
+            lease: lease.clone(),
+            op1,
+            op2,
+            completed: Mutex::new(Vec::new()),
+            releases: AtomicUsize::new(0),
+        });
+
+        let app = Router::new()
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/heartbeat",
+                post(|State(state): State<Arc<MockState>>| async move {
+                    json_response(&state.lease)
+                }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations",
+                get(
+                    |State(state): State<Arc<MockState>>, uri: axum::http::Uri| async move {
+                        let after = query_after(&uri);
+                        if after < 1 {
+                            return json_response(&vec![state.op1.clone()]);
+                        }
+                        let op1_done = state
+                            .completed
+                            .lock()
+                            .unwrap()
+                            .contains(&state.op1.operation_id);
+                        if after < 2 && op1_done {
+                            tokio::time::sleep(Duration::from_millis(80)).await;
+                            return json_response(&vec![state.op2.clone()]);
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        json_response(&Vec::<api::OperationEnvelope>::new())
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/start",
+                post(|| async { StatusCode::NO_CONTENT }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/result",
+                post(
+                    |State(state): State<Arc<MockState>>,
+                     Path((assignment_id, operation_id)): Path<(Uuid, Uuid)>| async move {
+                        state.completed.lock().unwrap().push(operation_id);
+                        let (seq, digest) = if operation_id == state.op1.operation_id {
+                            (state.op1.operation_sequence, state.op1.request_digest.clone())
+                        } else {
+                            (state.op2.operation_sequence, state.op2.request_digest.clone())
+                        };
+                        json_response(&api::OperationReceiptPublic {
+                            assignment_complete: false,
+                            assignment_id,
+                            operation_id,
+                            operation_sequence: seq,
+                            request_digest: digest,
+                            resolution: None,
+                            result: None,
+                            session_id: state.lease.session_id,
+                            state: api::OperationReceiptState::Succeeded,
+                        })
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/release",
+                post(|State(state): State<Arc<MockState>>| async move {
+                    state.releases.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::NO_CONTENT
+                }),
+            )
+            .with_state(Arc::clone(&state));
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = AbortOnDropHandle::new(tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        }));
+
+        let temporary = tempfile::tempdir().unwrap();
+        let work = temporary.path().join("project");
+        std::fs::create_dir(&work).unwrap();
+        let work_state = temporary.path().join("state");
+        private_directory(&work_state).unwrap();
+        let identity = Arc::new(WorkdirIdentity::open(&work, &work_state, target_id).unwrap());
+        let shim = background::ShimImage::open("/bin/true".into(), &BTreeMap::new())
+            .await
+            .unwrap();
+        let executor = Arc::new(WorkdirExecutor::new(
+            identity,
+            BTreeMap::new(),
+            Vec::new(),
+            shim,
+            SandboxContext::unavailable("tests run without the sandbox"),
+        ));
+        let client =
+            WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
+        let drain = CancellationToken::new();
+        let abort = CancellationToken::new();
+        let permits = Arc::new(Semaphore::new(4));
+
+        serve_with_idle_timeout(
+            client,
+            executor,
+            lease,
+            (drain, abort),
+            permits,
+            Duration::from_millis(400),
+        )
+        .await
+        .unwrap();
+
+        let completed = state.completed.lock().unwrap().clone();
+        assert_eq!(
+            completed,
+            vec![op1_id, op2_id],
+            "second operation must run on the same assignment after a >idle_timeout command completes"
+        );
+        assert_eq!(state.releases.load(Ordering::SeqCst), 1);
+        drop(server);
     }
 }

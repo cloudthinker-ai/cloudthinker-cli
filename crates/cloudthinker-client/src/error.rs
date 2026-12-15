@@ -294,7 +294,7 @@ fn error_message(value: &serde_json::Value) -> Option<String> {
 /// available while old servers may still return detail-only bodies. Reading
 /// that response body makes this conversion async. `origin` names the server
 /// when the error itself carries no URL.
-pub(crate) async fn to_ct_error_at(err: ApiError<()>, origin: &str) -> CtError {
+pub(crate) async fn to_ct_error_at<E>(err: ApiError<E>, origin: &str) -> CtError {
     match err {
         ApiError::ErrorResponse(rv) => status_error(rv.status().as_u16(), rv.headers(), None),
         ApiError::UnexpectedResponse(resp) => {

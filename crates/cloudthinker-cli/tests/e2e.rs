@@ -374,6 +374,159 @@ fn ca_lr_08_git_operational_error_uses_job_failed_exit() {
     assert!(api.requests().is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn ca_lr_09_stale_worktree_preserves_findings_warns_and_skips_upload() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    initialize_review_repo(root.path());
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(root.path())
+        .args(["remote", "add", "origin", "https://github.com/org/repo.git"])
+        .status()
+        .unwrap();
+    std::fs::write(root.path().join("src.rs"), "fn value() { 2 }\n").unwrap();
+    let context_body =
+        r#"{"repository_known":true,"instructions":"Check carefully.","context":""}"#;
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        ("200 OK", context_body.into()),
+    ]);
+    let stub_dir = tempfile::tempdir().unwrap();
+    let stub = stub_dir.path().join("cloudthinker-agent");
+    let answer = r#"{"findings":[{"severity":"high","file":"src.rs","line":1,"title":"Bad value","explanation":"Still reported after file touch.","suggested_fix":"Fix it."}]}"#;
+    std::fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\nprintf 'fn value() {{ 99 }}\\n' > src.rs\nprintf '%s\\n' '{}'\n",
+            answer.replace('\'', "'\\''")
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = cli(&api.base_url)
+        .current_dir(root.path())
+        .env("CLOUDTHINKER_AGENT_BIN", &stub)
+        .args(["review", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("worktree changed"));
+    assert!(stderr.contains("skipping upload"));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["status"], "findings");
+    assert_eq!(result["uploaded"], false);
+    assert_eq!(result["findings"][0]["title"], "Bad value");
+    let requests = api.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        !requests
+            .iter()
+            .any(|req| req.contains("POST /api/v1/code-review/local-reviews "))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ca_lr_10_skipped_files_are_reported_without_aborting_review() {
+    let root = tempfile::tempdir().unwrap();
+    initialize_review_repo(root.path());
+    std::fs::write(root.path().join("src.rs"), "fn value() { 2 }\n").unwrap();
+    std::fs::write(root.path().join("logo.png"), [0_u8, 1, 2, 3]).unwrap();
+    std::fs::write(root.path().join("lock.json"), vec![b'x'; 128 * 1024 + 1]).unwrap();
+    let api = RecordingApi::start(vec![("200 OK", WHOAMI_BODY.into())]);
+    let (stub, _) = write_local_review_stub("skipped", r#"{"findings":[]}"#, "0");
+    let output = run_local_review(root.path(), &api, &stub, &["review", "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("skipped 2 file(s)"));
+    assert!(stderr.contains("logo.png (binary)"));
+    assert!(stderr.contains("lock.json (exceeds 128 KiB limit)"));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["status"], "clean");
+    assert_eq!(result["changed_files"], 1);
+    let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn ca_lr_11_detached_head_upload_warns_that_pr_credit_requires_a_branch() {
+    let root = tempfile::tempdir().unwrap();
+    let head = initialize_review_repo(root.path());
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(root.path())
+        .args(["remote", "add", "origin", "https://github.com/org/repo.git"])
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(root.path())
+        .args(["checkout", "-q", "--detach", &head])
+        .status()
+        .unwrap();
+    std::fs::write(root.path().join("src.rs"), "fn value() { 2 }\n").unwrap();
+    let context_body =
+        r#"{"repository_known":true,"instructions":"Check carefully.","context":""}"#;
+    let stored_body = format!(
+        r#"{{"id":"{}","repository_known":true}}"#,
+        uuid::Uuid::new_v4()
+    );
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        ("200 OK", context_body.into()),
+        ("200 OK", stored_body),
+    ]);
+    let (stub, _) = write_local_review_stub("detached", r#"{"findings":[]}"#, "0");
+    let output = run_local_review(root.path(), &api, &stub, &["review", "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("detached HEAD"));
+    assert!(stderr.contains("PR round-1 credit requires a branch"));
+    assert!(!stderr.contains("the PR review will credit these findings"));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["uploaded"], true);
+    let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn ca_lr_12_multi_chunk_timeout_exits_with_timeout_code() {
+    let root = tempfile::tempdir().unwrap();
+    initialize_review_repo(root.path());
+    let body = format!("{}\n", "a".repeat(25 * 1024));
+    std::fs::write(root.path().join("part1.txt"), &body).unwrap();
+    std::fs::write(root.path().join("part2.txt"), &body).unwrap();
+    let api = RecordingApi::start(vec![("200 OK", WHOAMI_BODY.into())]);
+    let (stub, _) = write_local_review_stub("multi-timeout", r#"{"findings":[]}"#, "2");
+    let output = run_local_review(
+        root.path(),
+        &api,
+        &stub,
+        &["review", "--timeout", "1", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("rerun the review"));
+    let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+}
+
 /// A canned HTTP/1.1 server: 202 on submit, a fixed body on status GET.
 fn public_token_reply(request: &str) -> Option<String> {
     token_reply(request, false)

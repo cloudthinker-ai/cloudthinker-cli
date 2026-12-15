@@ -24,12 +24,14 @@ pub mod incident;
 pub mod infra;
 pub mod login;
 pub mod logout;
+pub mod open;
 pub mod policy;
 pub mod public_api;
 pub mod recommendations;
 pub mod remote;
 pub mod review;
 pub mod update;
+pub mod vault;
 pub mod whoami;
 pub mod worker;
 #[cfg(unix)]

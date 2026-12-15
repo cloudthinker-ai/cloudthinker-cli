@@ -292,6 +292,10 @@ enum Command {
     Workspace(WorkspaceArgs),
     #[command(about = "Export your workspace Policy, preview an import, or explicitly apply it.")]
     Policy(PolicyArgs),
+    #[command(about = "List, set, import, or delete Personal and Shared Vault keys in your workspace.")]
+    Vault(VaultArgs),
+    #[command(about = "Open your active CloudThinker workspace or a specific page in your browser.")]
+    Open(OpenArgs),
     /// Log in. Over SSH or without a display, it shows a short code instead of a browser.
     Login(LoginArgs),
     /// Log out and clear stored credentials.
@@ -380,6 +384,13 @@ struct LoginArgs {
     /// Read a workspace API token (ct_sat_... or ct_wit_...) from stdin instead of signing in; for CI and scripts.
     #[arg(long, conflicts_with_all = ["device_auth", "no_browser"])]
     token: bool,
+
+    #[arg(
+        long = "scope",
+        value_name = "SCOPE",
+        help = "Request an additional destructive CLI scope (e.g. vault:delete, connections:delete)."
+    )]
+    scopes: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -390,6 +401,10 @@ struct AuthArgs {
 
 #[derive(Debug, Subcommand)]
 enum AuthSub {
+    #[command(about = "Log in (alias for `cloudthinker login`).")]
+    Login(LoginArgs),
+    #[command(about = "Log out and clear stored credentials (alias for `cloudthinker logout`).")]
+    Logout(LogoutArgs),
     /// Print the current access token for a tool that shells out for a bearer; it is a secret.
     Token,
     /// List the workspace logins saved on this machine and mark the active one; `whoami` checks it live.
@@ -403,6 +418,31 @@ enum AuthSub {
     Switch {
         /// Workspace ID or exact name.
         workspace: String,
+    },
+    #[command(about = "Re-authenticate in your browser to add or reset CLI step-up scopes (e.g. vault:delete).")]
+    Refresh {
+        #[arg(
+            long = "scope",
+            value_name = "SCOPE",
+            help = "Step-up scope to approve in your browser (vault:delete or connections:delete)."
+        )]
+        scopes: Vec<String>,
+        #[arg(
+            long,
+            help = "Drop all step-up scopes and return to the default safe CLI scope."
+        )]
+        reset_scopes: bool,
+        #[arg(
+            long,
+            help = "Use the headless device-code flow instead of opening a local browser callback."
+        )]
+        device_auth: bool,
+        #[arg(
+            long,
+            hide = true,
+            help = "Print the consent URL instead of opening a browser."
+        )]
+        no_browser: bool,
     },
 }
 
@@ -1269,6 +1309,28 @@ enum ApprovalsSub {
         #[arg(long, default_value_t = commands::approvals::DEFAULT_POLL_SECS, value_parser = clap::value_parser!(u64).range(commands::approvals::MIN_POLL_SECS..=commands::approvals::MAX_POLL_SECS))]
         interval: u64,
     },
+    #[command(about = "Approve a pending approval request as yourself.")]
+    Approve {
+        #[arg(help = "The approval request ID shown by `approvals list`.")]
+        request_id: Uuid,
+        #[arg(long, help = "Optional note recorded with your approval.")]
+        reason: Option<String>,
+        #[arg(long, short = 'y', help = "Approve without asking for interactive confirmation.")]
+        yes: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Deny a pending approval request with a required reason.")]
+    Deny {
+        #[arg(help = "The approval request ID shown by `approvals list`.")]
+        request_id: Uuid,
+        #[arg(long, help = "Required explanation for denying the approval request.")]
+        reason: String,
+        #[arg(long, short = 'y', help = "Deny without asking for interactive confirmation.")]
+        yes: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
     #[command(external_subcommand)]
     Public(Vec<String>),
 }
@@ -1337,6 +1399,143 @@ enum RecommendationsSub {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Examples:\n  cloudthinker vault list\n  cloudthinker vault list --scope personal --json\n  printf '%s' \"$STRIPE_API_KEY\" | cloudthinker vault set STRIPE_API_KEY --value-stdin\n  cloudthinker vault set STRIPE_API_KEY --from-env STRIPE_API_KEY --scope shared\n  cloudthinker vault delete STRIPE_API_KEY --yes\n\nSecret values are never printed by list or passed as command-line arguments.\n\nExit codes: 0 success; 1 transport or server failure; 2 invalid input; 3 missing login or permission."
+)]
+struct VaultArgs {
+    #[command(subcommand)]
+    command: VaultSub,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum VaultListScopeArg {
+    All,
+    Personal,
+    Shared,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum VaultWriteScopeArg {
+    Personal,
+    Shared,
+}
+
+#[derive(Debug, Subcommand)]
+enum VaultSub {
+    #[command(about = "List Vault key names (never values).", visible_alias = "ls")]
+    List {
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = VaultListScopeArg::All,
+            help = "Filter keys by scope: all, personal, or shared."
+        )]
+        scope: VaultListScopeArg,
+        #[arg(long, help = "Filter keys whose name matches this substring.")]
+        search: Option<String>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Create or replace a Vault key from stdin or an environment variable.")]
+    Set {
+        #[arg(help = "Environment variable name to save (e.g. STRIPE_API_KEY).")]
+        key: String,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = VaultWriteScopeArg::Personal,
+            help = "Target Vault scope: personal or shared."
+        )]
+        scope: VaultWriteScopeArg,
+        #[arg(long, help = "Read the key value from stdin.")]
+        value_stdin: bool,
+        #[arg(long, help = "Read the key value from this local environment variable.")]
+        from_env: Option<String>,
+        #[arg(long, help = "Optional short description of what this key is for.")]
+        description: Option<String>,
+        #[arg(long, help = "Store as a plain (non-secret) configuration value.")]
+        plain: bool,
+        #[arg(long, short = 'y', help = "Overwrite an existing key without prompting.")]
+        yes: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Bulk import KEY=VALUE entries from a .env file into Personal or Shared Vault.")]
+    Import {
+        #[arg(help = "Path to a UTF-8 .env file containing KEY=VALUE assignments.")]
+        path: PathBuf,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = VaultWriteScopeArg::Personal,
+            help = "Target Vault scope: personal or shared."
+        )]
+        scope: VaultWriteScopeArg,
+        #[arg(long, help = "Preview creates and overwrites without writing to Vault.")]
+        dry_run: bool,
+        #[arg(long, short = 'y', help = "Overwrite existing keys without prompting.")]
+        yes: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Delete a Vault key from Personal or Shared Vault.", visible_alias = "rm")]
+    Delete {
+        #[arg(help = "Environment variable name to delete.")]
+        key: String,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = VaultWriteScopeArg::Personal,
+            help = "Vault scope to delete from: personal or shared."
+        )]
+        scope: VaultWriteScopeArg,
+        #[arg(long, short = 'y', help = "Delete without prompting for confirmation.")]
+        yes: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum OpenTargetArg {
+    Home,
+    Vault,
+    Connections,
+    Chat,
+    Review,
+    Approvals,
+    Incidents,
+    Policy,
+}
+
+impl From<OpenTargetArg> for cloudthinker_client::WebPage {
+    fn from(value: OpenTargetArg) -> Self {
+        match value {
+            OpenTargetArg::Home => Self::Home,
+            OpenTargetArg::Vault => Self::Vault,
+            OpenTargetArg::Connections => Self::Connections,
+            OpenTargetArg::Chat => Self::Chat,
+            OpenTargetArg::Review => Self::Review,
+            OpenTargetArg::Approvals => Self::Approvals,
+            OpenTargetArg::Incidents => Self::Incidents,
+            OpenTargetArg::Policy => Self::Policy,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+struct OpenArgs {
+    #[arg(
+        value_enum,
+        default_value_t = OpenTargetArg::Home,
+        help = "Page to open in your workspace: home, vault, connections, chat, review, approvals, incidents, or policy."
+    )]
+    target: OpenTargetArg,
+    #[arg(long, help = "Print the URL without opening a browser.")]
+    no_browser: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1445,6 +1644,14 @@ enum WorkspaceSub {
         #[arg(long, help = "Print a JSON array on stdout instead of text.")]
         json: bool,
     },
+    #[command(
+        about = "Switch your active workspace by ID or name (exchanges token within your organization without re-opening a browser).",
+        visible_alias = "switch"
+    )]
+    Use {
+        #[arg(help = "Workspace ID or exact name from `cloudthinker workspace ls`.")]
+        workspace: String,
+    },
     #[command(external_subcommand)]
     Public(Vec<String>),
 }
@@ -1495,6 +1702,7 @@ enum ConnectionsSub {
         json: bool,
     },
     /// Remove a connection and its saved credentials from the workspace (workspace admins); asks first unless `--yes`.
+    #[command(visible_aliases = ["rm", "delete"])]
     Disconnect {
         /// A connection id, alias, or prefix from `connections list`.
         target: String,
@@ -1734,6 +1942,8 @@ fn shows_update_notice(command: &Command) -> bool {
             | Command::Agents(_)
             | Command::Workspace(_)
             | Command::Policy(_)
+            | Command::Vault(_)
+            | Command::Open(_)
             | Command::Login(_)
             | Command::Logout(_)
             | Command::Whoami { .. }
@@ -1789,7 +1999,15 @@ async fn dispatch(cli: Cli, base_url: String, origin_source: OriginSource) -> Ex
         engine::output::eprintln_error("--workspace cannot be used with CLOUDTHINKER_TOKEN");
         return ExitCode::Usage;
     }
-    if workspace.is_some() && matches!(&command, Command::Login(_)) {
+    if workspace.is_some()
+        && matches!(
+            &command,
+            Command::Login(_)
+                | Command::Auth(AuthArgs {
+                    command: AuthSub::Login(_)
+                })
+        )
+    {
         engine::output::eprintln_error(
             "--workspace selects stored credentials and cannot be used with login",
         );
@@ -1832,6 +2050,7 @@ async fn run_command(
                     no_browser: args.no_browser,
                     device_auth: args.device_auth,
                     remember_url: origin_source == OriginSource::Flag,
+                    scopes: args.scopes,
                 },
             )
             .await
@@ -1870,13 +2089,67 @@ async fn run_command(
             public_command(base_url, workspace.as_deref(), yes, None, argv).await
         }
         Command::Auth(args) => match args.command {
+            AuthSub::Login(login_args) if login_args.token => {
+                commands::login::run_token(base_url, origin_source == OriginSource::Flag).await
+            }
+            AuthSub::Login(login_args) => {
+                commands::login::run(
+                    base_url,
+                    commands::login::LoginOptions {
+                        no_browser: login_args.no_browser,
+                        device_auth: login_args.device_auth,
+                        remember_url: origin_source == OriginSource::Flag,
+                        scopes: login_args.scopes,
+                    },
+                )
+                .await
+            }
+            AuthSub::Logout(logout_args) => {
+                commands::logout::run(base_url, workspace.as_deref(), logout_args.all).await
+            }
             AuthSub::Token => commands::auth::run_token(base_url, workspace.as_deref()).await,
             AuthSub::Status { json } => commands::auth::run_status(base_url, json),
             AuthSub::Switch {
                 workspace: selection,
             } => commands::auth::run_switch(base_url, &selection),
+            AuthSub::Refresh {
+                scopes,
+                reset_scopes,
+                device_auth,
+                no_browser,
+            } => {
+                commands::auth::run_refresh(base_url, scopes, reset_scopes, device_auth, no_browser)
+                    .await
+            }
         },
         Command::Chat(args) => match args.command {
+            Some(ChatSub::Public(argv))
+                if argv.len() == 1
+                    && !argv[0].starts_with('-')
+                    && !matches!(
+                        argv[0].as_str(),
+                        "conversations" | "runs" | "transcripts" | "help"
+                    ) =>
+            {
+                let prompt = match engine::piped_input::resolve_prompt(&argv[0]) {
+                    Ok(prompt) => prompt,
+                    Err(message) => {
+                        engine::output::eprintln_error(&message);
+                        return ExitCode::Usage;
+                    }
+                };
+                commands::chat::run_prompt(commands::chat::PromptOptions {
+                    base_url,
+                    workspace: workspace.as_deref(),
+                    prompt: &prompt,
+                    continue_id: args.continue_id,
+                    selected_agent_reference: args.agent.as_deref(),
+                    no_wait: args.no_wait,
+                    json: args.json,
+                    timeout_secs: args.timeout,
+                })
+                .await
+            }
             Some(ChatSub::Public(argv)) => {
                 public_command(base_url, workspace.as_deref(), yes, Some("chat"), argv).await
             }
@@ -2047,6 +2320,40 @@ async fn run_command(
                 )
                 .await
             }
+            ApprovalsSub::Approve {
+                request_id,
+                reason,
+                yes: approve_yes,
+                json,
+            } => {
+                commands::approvals::run_decide(
+                    base_url,
+                    workspace.as_deref(),
+                    request_id,
+                    true,
+                    reason.as_deref(),
+                    yes || approve_yes,
+                    json,
+                )
+                .await
+            }
+            ApprovalsSub::Deny {
+                request_id,
+                reason,
+                yes: deny_yes,
+                json,
+            } => {
+                commands::approvals::run_decide(
+                    base_url,
+                    workspace.as_deref(),
+                    request_id,
+                    false,
+                    Some(&reason),
+                    yes || deny_yes,
+                    json,
+                )
+                .await
+            }
         },
         Command::Agents(args) => match args.command {
             AgentsSub::Ls { json } => {
@@ -2062,6 +2369,107 @@ async fn run_command(
             }
             WorkspaceSub::Ls { json } => {
                 commands::workspace::run_list(base_url, workspace.as_deref(), json).await
+            }
+            WorkspaceSub::Use {
+                workspace: selection,
+            } => commands::workspace::run_use(base_url, &selection).await,
+        },
+        Command::Open(args) => {
+            commands::open::run(base_url, workspace.as_deref(), args.target.into(), args.no_browser)
+        }
+        Command::Vault(args) => match args.command {
+            VaultSub::List {
+                scope,
+                search,
+                json,
+            } => {
+                let scope = match scope {
+                    VaultListScopeArg::All => cloudthinker_client::VaultListScope::All,
+                    VaultListScopeArg::Personal => cloudthinker_client::VaultListScope::Personal,
+                    VaultListScopeArg::Shared => cloudthinker_client::VaultListScope::Shared,
+                };
+                commands::vault::run_list(
+                    base_url,
+                    workspace.as_deref(),
+                    scope,
+                    search.as_deref(),
+                    json,
+                )
+                .await
+            }
+            VaultSub::Set {
+                key,
+                scope,
+                value_stdin,
+                from_env,
+                description,
+                plain,
+                yes: set_yes,
+                json,
+            } => {
+                let scope = match scope {
+                    VaultWriteScopeArg::Personal => cloudthinker_client::VaultScope::Personal,
+                    VaultWriteScopeArg::Shared => cloudthinker_client::VaultScope::Shared,
+                };
+                commands::vault::run_set(
+                    base_url,
+                    workspace.as_deref(),
+                    commands::vault::SetOptions {
+                        scope,
+                        key: &key,
+                        value_stdin,
+                        from_env: from_env.as_deref(),
+                        description: description.as_deref(),
+                        plain,
+                        yes: yes || set_yes,
+                        json,
+                    },
+                )
+                .await
+            }
+            VaultSub::Import {
+                path,
+                scope,
+                dry_run,
+                yes: import_yes,
+                json,
+            } => {
+                let scope = match scope {
+                    VaultWriteScopeArg::Personal => cloudthinker_client::VaultScope::Personal,
+                    VaultWriteScopeArg::Shared => cloudthinker_client::VaultScope::Shared,
+                };
+                commands::vault::run_import(
+                    base_url,
+                    workspace.as_deref(),
+                    commands::vault::ImportOptions {
+                        path: &path,
+                        scope,
+                        dry_run,
+                        yes: yes || import_yes,
+                        json,
+                    },
+                )
+                .await
+            }
+            VaultSub::Delete {
+                key,
+                scope,
+                yes: delete_yes,
+                json,
+            } => {
+                let scope = match scope {
+                    VaultWriteScopeArg::Personal => cloudthinker_client::VaultScope::Personal,
+                    VaultWriteScopeArg::Shared => cloudthinker_client::VaultScope::Shared,
+                };
+                commands::vault::run_delete(
+                    base_url,
+                    workspace.as_deref(),
+                    scope,
+                    &key,
+                    yes || delete_yes,
+                    json,
+                )
+                .await
             }
         },
         Command::Policy(args) => match args.command {

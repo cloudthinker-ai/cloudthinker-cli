@@ -55,6 +55,52 @@ pub fn run_switch(base_url: &str, workspace: &str) -> ExitCode {
     ExitCode::Ok
 }
 
+const ALLOWED_STEP_UP_SCOPES: &[&str] = &["vault:delete", "connections:delete"];
+
+pub async fn run_refresh(
+    base_url: &str,
+    scopes: Vec<String>,
+    reset_scopes: bool,
+    device_auth: bool,
+    no_browser: bool,
+) -> ExitCode {
+    if !reset_scopes && scopes.is_empty() {
+        return exit::report(&CtError::Usage(
+            "Pass --scope <SCOPE> (e.g. --scope vault:delete) or --reset-scopes.".into(),
+        ));
+    }
+    let mut requested: Vec<String> = Vec::new();
+    if !reset_scopes {
+        for raw in scopes {
+            for part in raw.split(',') {
+                let s = part.trim();
+                if s.is_empty() || s == "default" {
+                    continue;
+                }
+                if !ALLOWED_STEP_UP_SCOPES.contains(&s) {
+                    return exit::report(&CtError::Usage(format!(
+                        "Unknown CLI scope '{s}'. Allowed step-up scopes: {}.",
+                        ALLOWED_STEP_UP_SCOPES.join(", ")
+                    )));
+                }
+                if !requested.iter().any(|existing| existing == s) {
+                    requested.push(s.to_string());
+                }
+            }
+        }
+    }
+    crate::commands::login::run(
+        base_url,
+        crate::commands::login::LoginOptions {
+            no_browser,
+            device_auth,
+            remember_url: false,
+            scopes: requested,
+        },
+    )
+    .await
+}
+
 #[cfg(unix)]
 fn defer_termination() -> Vec<tokio::signal::unix::Signal> {
     use tokio::signal::unix::{SignalKind, signal};

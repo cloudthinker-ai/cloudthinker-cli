@@ -212,13 +212,13 @@ async fn watch_run(
     let started = Instant::now();
     let mut previous: Option<ApprovalAttempt> = None;
     loop {
-        let live = (!json).then(|| output::live_status(&waiting_line(None)));
+        let live = (!json).then(|| output::live_status(&waiting_line(None, started.elapsed())));
         let cfg = WatchConfig::for_run(timeout.saturating_sub(started.elapsed()));
         let (view, pending) = watch(
             async || {
                 let view = client.get_run(run_id).await?;
                 if let Some(live) = &live {
-                    live.set_message(waiting_line(Some(view.status)));
+                    live.set_message(waiting_line(Some(view.status), started.elapsed()));
                 }
                 if !view.status.is_terminal() {
                     return Ok(Poll::Pending);
@@ -305,13 +305,16 @@ async fn ask_run_decision(pending: RunPendingApproval) -> Option<(String, RunApp
     receive.await.ok()
 }
 
-fn waiting_line(status: Option<RunStatus>) -> String {
+fn waiting_line(status: Option<RunStatus>, elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
     match status {
         Some(status) => format!(
-            "CloudThinker is working — {}. Ctrl-C stops waiting; the run continues",
+            "CloudThinker is working — {} ({secs}s). Ctrl-C stops waiting; the run continues",
             output::status_label(status)
         ),
-        None => "CloudThinker is working. Ctrl-C stops waiting; the run continues".to_string(),
+        None => format!(
+            "CloudThinker is working ({secs}s). Ctrl-C stops waiting; the run continues"
+        ),
     }
 }
 

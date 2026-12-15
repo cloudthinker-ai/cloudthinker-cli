@@ -46,7 +46,7 @@ pub use agent_release::{
     release_base,
 };
 pub use auth::device::wait_for_device_token;
-pub use auth::pkce::{Loopback, PkceChallenge, consent_url};
+pub use auth::pkce::{Loopback, PkceChallenge, consent_url, consent_url_with_scopes};
 pub use auth::refresh::{PROACTIVE_REFRESH_SKEW_SECS, RefreshCoordinator};
 pub use auth::store::{
     CONFIG_DIR_ENV_VAR, CredentialProvenance, CredentialSource, EnvTokenStore, FileStore,
@@ -75,9 +75,10 @@ pub use client::{
     Partition, PlanCheck, ProbeOutcome, RecommendationStatus, RecommendationView, ReviewFinding,
     ReviewSeverityCounts, ReviewStatus, ReviewVerdict, ReviewView, RunApproval,
     RunApprovalDecision, RunListItem, RunPendingApproval, RunStatus, RunView, SettleResult, Shard,
-    SubmittedRun, Surface, WorkPlan, WorkspaceView, Workspaces, display_origin, explicit_url,
-    login_command, origin_of, other_origin, persistent_store, resolve_store, valid_setup_web_url,
-    validate_connect_prefix,
+    SubmittedRun, Surface, VaultDeleteOutcome, VaultKeyList, VaultKeyView, VaultListScope,
+    VaultScope, VaultSetOutcome, WebPage, WorkPlan, WorkspaceView, Workspaces, build_web_url,
+    display_origin, explicit_url, login_command, origin_of, other_origin, persistent_store,
+    resolve_store, valid_setup_web_url, validate_connect_prefix, validate_vault_key,
 };
 pub use client::{
     BodyField, BodyInput, JsonDocument, PublicCall, PublicReply, PublicSpec, QueryValue,

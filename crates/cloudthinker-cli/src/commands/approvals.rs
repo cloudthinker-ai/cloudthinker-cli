@@ -1,3 +1,4 @@
+use std::io::{self, IsTerminal};
 use std::time::Duration;
 
 use cloudthinker_client::{ApprovalListQuery, ApprovalState, ApprovalView, CtClient, CtError};
@@ -13,6 +14,63 @@ use super::chat::{Interrupted, listen_for_interrupt};
 pub const DEFAULT_POLL_SECS: u64 = 5;
 pub const MIN_POLL_SECS: u64 = 1;
 pub const MAX_POLL_SECS: u64 = 300;
+
+pub async fn run_decide(
+    base_url: &str,
+    workspace: Option<&str>,
+    request_id: Uuid,
+    approve: bool,
+    reason: Option<&str>,
+    yes: bool,
+    json: bool,
+) -> ExitCode {
+    if !approve && reason.map(str::trim).is_none_or(str::is_empty) {
+        return exit::report(&CtError::Usage(
+            "Pass --reason <TEXT> when denying an approval request.".into(),
+        ));
+    }
+    let verb = if approve { "Approve" } else { "Deny" };
+    if !yes {
+        if !io::stdin().is_terminal() {
+            return exit::report(&CtError::Usage(format!(
+                "Pass --yes to {} an approval request without a terminal.",
+                verb.to_ascii_lowercase()
+            )));
+        }
+        eprint!("{verb} approval request {request_id}? [y/N] ");
+        let mut answer = String::new();
+        if let Err(err) = io::stdin().read_line(&mut answer) {
+            return exit::report(&CtError::Usage(format!(
+                "Could not read confirmation: {err}"
+            )));
+        }
+        let trimmed = answer.trim().to_ascii_lowercase();
+        if trimmed != "y" && trimmed != "yes" {
+            eprintln!("Cancelled.");
+            return ExitCode::JobFailed;
+        }
+    }
+    let client = match build_client(base_url, workspace) {
+        Ok(client) => client,
+        Err(err) => return exit::report(&err),
+    };
+    match client.decide_approval(request_id, approve, reason).await {
+        Ok(view) => {
+            if json {
+                exit::finish_output(output::emit_approval_watch(&view, true, false))
+            } else {
+                println!(
+                    "{} approval request {} (status: {}).",
+                    if approve { "Approved" } else { "Denied" },
+                    request_id,
+                    view.state.label()
+                );
+                ExitCode::Ok
+            }
+        }
+        Err(err) => exit::report(&err),
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct WatchTiming {

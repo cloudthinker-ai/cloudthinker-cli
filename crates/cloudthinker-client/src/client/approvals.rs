@@ -282,6 +282,36 @@ impl CtClient {
             .await?;
         Ok(ApprovalView::from(request))
     }
+
+    pub async fn decide_approval(
+        &self,
+        request_id: Uuid,
+        approve: bool,
+        reason: Option<&str>,
+    ) -> CtResult<ApprovalView> {
+        #[derive(Serialize)]
+        struct DecisionBody<'a> {
+            decision: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reason: Option<&'a str>,
+        }
+        let trimmed_reason = reason.map(str::trim).filter(|s| !s.is_empty());
+        let body = serde_json::to_vec(&DecisionBody {
+            decision: if approve { "approve" } else { "deny" },
+            reason: trimmed_reason,
+        })
+        .map_err(|error| CtError::Usage(error.to_string()))?;
+        let request: PublicApprovalRequest = self
+            .public_json(
+                Method::Post,
+                &format!("{APPROVALS_PATH}/{request_id}/decision"),
+                &[],
+                Some(&body),
+                None,
+            )
+            .await?;
+        Ok(ApprovalView::from(request))
+    }
 }
 
 #[cfg(test)]

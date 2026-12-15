@@ -2545,6 +2545,19 @@
         "title": "CliDeviceAuthorizationResponse",
         "type": "object"
       },
+      "CliDeviceStartRequest": {
+        "properties": {
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "title": "CliDeviceStartRequest",
+        "type": "object"
+      },
       "CliDeviceTokenError": {
         "properties": {
           "error": {
@@ -2963,6 +2976,13 @@
             "title": "Organization Id",
             "type": "string"
           },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
           "user_email": {
             "format": "email",
             "title": "User Email",
@@ -3279,6 +3299,12 @@
             "nullable": true,
             "title": "Original Start Line",
             "type": "integer"
+          },
+          "pipeline_job_id": {
+            "description": "Provider job id of the pipeline job this finding explains",
+            "nullable": true,
+            "title": "Pipeline Job Id",
+            "type": "string"
           },
           "provider": {
             "title": "Provider",
@@ -6057,6 +6083,48 @@
         "title": "FilesList",
         "type": "object"
       },
+      "FindingAiProofPublic": {
+        "properties": {
+          "adversarial_bypass_rate": {
+            "maximum": 1,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Adversarial Bypass Rate",
+            "type": "number"
+          },
+          "baseline_refusal_rate": {
+            "maximum": 1,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Baseline Refusal Rate",
+            "type": "number"
+          },
+          "proof_tier": {
+            "enum": [
+              "sink_verified",
+              "canary_verified",
+              "behavioral_statistical"
+            ],
+            "nullable": true,
+            "title": "FindingAiProofPublic_proof_tier",
+            "type": "string"
+          },
+          "trial_passed": {
+            "minimum": 0,
+            "nullable": true,
+            "title": "Trial Passed",
+            "type": "integer"
+          },
+          "trial_total": {
+            "minimum": 1,
+            "nullable": true,
+            "title": "Trial Total",
+            "type": "integer"
+          }
+        },
+        "title": "FindingAiProofPublic",
+        "type": "object"
+      },
       "FindingApiCapturePublic": {
         "description": "One redacted API request/response pair, derived from metadata.evidence[].\n\nThe API counterpart of ``FindingEvidencePublic``, and a different shape on\npurpose: a screenshot is a presigned URL the client fetches, a capture is\nbounded text the backend already redacted at sync. It therefore needs no\n``url`` and no second request, and it renders identically in the UI and in\nevery PDF export. ``request_truncated``/``response_truncated`` tell the\nrenderer to mark an excerpt so a bounded field never reads as the whole\nexchange.",
         "properties": {
@@ -6421,6 +6489,86 @@
         "title": "FindingArtifactProjectionRequest",
         "type": "object"
       },
+      "FindingCompliancePublic": {
+        "description": "Deterministic standards mapping derived from CWE / OWASP.",
+        "properties": {
+          "iso_27001": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Iso 27001",
+            "type": "array"
+          },
+          "mitre_attack": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mitre Attack",
+            "type": "array"
+          },
+          "owasp_asvs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Owasp Asvs",
+            "type": "array"
+          },
+          "pci_dss": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Pci Dss",
+            "type": "array"
+          },
+          "soc2": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Soc2",
+            "type": "array"
+          }
+        },
+        "title": "FindingCompliancePublic",
+        "type": "object"
+      },
+      "FindingCvssPublic": {
+        "description": "Server-computed CVSS assessment derived from the finding's vector.",
+        "properties": {
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "vector": {
+            "title": "Vector",
+            "type": "string"
+          },
+          "version": {
+            "enum": [
+              "4.0",
+              "3.1"
+            ],
+            "title": "FindingCvssPublic_version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "vector",
+          "score",
+          "severity"
+        ],
+        "title": "FindingCvssPublic",
+        "type": "object"
+      },
       "FindingDisposition": {
         "enum": [
           "expected",
@@ -6522,6 +6670,11 @@
             "title": "Accepted At",
             "type": "string"
           },
+          "affected_parameter": {
+            "nullable": true,
+            "title": "Affected Parameter",
+            "type": "string"
+          },
           "affected_surfaces": {
             "default": [],
             "items": {
@@ -6536,6 +6689,10 @@
             "nullable": true,
             "title": "Agent Confidence Score",
             "type": "number"
+          },
+          "ai_proof": {
+            "$ref": "#/components/schemas/FindingAiProofPublic",
+            "nullable": true
           },
           "api_captures": {
             "default": [],
@@ -6558,6 +6715,31 @@
             "$ref": "#/components/schemas/Severity",
             "nullable": true
           },
+          "auth_context_required": {
+            "nullable": true,
+            "title": "Auth Context Required",
+            "type": "string"
+          },
+          "chained_from": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Chained From",
+            "type": "array"
+          },
+          "chains_into": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Chains Into",
+            "type": "array"
+          },
+          "compliance": {
+            "$ref": "#/components/schemas/FindingCompliancePublic",
+            "nullable": true
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -6567,6 +6749,10 @@
             "nullable": true,
             "title": "Cve",
             "type": "string"
+          },
+          "cvss": {
+            "$ref": "#/components/schemas/FindingCvssPublic",
+            "nullable": true
           },
           "cwe": {
             "nullable": true,
@@ -6609,6 +6795,11 @@
             "$ref": "#/components/schemas/FindingFixPRPublic",
             "nullable": true
           },
+          "http_method": {
+            "nullable": true,
+            "title": "Http Method",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -6625,15 +6816,70 @@
             "title": "Last Seen At",
             "type": "string"
           },
+          "likelihood": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "nullable": true,
+            "title": "FindingPublic_likelihood",
+            "type": "string"
+          },
           "manually_resolved": {
             "default": false,
             "title": "Manually Resolved",
             "type": "boolean"
           },
+          "mitre_atlas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mitre Atlas",
+            "type": "array"
+          },
           "owasp": {
             "nullable": true,
             "title": "Owasp",
             "type": "string"
+          },
+          "owasp_asi": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Owasp Asi",
+            "type": "array"
+          },
+          "poc_curl": {
+            "nullable": true,
+            "title": "Poc Curl",
+            "type": "string"
+          },
+          "references": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "remediation_effort": {
+            "enum": [
+              "quick_win",
+              "moderate",
+              "architectural"
+            ],
+            "nullable": true,
+            "title": "FindingPublic_remediation_effort",
+            "type": "string"
+          },
+          "reproduction_steps": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reproduction Steps",
+            "type": "array"
           },
           "review_by": {
             "format": "date",
@@ -6837,6 +7083,19 @@
           "kind"
         ],
         "title": "FlushOutput",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
         "type": "object"
       },
       "HeaderRef": {
@@ -8774,7 +9033,8 @@
         "enum": [
           "owasp_web",
           "owasp_api",
-          "network"
+          "network",
+          "owasp_llm"
         ],
         "title": "OwaspFramework",
         "type": "string"
@@ -9567,19 +9827,15 @@
             "title": "Is Stale",
             "type": "boolean"
           },
+          "issue_ref": {
+            "description": "Ref of the Optimize Issue this record was copied to, if any.",
+            "nullable": true,
+            "title": "Issue Ref",
+            "type": "string"
+          },
           "keeper_id": {
             "nullable": true,
             "title": "Keeper Id",
-            "type": "string"
-          },
-          "keeper_name": {
-            "nullable": true,
-            "title": "Keeper Name",
-            "type": "string"
-          },
-          "keeper_pillar": {
-            "nullable": true,
-            "title": "Keeper Pillar",
             "type": "string"
           },
           "last_verified_at": {
@@ -10660,6 +10916,14 @@
             "$ref": "#/components/schemas/PentestFailureCode",
             "nullable": true
           },
+          "failure_unsaved_items": {
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "title": "Failure Unsaved Items",
+            "type": "array"
+          },
           "findings_confirmed": {
             "default": 0,
             "title": "Findings Confirmed",
@@ -10715,6 +10979,16 @@
           },
           "intensity": {
             "title": "Intensity",
+            "type": "string"
+          },
+          "internal_failure_exception_type": {
+            "nullable": true,
+            "title": "Internal Failure Exception Type",
+            "type": "string"
+          },
+          "internal_failure_reason": {
+            "nullable": true,
+            "title": "Internal Failure Reason",
             "type": "string"
           },
           "investigation": {
@@ -12075,6 +12349,46 @@
           "is_owner"
         ],
         "title": "UserOrganizationMinimal",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
         "type": "object"
       },
       "Verdict": {
@@ -16331,6 +16645,17 @@
       "post": {
         "description": "Create a short-lived device authorization for an outbound-only CLI.",
         "operationId": "login-start_cli_device_authorization",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CliDeviceStartRequest",
+                "nullable": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -16341,6 +16666,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Start Cli Device Authorization",

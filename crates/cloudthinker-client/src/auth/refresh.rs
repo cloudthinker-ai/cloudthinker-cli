@@ -96,6 +96,59 @@ impl RefreshCoordinator {
         Ok(rotated)
     }
 
+    pub async fn switch_workspace(
+        &self,
+        target_workspace_id: uuid::Uuid,
+        target_workspace_name: &str,
+    ) -> CtResult<StoredToken> {
+        let _guard = self.lock.lock().await;
+        let store_lock = acquire_credential_lock(self.store.clone()).await?;
+
+        let login = login_command(&self.base_url);
+        let current = self
+            .store
+            .load_locked(&store_lock)?
+            .ok_or_else(|| CtError::Auth(format!("no stored credentials; run `{login}`")))?;
+
+        if !self.store.refresh_enabled() {
+            return Err(CtError::Auth(format!(
+                "credential is read-only; run `{login}`"
+            )));
+        }
+
+        let refresh_token = current.refresh_token.clone().ok_or_else(|| {
+            CtError::Auth(format!(
+                "current login cannot switch workspaces without a refresh token; run `{login}`"
+            ))
+        })?;
+
+        let body = cloudthinker_api::types::RefreshTokenRequest {
+            refresh_token: Some(refresh_token),
+            workspace_id: Some(target_workspace_id),
+        };
+        let api = cloudthinker_api::Client::new_with_client(&self.base_url, self.http.clone());
+        let token = match api.login_refresh_token(&body).await {
+            Ok(response) => response.into_inner(),
+            Err(error) => {
+                return Err(match crate::error::to_ct_error_at(error, &self.base_url).await {
+                    CtError::Api {
+                        status: 400 | 401 | 403,
+                        ..
+                    } => CtError::Auth(format!(
+                        "could not switch to workspace '{target_workspace_name}' without a fresh login; run `{login}`"
+                    )),
+                    other => other,
+                });
+            }
+        };
+
+        let mut switched = StoredToken::from_token(&token);
+        switched.workspace_id = Some(target_workspace_id);
+        switched.workspace_name = Some(target_workspace_name.to_string());
+        self.store.save_locked(&store_lock, &switched)?;
+        Ok(switched)
+    }
+
     /// The skew window used for proactive refresh, as a `chrono::Duration`.
     pub fn proactive_skew() -> ChronoDuration {
         ChronoDuration::seconds(PROACTIVE_REFRESH_SKEW_SECS)

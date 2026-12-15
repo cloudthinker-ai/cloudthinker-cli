@@ -26,6 +26,8 @@ const AGENT_BIN_ENV_VAR: &str = "CLOUDTHINKER_AGENT_BIN";
 const BIN_ENV_VAR: &str = "CLOUDTHINKER_BIN";
 
 const GC_MARKERS_ENV_VAR: &str = "BUN_JSC_numberOfGCMarkers";
+const MAX_LOCAL_REVIEW_STDOUT_BYTES: usize = crate::engine::local_review::MAX_ANSWER_BYTES;
+const MAX_LOCAL_REVIEW_STDERR_BYTES: usize = 64 * 1024;
 const AGENT_HELP: &str = include_str!("../agent_help.txt");
 
 pub async fn run(base_url: &str, workspace: Option<&str>, args: Vec<OsString>) -> ExitCode {
@@ -150,6 +152,69 @@ pub(super) async fn prepare_local_review(
     })
 }
 
+#[cfg(unix)]
+struct ProcessGroupGuard(Option<rustix::process::Pid>);
+
+#[cfg(unix)]
+impl ProcessGroupGuard {
+    fn from_child(child: &tokio::process::Child) -> Self {
+        let pid = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw);
+        Self(pid)
+    }
+
+    fn kill(&self) {
+        if let Some(pid) = self.0 {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+#[cfg(not(unix))]
+struct ProcessGroupGuard;
+
+#[cfg(not(unix))]
+impl ProcessGroupGuard {
+    fn from_child(_child: &tokio::process::Child) -> Self {
+        Self
+    }
+
+    fn kill(&self) {}
+
+    fn disarm(&mut self) {}
+}
+
+async fn read_bounded<R>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+
+    let mut kept = Vec::new();
+    let mut limited = (&mut reader).take((limit as u64).saturating_add(1));
+    limited.read_to_end(&mut kept).await?;
+    let truncated = kept.len() > limit;
+    if truncated {
+        kept.truncate(limit);
+        let mut sink = tokio::io::sink();
+        let _ = tokio::io::copy(&mut reader, &mut sink).await;
+    }
+    Ok((kept, truncated))
+}
+
 pub(super) async fn run_local_review(
     agent: &LocalReviewAgent,
     base_url: &str,
@@ -157,6 +222,12 @@ pub(super) async fn run_local_review(
     prompt: &str,
     timeout: std::time::Duration,
 ) -> Result<String, ExitCode> {
+    if timeout.is_zero() {
+        output::eprintln_error(
+            "timed out waiting for the local CloudThinker Agent; rerun the review with a longer --timeout",
+        );
+        return Err(ExitCode::Timeout);
+    }
     let binary = &agent.binary;
     let session_dir = tempfile::tempdir().map_err(|error| {
         output::eprintln_error(&format!(
@@ -187,6 +258,11 @@ pub(super) async fn run_local_review(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    if std::env::var_os(GC_MARKERS_ENV_VAR).is_none() {
+        command.env(GC_MARKERS_ENV_VAR, "1");
+    }
     if !env_token_is_set() {
         command.env(WORKSPACE_ENV_VAR, agent.workspace_id.to_string());
     }
@@ -200,43 +276,81 @@ pub(super) async fn run_local_review(
         ));
         ExitCode::JobFailed
     })?;
+    let mut group = ProcessGroupGuard::from_child(&child);
     let mut stdin = child.stdin.take().ok_or_else(|| {
         output::eprintln_error("could not send the review to the local CloudThinker Agent");
+        ExitCode::JobFailed
+    })?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        output::eprintln_error("could not read stdout from the local CloudThinker Agent");
+        ExitCode::JobFailed
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| {
+        output::eprintln_error("could not read stderr from the local CloudThinker Agent");
         ExitCode::JobFailed
     })?;
     let feed = async move {
         use tokio::io::AsyncWriteExt;
         let _ = stdin.write_all(prompt.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+        drop(stdin);
     };
     let result = tokio::time::timeout(timeout, async {
-        let ((), output) = tokio::join!(feed, child.wait_with_output());
-        output
+        tokio::join!(
+            feed,
+            read_bounded(stdout, MAX_LOCAL_REVIEW_STDOUT_BYTES),
+            read_bounded(stderr, MAX_LOCAL_REVIEW_STDERR_BYTES),
+            child.wait(),
+        )
     })
     .await;
-    let output = match result {
-        Ok(Ok(output)) if output.status.success() => output,
-        Ok(Ok(output)) => {
-            let detail = String::from_utf8_lossy(&output.stderr);
-            output::eprintln_error(&format!(
-                "local CloudThinker Agent failed: {}",
-                detail.trim()
-            ));
-            return Err(ExitCode::JobFailed);
-        }
-        Ok(Err(error)) => {
-            output::eprintln_error(&format!(
-                "could not wait for local CloudThinker Agent: {error}"
-            ));
-            return Err(ExitCode::JobFailed);
+    let (stdout_bytes, stdout_truncated) = match result {
+        Ok(((), stdout_res, stderr_res, status_res)) => {
+            group.disarm();
+            let status = status_res.map_err(|error| {
+                output::eprintln_error(&format!(
+                    "could not wait for local CloudThinker Agent: {error}"
+                ));
+                ExitCode::JobFailed
+            })?;
+            let (stderr_bytes, stderr_truncated) = stderr_res.map_err(|error| {
+                output::eprintln_error(&format!(
+                    "could not read stderr from local CloudThinker Agent: {error}"
+                ));
+                ExitCode::JobFailed
+            })?;
+            if !status.success() {
+                let detail = String::from_utf8_lossy(&stderr_bytes);
+                let suffix = if stderr_truncated { " (truncated)" } else { "" };
+                output::eprintln_error(&format!(
+                    "local CloudThinker Agent failed: {}{suffix}",
+                    detail.trim()
+                ));
+                return Err(ExitCode::JobFailed);
+            }
+            stdout_res.map_err(|error| {
+                output::eprintln_error(&format!(
+                    "could not read stdout from local CloudThinker Agent: {error}"
+                ));
+                ExitCode::JobFailed
+            })?
         }
         Err(_) => {
+            group.kill();
+            let _ = child.kill().await;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await;
+            group.disarm();
             output::eprintln_error(
                 "timed out waiting for the local CloudThinker Agent; rerun the review to try again",
             );
             return Err(ExitCode::Timeout);
         }
     };
-    String::from_utf8(output.stdout).map_err(|error| {
+    if stdout_truncated {
+        output::eprintln_error("CloudThinker review response exceeds the 64 KiB limit");
+        return Err(ExitCode::JobFailed);
+    }
+    String::from_utf8(stdout_bytes).map_err(|error| {
         output::eprintln_error(&format!(
             "local CloudThinker Agent returned non-UTF-8 output: {error}"
         ));
@@ -359,5 +473,148 @@ mod tests {
         assert!(!asks_for_help(&["--tui-mode".into(), "fullscreen".into()]));
         assert!(!asks_for_help(&[]));
         assert!(!asks_for_help(&["-p".into(), "--".into(), "--help".into()]));
+    }
+
+    #[tokio::test]
+    async fn read_bounded_caps_output_and_drains_reader() {
+        use tokio::io::AsyncWriteExt;
+
+        let (mut writer, reader) = tokio::io::duplex(256);
+        let payload = vec![b'x'; 2048];
+        let writer_task = tokio::spawn(async move {
+            writer.write_all(&payload).await.expect("write all");
+            writer.shutdown().await.expect("shutdown");
+        });
+        let (kept, truncated) = read_bounded(reader, 128).await.expect("bounded read");
+        writer_task.await.expect("writer finished");
+        assert!(truncated);
+        assert_eq!(kept.len(), 128);
+
+        let (mut writer, reader) = tokio::io::duplex(256);
+        writer.write_all(&[b'a'; 128]).await.expect("exact write");
+        writer.shutdown().await.expect("shutdown");
+        drop(writer);
+        let (kept, truncated) = read_bounded(reader, 128).await.expect("exact read");
+        assert!(!truncated);
+        assert_eq!(kept.len(), 128);
+    }
+
+    #[tokio::test]
+    async fn run_local_review_with_zero_timeout_returns_timeout_without_spawning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agent = LocalReviewAgent {
+            binary: dir.path().join("does-not-exist"),
+            workspace_id: uuid::Uuid::new_v4(),
+        };
+        let result = run_local_review(
+            &agent,
+            "https://app.cloudthinker.io",
+            dir.path(),
+            "prompt",
+            std::time::Duration::ZERO,
+        )
+        .await;
+        assert_eq!(result, Err(ExitCode::Timeout));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_local_review_sets_gc_markers_and_rejects_oversized_stdout() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker_script = dir.path().join("marker-agent");
+        std::fs::write(
+            &marker_script,
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s' \"$BUN_JSC_numberOfGCMarkers\"\n",
+        )
+        .expect("write marker script");
+        std::fs::set_permissions(&marker_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let agent = LocalReviewAgent {
+            binary: marker_script,
+            workspace_id: uuid::Uuid::new_v4(),
+        };
+        let output = run_local_review(
+            &agent,
+            "https://app.cloudthinker.io",
+            dir.path(),
+            "prompt",
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .expect("agent output");
+        let expected = std::env::var(GC_MARKERS_ENV_VAR).unwrap_or_else(|_| "1".to_string());
+        assert_eq!(output, expected);
+
+        let huge_script = dir.path().join("huge-agent");
+        let oversize = MAX_LOCAL_REVIEW_STDOUT_BYTES + 2048;
+        std::fs::write(
+            &huge_script,
+            format!("#!/bin/sh\ncat >/dev/null\nhead -c {oversize} /dev/zero | tr '\\0' 'a'\n"),
+        )
+        .expect("write huge script");
+        std::fs::set_permissions(&huge_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let huge_agent = LocalReviewAgent {
+            binary: huge_script,
+            workspace_id: uuid::Uuid::new_v4(),
+        };
+        let result = run_local_review(
+            &huge_agent,
+            "https://app.cloudthinker.io",
+            dir.path(),
+            "prompt",
+            std::time::Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(result, Err(ExitCode::JobFailed));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_local_review_timeout_kills_process_group_descendants() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("grandchild.pid");
+        let script = dir.path().join("slow-agent");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+                pid_file.display()
+            ),
+        )
+        .expect("write slow script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let agent = LocalReviewAgent {
+            binary: script,
+            workspace_id: uuid::Uuid::new_v4(),
+        };
+        let result = run_local_review(
+            &agent,
+            "https://app.cloudthinker.io",
+            dir.path(),
+            "prompt",
+            std::time::Duration::from_millis(300),
+        )
+        .await;
+        assert_eq!(result, Err(ExitCode::Timeout));
+        let raw_pid = std::fs::read_to_string(&pid_file)
+            .expect("pid file")
+            .trim()
+            .parse::<i32>()
+            .expect("valid pid");
+        let grandchild = rustix::process::Pid::from_raw(raw_pid).expect("pid");
+        let mut dead = false;
+        for _ in 0..20 {
+            if rustix::process::test_kill_process(grandchild).is_err() {
+                dead = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(dead, "grandchild process {raw_pid} should be terminated");
     }
 }

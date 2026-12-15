@@ -4,16 +4,19 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::Semaphore;
 
 const MAX_HEAD: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const TUNNEL_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_CONNECTIONS: usize = 512;
 const RELOAD_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -270,14 +273,25 @@ impl Allowlist {
 struct Shared {
     config: ProxyConfig,
     allowlist: Allowlist,
+    idle_timeout: Duration,
 }
 
 pub async fn serve(listener: TcpListener, config: ProxyConfig) -> io::Result<()> {
+    serve_with_limits(listener, config, MAX_CONNECTIONS, TUNNEL_IDLE_TIMEOUT).await
+}
+
+async fn serve_with_limits(
+    listener: TcpListener,
+    config: ProxyConfig,
+    max_connections: usize,
+    idle_timeout: Duration,
+) -> io::Result<()> {
     let shared = Arc::new(Shared {
         allowlist: Allowlist::new(config.allowlist_file.clone()),
         config,
+        idle_timeout,
     });
-    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let permits = Arc::new(Semaphore::new(max_connections));
     loop {
         let permit = permits
             .clone()
@@ -379,8 +393,17 @@ async fn respond<W: AsyncWrite + Unpin>(
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}\n",
         body.len() + 1
     );
-    stream.write_all(response.as_bytes()).await?;
-    stream.shutdown().await
+    let write = async {
+        stream.write_all(response.as_bytes()).await?;
+        stream.shutdown().await
+    };
+    match tokio::time::timeout(HEAD_TIMEOUT, write).await {
+        Ok(result) => result,
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "egress proxy timed out writing response",
+        )),
+    }
 }
 
 struct Head {
@@ -445,7 +468,115 @@ fn split_authority(authority: &str, default_port: Option<u16>) -> Option<(String
     }
 }
 
-async fn handle(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
+fn enable_keepalive(stream: TcpStream) -> io::Result<TcpStream> {
+    let std_stream = stream.into_std()?;
+    if let Ok(cloned) = std_stream.try_clone() {
+        let _ = TcpSocket::from_std_stream(cloned).set_keepalive(true);
+    }
+    TcpStream::from_std(std_stream)
+}
+
+struct ActivityTracker {
+    base: tokio::time::Instant,
+    last_active_us: AtomicU64,
+}
+
+impl ActivityTracker {
+    fn new() -> Self {
+        Self {
+            base: tokio::time::Instant::now(),
+            last_active_us: AtomicU64::new(0),
+        }
+    }
+
+    fn touch(&self) {
+        let elapsed_us = u64::try_from(self.base.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.last_active_us.store(elapsed_us, Ordering::Relaxed);
+    }
+
+    async fn wait_idle(&self, idle_timeout: Duration) {
+        loop {
+            let last_us = self.last_active_us.load(Ordering::Relaxed);
+            let deadline = self.base + Duration::from_micros(last_us) + idle_timeout;
+            if tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep_until(deadline).await;
+        }
+    }
+}
+
+struct TrackedStream<'a, S> {
+    inner: &'a mut S,
+    tracker: &'a ActivityTracker,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for TrackedStream<'_, S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let result = Pin::new(&mut *self.inner).poll_read(cx, buf);
+        if matches!(result, Poll::Ready(Ok(()))) && buf.filled().len() > before {
+            self.tracker.touch();
+        }
+        result
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for TrackedStream<'_, S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut *self.inner).poll_write(cx, buf);
+        if matches!(result, Poll::Ready(Ok(n)) if n > 0) {
+            self.tracker.touch();
+        }
+        result
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.inner).poll_shutdown(cx)
+    }
+}
+
+async fn copy_with_idle_timeout<A, B>(
+    a: &mut A,
+    b: &mut B,
+    idle_timeout: Duration,
+) -> io::Result<(u64, u64)>
+where
+    A: AsyncRead + AsyncWrite + Unpin,
+    B: AsyncRead + AsyncWrite + Unpin,
+{
+    let tracker = ActivityTracker::new();
+    let mut tracked_a = TrackedStream {
+        inner: a,
+        tracker: &tracker,
+    };
+    let mut tracked_b = TrackedStream {
+        inner: b,
+        tracker: &tracker,
+    };
+    tokio::select! {
+        result = tokio::io::copy_bidirectional(&mut tracked_a, &mut tracked_b) => result,
+        () = tracker.wait_idle(idle_timeout) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "egress proxy tunnel timed out while idle",
+        )),
+    }
+}
+
+async fn handle(client: TcpStream, shared: &Shared) -> io::Result<()> {
+    let mut client = enable_keepalive(client)?;
     let head = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut client)).await {
         Ok(Ok(Some(head))) => head,
         Ok(Ok(None)) => return respond(&mut client, "400 Bad Request", "Bad request.").await,
@@ -496,18 +627,30 @@ async fn handle(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         )
         .await;
     };
-    if connect {
-        client
-            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            .await?;
-        if !head.rest.is_empty() {
+    let preface = async {
+        if connect {
+            client
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await?;
+            if !head.rest.is_empty() {
+                upstream.write_all(&head.rest).await?;
+            }
+        } else {
+            upstream.write_all(&rewrite_request(&head, &path)).await?;
             upstream.write_all(&head.rest).await?;
         }
-    } else {
-        upstream.write_all(&rewrite_request(&head, &path)).await?;
-        upstream.write_all(&head.rest).await?;
+        io::Result::Ok(())
+    };
+    match tokio::time::timeout(HEAD_TIMEOUT, preface).await {
+        Ok(result) => result?,
+        Err(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "egress proxy timed out forwarding request preface",
+            ));
+        }
     }
-    tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
+    copy_with_idle_timeout(&mut client, &mut upstream, shared.idle_timeout).await?;
     Ok(())
 }
 
@@ -593,9 +736,15 @@ async fn check(
 
 async fn connect_any(addrs: &[SocketAddr]) -> Option<TcpStream> {
     for addr in addrs {
-        if let Ok(Ok(stream)) =
-            tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await
-        {
+        let socket = match addr {
+            SocketAddr::V4(_) => TcpSocket::new_v4(),
+            SocketAddr::V6(_) => TcpSocket::new_v6(),
+        };
+        let Ok(socket) = socket else {
+            continue;
+        };
+        let _ = socket.set_keepalive(true);
+        if let Ok(Ok(stream)) = tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(*addr)).await {
             return Some(stream);
         }
     }

@@ -7,7 +7,6 @@ use super::CtClient;
 use crate::error::{CtError, CtResult};
 
 const CONNECT_PREFIX_MAX_LEN: usize = 64;
-const CONNECTORS_PAGE: &str = "/connectors";
 const CONNECTORS_TAB: &str = "builtin-connections";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -528,14 +527,12 @@ impl CtClient {
 
     pub fn connect_url(&self, prefix: &str, workspace_id: Uuid) -> CtResult<String> {
         validate_connect_prefix(prefix)?;
-        let mut url = url::Url::parse(self.base_url())
-            .and_then(|base| base.join(CONNECTORS_PAGE))
-            .map_err(|error| CtError::Usage(format!("invalid CloudThinker URL: {error}")))?;
-        url.query_pairs_mut()
-            .append_pair("tab", CONNECTORS_TAB)
-            .append_pair("install", prefix)
-            .append_pair("wsId", &workspace_id.to_string());
-        Ok(url.into())
+        super::web_url::build_web_url(
+            self.base_url(),
+            super::web_url::WebPage::Connections,
+            Some(workspace_id),
+            &[("tab", CONNECTORS_TAB), ("install", prefix)],
+        )
     }
 }
 
