@@ -1,3 +1,7 @@
+## [0.13.12]
+
+- `cloudthinker --skill cloud` now instructs agents to run `aws sts assume-role` and follow-up AWS calls in the same `cloud exec` command so assumed-role credentials stay valid.
+
 ## [0.13.11]
 
 - Manage Personal and Shared Vault keys from the terminal with `cloudthinker vault ls`, `set`, `import <file>`, and `delete`.

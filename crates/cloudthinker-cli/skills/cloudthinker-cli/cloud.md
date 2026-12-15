@@ -22,7 +22,7 @@ cloudthinker cloud load-skill --session "$CT_SESSION" --connection "$CT_PREFIX" 
 
 Repeat `--name` only for guides you need under that prefix. Read `content` and its tool policy. For an MCP with no authored guide, omit `--name`; `roster_only=true` returns the real roster so you can choose an enabled tool. A loaded skill grants no permission to perform additional work.
 
-- `execution_method=cli`: follow the guide's existing provider scripts and bounded commands. For an AWS inventory request, load the advertised AWS guide, run its discovery script, then the documented inventory command in read mode. Provider credentials remain in cloud.
+- `execution_method=cli`: follow the guide's existing provider scripts and bounded commands. For an AWS inventory request, load the advertised AWS guide, run its discovery script, then the documented inventory command in read mode. Provider credentials remain in cloud. Assumed-role credentials (`aws sts assume-role`) only work inside the command that created them; run `assume-role` and the follow-up AWS calls in the same `cloud exec` command.
 - `execution_method=sdk`: read the roster, select exact enabled tool names, then search for their current schemas by exact name (`prefix.tool`). Plain words instead rank matching tools when you do not know the name:
 
 ```sh
