@@ -159,65 +159,59 @@ pub fn print_submitted(run: &SubmittedRun) -> Result<(), String> {
 
 /// Human table for `chat ls`. An empty result produces empty stdout.
 pub fn print_run_list(runs: &[RunListItem]) -> Result<(), String> {
-    if runs.is_empty() {
-        progress("No headless runs yet. Start one with: cloudthinker chat -p '<prompt>'");
-        return Ok(());
-    }
-
-    let mut out = std::io::stdout().lock();
-    write_line(
-        &mut out,
-        "RUN ID\tCONVERSATION ID\tSTATUS\tPROMPT\tCREATED AT\tWEB URL",
-    )?;
-    for run in runs {
-        let conversation_id = run
-            .conversation_id
-            .map_or_else(|| "-".to_string(), |id| id.to_string());
-        let preview = run
-            .prompt_preview
-            .as_deref()
-            .map_or_else(|| "-".to_string(), terminal_text);
-        let web_url = run
-            .web_url
-            .as_deref()
-            .map_or_else(|| "-".to_string(), terminal_text);
-        write_line(
-            &mut out,
-            &format!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
-                run.run_id,
-                conversation_id,
-                status_label(run.status),
-                preview,
-                run.created_at.to_rfc3339(),
-                web_url
-            ),
-        )?;
-    }
-    Ok(())
+    let spec = crate::engine::render::TableSpec {
+        name: "runs",
+        columns: &["RUN ID", "CONVERSATION ID", "STATUS", "PROMPT", "CREATED AT", "WEB URL"],
+        rows: runs
+            .iter()
+            .map(|run| {
+                let conversation_id = run
+                    .conversation_id
+                    .map_or_else(|| "-".to_string(), |id| id.to_string());
+                let preview = run
+                    .prompt_preview
+                    .as_deref()
+                    .map_or_else(|| "-".to_string(), terminal_text);
+                let web_url = run
+                    .web_url
+                    .as_deref()
+                    .map_or_else(|| "-".to_string(), terminal_text);
+                vec![
+                    run.run_id.to_string(),
+                    conversation_id,
+                    status_label(run.status).into(),
+                    preview,
+                    run.created_at.to_rfc3339(),
+                    web_url,
+                ]
+            })
+            .collect(),
+        total: None,
+        empty_hint: "No headless runs yet. Start one with: cloudthinker chat -p '<prompt>'",
+    };
+    crate::engine::render::render_list(&spec, &runs, false)
 }
 
 pub fn print_incident_list(incidents: &[IncidentView]) -> Result<(), String> {
-    if incidents.is_empty() {
-        progress("No incidents match.");
-        return Ok(());
-    }
-    let mut out = std::io::stdout().lock();
-    write_line(&mut out, "INCIDENT ID\tSEVERITY\tSTATUS\tCREATED AT\tTITLE")?;
-    for incident in incidents {
-        write_line(
-            &mut out,
-            &format!(
-                "{}\t{}\t{}\t{}\t{}",
-                incident.id,
-                terminal_text(&incident.severity),
-                incident.status.label(),
-                incident.created_at.to_rfc3339(),
-                terminal_text(&incident.title)
-            ),
-        )?;
-    }
-    Ok(())
+    let spec = crate::engine::render::TableSpec {
+        name: "incidents",
+        columns: &["INCIDENT ID", "SEVERITY", "STATUS", "CREATED AT", "TITLE"],
+        rows: incidents
+            .iter()
+            .map(|incident| {
+                vec![
+                    incident.id.to_string(),
+                    terminal_text(&incident.severity),
+                    incident.status.label().into(),
+                    incident.created_at.to_rfc3339(),
+                    terminal_text(&incident.title),
+                ]
+            })
+            .collect(),
+        total: None,
+        empty_hint: "No incidents match.",
+    };
+    crate::engine::render::render_list(&spec, &incidents, false)
 }
 
 pub fn print_incident_status(incident: &IncidentView) -> Result<(), String> {
@@ -243,38 +237,42 @@ pub fn print_incident_status(incident: &IncidentView) -> Result<(), String> {
 }
 
 pub fn print_recommendation_list(recommendations: &[RecommendationView]) -> Result<(), String> {
-    if recommendations.is_empty() {
-        progress("No recommendations match.");
-        return Ok(());
-    }
-    let mut out = std::io::stdout().lock();
-    write_line(
-        &mut out,
-        "RECOMMENDATION ID\tSTATUS\tSAVINGS/MONTH\tEFFORT\tRISK\tRESOURCE\tTITLE",
-    )?;
-    for recommendation in recommendations {
-        let savings = recommendation
-            .potential_savings
-            .map_or_else(|| "-".to_string(), |amount| format!("${amount:.2}"));
-        let resource = recommendation
-            .resource_name
-            .as_deref()
-            .map_or_else(|| "-".to_string(), terminal_text);
-        write_line(
-            &mut out,
-            &format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                recommendation.id,
-                recommendation.status.label(),
-                savings,
-                terminal_text(&recommendation.effort),
-                terminal_text(&recommendation.risk),
-                resource,
-                terminal_text(&recommendation.title)
-            ),
-        )?;
-    }
-    Ok(())
+    let spec = crate::engine::render::TableSpec {
+        name: "recommendations",
+        columns: &[
+            "RECOMMENDATION ID",
+            "STATUS",
+            "SAVINGS/MONTH",
+            "EFFORT",
+            "RISK",
+            "RESOURCE",
+            "TITLE",
+        ],
+        rows: recommendations
+            .iter()
+            .map(|recommendation| {
+                let savings = recommendation
+                    .potential_savings
+                    .map_or_else(|| "-".to_string(), |amount| format!("${amount:.2}"));
+                let resource = recommendation
+                    .resource_name
+                    .as_deref()
+                    .map_or_else(|| "-".to_string(), terminal_text);
+                vec![
+                    recommendation.id.to_string(),
+                    recommendation.status.label().into(),
+                    savings,
+                    terminal_text(&recommendation.effort),
+                    terminal_text(&recommendation.risk),
+                    resource,
+                    terminal_text(&recommendation.title),
+                ]
+            })
+            .collect(),
+        total: None,
+        empty_hint: "No recommendations match.",
+    };
+    crate::engine::render::render_list(&spec, &recommendations, false)
 }
 
 /// Stable machine-readable continuation hint for every terminal run.

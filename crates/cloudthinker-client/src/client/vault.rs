@@ -235,23 +235,25 @@ impl CtClient {
         search: Option<&str>,
     ) -> CtResult<VaultKeyList> {
         let workspace_id = self.whoami().await?.workspace_id;
-        let mut keys: Vec<VaultKeyView> = Vec::new();
         let needle = search.map(str::to_lowercase);
-
-        if matches!(scope, VaultListScope::All | VaultListScope::Personal) {
+        let personal_fut = async {
+            if !matches!(scope, VaultListScope::All | VaultListScope::Personal) {
+                return Ok(Vec::new());
+            }
             let path = format!("/api/v1/workspaces/{workspace_id}/credentials/personal");
             let (_, body) = self
                 .vault_request(reqwest::Method::GET, &path, &[], None)
                 .await?;
             let parsed: PersonalListWire = serde_json::from_str(&body)
                 .map_err(|e| CtError::Protocol(format!("invalid Personal Vault response: {e}")))?;
+            let mut rows = Vec::new();
             for row in parsed.data {
                 if let Some(ref q) = needle
                     && !row.key.to_lowercase().contains(q)
                 {
                     continue;
                 }
-                keys.push(VaultKeyView {
+                rows.push(VaultKeyView {
                     id: row.id,
                     key: row.key,
                     scope: VaultScope::Personal,
@@ -261,9 +263,12 @@ impl CtClient {
                     updated_at: row.updated_at,
                 });
             }
-        }
-
-        if matches!(scope, VaultListScope::All | VaultListScope::Shared) {
+            Ok::<Vec<VaultKeyView>, CtError>(rows)
+        };
+        let shared_fut = async {
+            if !matches!(scope, VaultListScope::All | VaultListScope::Shared) {
+                return Ok(Vec::new());
+            }
             let path = format!("/api/v1/workspaces/{workspace_id}/credentials");
             let query: Vec<(&str, &str)> = search.map(|q| vec![("search", q)]).unwrap_or_default();
             let (_, body) = self
@@ -271,8 +276,9 @@ impl CtClient {
                 .await?;
             let parsed: SharedListWire = serde_json::from_str(&body)
                 .map_err(|e| CtError::Protocol(format!("invalid Shared Vault response: {e}")))?;
+            let mut rows = Vec::new();
             for row in parsed.data {
-                keys.push(VaultKeyView {
+                rows.push(VaultKeyView {
                     id: row.id,
                     key: row.key,
                     scope: VaultScope::Shared,
@@ -282,8 +288,10 @@ impl CtClient {
                     updated_at: row.updated_at,
                 });
             }
-        }
-
+            Ok::<Vec<VaultKeyView>, CtError>(rows)
+        };
+        let (mut keys, shared_keys) = tokio::try_join!(personal_fut, shared_fut)?;
+        keys.extend(shared_keys);
         Ok(VaultKeyList { workspace_id, keys })
     }
 

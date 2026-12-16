@@ -78,7 +78,17 @@ $env:HTTPS_PROXY = "http://user:password@proxy.company:8080"
 $env:SSL_CERT_FILE = "C:\path\to\company-ca.pem"
 ```
 
-On Windows, the installer also uses your system WinINET proxy with your Windows sign-in when `HTTPS_PROXY` is unset, and `cloudthinker` trusts certificates from the Windows Trusted Root store automatically. Run `cloudthinker doctor` to verify OS, proxy, DNS, TCP, TLS, and clock sync in one check.
+On Windows, the installer also uses your system WinINET proxy with your Windows sign-in when `HTTPS_PROXY` is unset, and `cloudthinker` trusts certificates from the Windows Trusted Root store automatically.
+
+Both `cloudthinker` and the agent trust your system's certificate store and read the standard proxy and CA variables:
+
+| Variable | Effect |
+| --- | --- |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Send requests through a proxy, except to the hosts `NO_PROXY` lists. |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | Trust the CA certificates in this file or folder as well as the system store. |
+| `NODE_EXTRA_CA_CERTS` | Adds CA certificates for the agent only. |
+
+The agent build downloads from GitHub on first run. On a host that cannot reach GitHub, set `CLOUDTHINKER_RELEASE_URL` (see [Environment](#environment)). Run `cloudthinker doctor` to verify OS, proxy, DNS, TCP, TLS, and clock sync in one check.
 
 In a terminal, the installer asks once whether to use `ct` as a shortcut for
 `cloudthinker`, before opening login. Press Enter to keep `cloudthinker`.
@@ -355,6 +365,27 @@ and adds a brief highlight on the session outline. `CLOUDTHINKER_CLI_MOTION=0`,
 Over SSH, Mosh, and `cloudthinker remote`, the CLI redraws less to save
 bandwidth: the intro draws every fourth frame, and spinners tick every 400 ms
 instead of 80 ms. `CLOUDTHINKER_CLI_MOTION=1` restores full motion.
+
+### MCP servers
+
+The agent connects to MCP servers that you list in an `mcp.json` file:
+
+- `~/.cloudthinker/agent/mcp.json` applies to every project.
+- `.cloudthinker/mcp.json` in a project applies there once you trust the project.
+
+```json
+{
+  "mcpServers": {
+    "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "GITHUB_TOKEN": "${GITHUB_TOKEN}" } },
+    "docs": { "url": "https://mcp.example.com/mcp" }
+  }
+}
+```
+
+A server runs as a local command (`command`, `args`, `env`, `cwd`) or answers
+at a streamable HTTP `url`; a plain `http://` URL must be on localhost. In the
+agent, `/mcp` shows each server's state and signs in, reconnects, enables, or
+disables it. You can also ask the agent to add a server for you.
 
 ## Paste a screenshot over SSH
 
@@ -718,6 +749,7 @@ cloudthinker resolve incidents update "$INCIDENT_ID" --set status=RESOLVED --eta
 | `CLOUDTHINKER_WORKSPACE` | Same as `--workspace`. |
 | `CLOUDTHINKER_CONFIG_DIR` | Folder for this CLI's credentials and worker state. Defaults to the platform's `cloudthinker` config folder. Set it per person when several people share one Unix account. `whoami` prints the credentials path when it is set. |
 | `CLOUDTHINKER_TOKEN` | Uses this bearer instead of stored credentials. Cannot be combined with `--workspace`. |
+| `CLOUDTHINKER_RELEASE_URL` | Downloads the agent build from this mirror instead of GitHub: an `https://` URL, a `file://` URL, or a folder laid out as `<mirror>/v<version>/<file>` with the release's file names and checksum files. |
 | `CLOUDTHINKER_CLI_NO_REPORTS` | `1` never sends a crash or issue report. `doctor --report --out` still saves one. |
 | `CLOUDTHINKER_NO_UPDATE_CHECK` | Turns off the start-up update offer and the update notice. `CLOUDTHINKER_CLI_DISABLE_UPDATE` does the same. |
 | `CLOUDTHINKER_CLI_MOTION` | `0` turns off the launch intro. `1` plays it on every launch and adds a brief session-outline highlight. Applies only in an interactive color terminal. Default: the intro plays once after each install or update, with reduced motion over SSH, Mosh, and `cloudthinker remote`. |
@@ -737,6 +769,16 @@ cloudthinker resolve incidents update "$INCIDENT_ID" --set status=RESOLVED --eta
 | 101 | The CLI hit a bug and stopped. It sent or saved a crash report; see "Report a problem". |
 
 Any command that needs a yes and has no terminal to ask exits 2 and names `--yes`.
+
+`cloudthinker agent -p` prints only the answer on stdout and exits with its own codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The agent answered. |
+| 1 | The model request failed or was stopped; the reason is on stderr. |
+| 2 | A flag or command the agent does not support; stderr names the one to use. |
+| 3 | Not logged in, and no terminal to log in from. Run `cloudthinker login`, or set `CLOUDTHINKER_TOKEN`. |
+| 129, 143 | The agent received SIGHUP or SIGTERM. |
 
 ## Build from source
 

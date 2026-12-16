@@ -239,6 +239,30 @@ struct Cli {
     #[arg(long, global = true)]
     verbose: bool,
 
+    #[arg(
+        long,
+        value_enum,
+        global = true,
+        value_name = "FORMAT",
+        help = "List output format: table (default on TTY), tsv (default when piped), csv, json, toon (token-efficient for agents), or id."
+    )]
+    format: Option<engine::render::OutputFormat>,
+
+    #[arg(
+        short = 'q',
+        long,
+        global = true,
+        help = "Print only primary IDs or keys, one per line with no header; ideal for xargs and pipes."
+    )]
+    quiet: bool,
+
+    #[arg(
+        long = "no-header",
+        global = true,
+        help = "Omit the column header row in table, tsv, and csv list outputs."
+    )]
+    no_header: bool,
+
     /// Agent screen for a bare `cloudthinker`: fullscreen (the default) or regular, which keeps the chat in terminal scrollback.
     #[arg(long, value_name = "MODE", value_parser = ["fullscreen", "regular"])]
     tui_mode: Option<String>,
@@ -279,21 +303,33 @@ enum Command {
     /// Review local changes or inspect a tracked review by its merge-request URL.
     Review(ReviewArgs),
     /// List incidents, or wait for one to be resolved; for on-call scripts and CI.
+    #[command(visible_alias = "incidents")]
     Incident(IncidentArgs),
     /// List the approval requests that wait for you, or follow one until a person decides.
+    #[command(visible_alias = "approval")]
     Approvals(ApprovalsArgs),
     /// List cost and efficiency recommendations with their monthly savings.
+    #[command(visible_aliases = ["recommendation", "rec"])]
     Recommendations(RecommendationsArgs),
     /// List your workspace's Connections, check their tests, retry or disconnect one, or open the page to add one.
+    #[command(visible_aliases = ["connection", "conn"])]
     Connections(ConnectionsArgs),
     #[command(about = "Discover workspace agents and custom agents available for chat selection.")]
     Agents(AgentsArgs),
-    #[command(about = "List the workspaces you can access in your current login's organization.")]
+    #[command(
+        about = "List the workspaces you can access in your current login's organization.",
+        visible_alias = "workspaces"
+    )]
     Workspace(WorkspaceArgs),
     #[command(about = "Export your workspace Policy, preview an import, or explicitly apply it.")]
     Policy(PolicyArgs),
     #[command(about = "List, set, import, or delete Personal and Shared Vault keys in your workspace.")]
     Vault(VaultArgs),
+    #[command(
+        about = "List, inspect, trigger, watch, pause, resume, or delete workspace Automations.",
+        visible_alias = "automations"
+    )]
+    Automation(AutomationArgs),
     #[command(about = "Open your active CloudThinker workspace or a specific page in your browser.")]
     Open(OpenArgs),
     /// Log in. Over SSH or without a display, it shows a short code instead of a browser.
@@ -456,7 +492,7 @@ struct LogoutArgs {
 #[derive(Debug, Args)]
 #[command(
     args_conflicts_with_subcommands = true,
-    after_help = "Examples:\n  cloudthinker chat -p 'Check production health'\n  kubectl logs deploy/api --tail 200 | cloudthinker chat -p 'Why does this crash?'\n  cloudthinker chat -p - < prompt.md\n  cloudthinker chat -p 'Now inspect the database' --continue <run-or-conversation-uuid>\n  cloudthinker chat -p 'Start an audit' --no-wait --json\n  cloudthinker chat status <run-uuid> --wait\n  cloudthinker chat ls --limit 10\n  cloudthinker chat search 'lifecycle policy'"
+    after_help = "Examples:\n  cloudthinker chat -p 'Check production health'\n  cloudthinker chat -p 'Explain this crash' -f error.log --stream\n  kubectl logs deploy/api --tail 200 | cloudthinker chat -p 'Why does this crash?'\n  cloudthinker chat -p - < prompt.md\n  cloudthinker chat -p 'Now inspect the database' --continue <run-or-conversation-uuid>\n  cloudthinker chat -p 'Start an audit' --no-wait --json\n  cloudthinker chat status <run-uuid> --wait\n  cloudthinker chat ls --limit 10\n  cloudthinker chat search 'lifecycle policy'"
 )]
 struct ChatArgs {
     #[command(subcommand)]
@@ -465,6 +501,14 @@ struct ChatArgs {
     /// Prompt to send to CloudThinker Agent in the cloud. `-` reads the prompt from stdin; other piped stdin is added to the prompt.
     #[arg(short = 'p', long = "prompt")]
     prompt: Option<String>,
+
+    #[arg(
+        short = 'f',
+        long = "file",
+        value_name = "PATH",
+        help = "Attach a local UTF-8 text file to the prompt. Repeat for multiple files."
+    )]
+    files: Vec<std::path::PathBuf>,
 
     /// Continue the conversation identified by a run or conversation UUID.
     #[arg(long = "continue", value_name = "UUID")]
@@ -480,6 +524,13 @@ struct ChatArgs {
     /// Return immediately after submission instead of polling the run.
     #[arg(long)]
     no_wait: bool,
+
+    #[arg(
+        long,
+        conflicts_with = "no_wait",
+        help = "Stream tool progress and answer text live while waiting for the run."
+    )]
+    stream: bool,
 
     /// Print JSON on stdout instead of text.
     #[arg(long)]
@@ -1403,6 +1454,123 @@ enum RecommendationsSub {
 
 #[derive(Debug, Args)]
 #[command(
+    after_help = "Examples:\n  cloudthinker automation ls\n  cloudthinker automation runs --status failed\n  cloudthinker automation show \"Nightly audit\"\n  cloudthinker automation run \"Nightly audit\" --wait\n  cloudthinker automation logs \"Nightly audit\" --limit 10\n  cloudthinker automation pause \"Nightly audit\"\n  cloudthinker automation resume \"Nightly audit\"\n  cloudthinker automation delete \"Nightly audit\" --yes"
+)]
+struct AutomationArgs {
+    #[command(subcommand)]
+    command: AutomationSub,
+}
+
+#[derive(Debug, Subcommand)]
+enum AutomationSub {
+    #[command(about = "List automations in the active workspace.", visible_alias = "list")]
+    Ls {
+        #[arg(long, help = "Filter automations whose title matches this text.")]
+        search: Option<String>,
+        #[arg(long, conflicts_with = "paused", help = "Only show enabled automations.")]
+        enabled: bool,
+        #[arg(long, conflicts_with = "enabled", help = "Only show paused automations.")]
+        paused: bool,
+        #[arg(
+            long,
+            default_value_t = 50,
+            value_parser = clap::value_parser!(u64).range(1..=500),
+            help = "Maximum number of automations to show (1 to 500)."
+        )]
+        limit: u64,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "List recent runs across all automations in the workspace.")]
+    Runs {
+        #[arg(
+            long,
+            default_value_t = 20,
+            value_parser = clap::value_parser!(u64).range(1..=100),
+            help = "Maximum number of recent runs to show (1 to 100)."
+        )]
+        limit: u64,
+        #[arg(
+            long,
+            value_name = "STATUS",
+            help = "Filter by run status (e.g. pending, running, succeeded, failed, required_approval)."
+        )]
+        status: Option<String>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(
+        about = "Show an automation's schedule, triggers, target session, and prompt.",
+        visible_alias = "get"
+    )]
+    Show {
+        #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
+        automation: String,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Trigger an automation run immediately.")]
+    Run {
+        #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
+        automation: String,
+        #[arg(long, help = "Wait until the triggered run finishes and return its exit status.")]
+        wait: bool,
+        #[arg(
+            long,
+            default_value_t = DEFAULT_TIMEOUT_SECS,
+            help = "Stop waiting after this many seconds (the run continues server-side)."
+        )]
+        timeout: u64,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Show recent run history for one automation.")]
+    Logs {
+        #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
+        automation: String,
+        #[arg(
+            long,
+            default_value_t = 10,
+            value_parser = clap::value_parser!(u64).range(1..=100),
+            help = "Maximum number of runs to show (1 to 100)."
+        )]
+        limit: u64,
+        #[arg(
+            long,
+            value_name = "STATUS",
+            help = "Filter by run status (e.g. pending, running, succeeded, failed, required_approval)."
+        )]
+        status: Option<String>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Pause an automation so scheduled triggers stop firing.")]
+    Pause {
+        #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
+        automation: String,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Resume a paused automation.")]
+    Resume {
+        #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
+        automation: String,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Delete an automation.", visible_alias = "rm")]
+    Delete {
+        #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
+        automation: String,
+        #[arg(long, short = 'y', help = "Delete without asking for confirmation.")]
+        yes: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+#[command(
     after_help = "Examples:\n  cloudthinker vault list\n  cloudthinker vault list --scope personal --json\n  printf '%s' \"$STRIPE_API_KEY\" | cloudthinker vault set STRIPE_API_KEY --value-stdin\n  cloudthinker vault set STRIPE_API_KEY --from-env STRIPE_API_KEY --scope shared\n  cloudthinker vault delete STRIPE_API_KEY --yes\n\nSecret values are never printed by list or passed as command-line arguments.\n\nExit codes: 0 success; 1 transport or server failure; 2 invalid input; 3 missing login or permission."
 )]
 struct VaultArgs {
@@ -1943,6 +2111,7 @@ fn shows_update_notice(command: &Command) -> bool {
             | Command::Workspace(_)
             | Command::Policy(_)
             | Command::Vault(_)
+            | Command::Automation(_)
             | Command::Open(_)
             | Command::Login(_)
             | Command::Logout(_)
@@ -1968,6 +2137,11 @@ async fn public_command(
 }
 
 async fn dispatch(cli: Cli, base_url: String, origin_source: OriginSource) -> ExitCode {
+    engine::render::set_global(engine::render::RenderConfig {
+        format: cli.format,
+        no_header: cli.no_header,
+        quiet: cli.quiet,
+    });
     let workspace = cli.workspace;
     let yes = cli.yes;
     let command = match (cli.command, cli.tui_mode) {
@@ -2131,7 +2305,7 @@ async fn run_command(
                         "conversations" | "runs" | "transcripts" | "help"
                     ) =>
             {
-                let prompt = match engine::piped_input::resolve_prompt(&argv[0]) {
+                let prompt = match engine::piped_input::resolve_prompt_with_files(&argv[0], &args.files) {
                     Ok(prompt) => prompt,
                     Err(message) => {
                         engine::output::eprintln_error(&message);
@@ -2145,6 +2319,7 @@ async fn run_command(
                     continue_id: args.continue_id,
                     selected_agent_reference: args.agent.as_deref(),
                     no_wait: args.no_wait,
+                    stream: args.stream,
                     json: args.json,
                     timeout_secs: args.timeout,
                 })
@@ -2226,13 +2401,14 @@ async fn run_command(
             }
             None => match args.prompt {
                 Some(prompt) => {
-                    let prompt = match engine::piped_input::resolve_prompt(&prompt) {
-                        Ok(prompt) => prompt,
-                        Err(message) => {
-                            engine::output::eprintln_error(&message);
-                            return ExitCode::Usage;
-                        }
-                    };
+                    let prompt =
+                        match engine::piped_input::resolve_prompt_with_files(&prompt, &args.files) {
+                            Ok(prompt) => prompt,
+                            Err(message) => {
+                                engine::output::eprintln_error(&message);
+                                return ExitCode::Usage;
+                            }
+                        };
                     commands::chat::run_prompt(commands::chat::PromptOptions {
                         base_url,
                         workspace: workspace.as_deref(),
@@ -2240,6 +2416,7 @@ async fn run_command(
                         continue_id: args.continue_id,
                         selected_agent_reference: args.agent.as_deref(),
                         no_wait: args.no_wait,
+                        stream: args.stream,
                         json: args.json,
                         timeout_secs: args.timeout,
                     })
@@ -2377,6 +2554,110 @@ async fn run_command(
         Command::Open(args) => {
             commands::open::run(base_url, workspace.as_deref(), args.target.into(), args.no_browser)
         }
+        Command::Automation(args) => match args.command {
+            AutomationSub::Ls {
+                search,
+                enabled,
+                paused,
+                limit,
+                json,
+            } => {
+                commands::automation::run_list(
+                    base_url,
+                    workspace.as_deref(),
+                    search.as_deref(),
+                    enabled,
+                    paused,
+                    limit,
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Runs {
+                limit,
+                status,
+                json,
+            } => {
+                commands::automation::run_runs(
+                    base_url,
+                    workspace.as_deref(),
+                    limit,
+                    status.as_deref(),
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Show { automation, json } => {
+                commands::automation::run_show(base_url, workspace.as_deref(), &automation, json)
+                    .await
+            }
+            AutomationSub::Run {
+                automation,
+                wait,
+                timeout,
+                json,
+            } => {
+                commands::automation::run_trigger(
+                    base_url,
+                    workspace.as_deref(),
+                    &automation,
+                    wait,
+                    timeout,
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Logs {
+                automation,
+                limit,
+                status,
+                json,
+            } => {
+                commands::automation::run_logs(
+                    base_url,
+                    workspace.as_deref(),
+                    &automation,
+                    limit,
+                    status.as_deref(),
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Pause { automation, json } => {
+                commands::automation::run_set_enabled(
+                    base_url,
+                    workspace.as_deref(),
+                    &automation,
+                    false,
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Resume { automation, json } => {
+                commands::automation::run_set_enabled(
+                    base_url,
+                    workspace.as_deref(),
+                    &automation,
+                    true,
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Delete {
+                automation,
+                yes: delete_yes,
+                json,
+            } => {
+                commands::automation::run_delete(
+                    base_url,
+                    workspace.as_deref(),
+                    &automation,
+                    yes || delete_yes,
+                    json,
+                )
+                .await
+            }
+        },
         Command::Vault(args) => match args.command {
             VaultSub::List {
                 scope,

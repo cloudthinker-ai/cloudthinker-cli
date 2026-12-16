@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;
+use crate::engine::render::{self, TableSpec};
 
 use super::{build_client, render_fetched};
 
@@ -23,23 +24,32 @@ pub async fn run_list(
         Ok(client) => client,
         Err(error) => return exit::report(&error),
     };
-    let result = client.list_vault_keys(scope, search).await;
-    render_fetched(result, json, |listed| {
-        if listed.keys.is_empty() {
-            println!("No Vault keys found.");
-            return Ok(());
+    match client.list_vault_keys(scope, search).await {
+        Ok(listed) => {
+            let spec = TableSpec {
+                name: "vault_keys",
+                columns: &["KEY", "SCOPE", "KIND", "DESCRIPTION"],
+                rows: listed
+                    .keys
+                    .iter()
+                    .map(|row| {
+                        let kind = if row.is_secret { "secret" } else { "plain" };
+                        let desc = row.description.as_deref().unwrap_or("-");
+                        vec![
+                            row.key.clone(),
+                            row.scope.label().into(),
+                            kind.into(),
+                            desc.into(),
+                        ]
+                    })
+                    .collect(),
+                total: None,
+                empty_hint: "No Vault keys found.",
+            };
+            exit::finish_output(render::render_list(&spec, &listed, json))
         }
-        for row in &listed.keys {
-            let kind = if row.is_secret { "secret" } else { "plain" };
-            let desc = row.description.as_deref().unwrap_or("");
-            if desc.is_empty() {
-                println!("{}\t{}\t{}", row.key, row.scope.label(), kind);
-            } else {
-                println!("{}\t{}\t{}\t{}", row.key, row.scope.label(), kind, desc);
-            }
-        }
-        Ok(())
-    })
+        Err(error) => exit::report(&error),
+    }
 }
 
 pub struct SetOptions<'a> {
@@ -87,8 +97,8 @@ pub async fn run_set(
             }
             let trimmed = answer.trim().to_ascii_lowercase();
             if trimmed != "y" && trimmed != "yes" {
-                eprintln!("Cancelled.");
-                return ExitCode::JobFailed;
+                output::progress("Cancelled.");
+                return ExitCode::Ok;
             }
         }
     }
@@ -132,8 +142,8 @@ pub async fn run_delete(
         }
         let trimmed = answer.trim().to_ascii_lowercase();
         if trimmed != "y" && trimmed != "yes" {
-            eprintln!("Cancelled.");
-            return ExitCode::JobFailed;
+            output::progress("Cancelled.");
+            return ExitCode::Ok;
         }
     }
     let client = match build_client(base_url, workspace) {
@@ -308,8 +318,8 @@ pub async fn run_import(
         }
         let trimmed = answer.trim().to_ascii_lowercase();
         if trimmed != "y" && trimmed != "yes" {
-            eprintln!("Cancelled.");
-            return ExitCode::JobFailed;
+            output::progress("Cancelled.");
+            return ExitCode::Ok;
         }
     }
     let mut created = Vec::new();

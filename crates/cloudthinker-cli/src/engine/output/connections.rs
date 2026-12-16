@@ -2,7 +2,9 @@ use cloudthinker_client::{ConnectionDetail, ConnectionDisconnect, ConnectionTest
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{emit_json, progress, terminal_text, write_line};
+use crate::engine::render::{self, TableSpec};
+
+use super::{emit_json, terminal_text, write_line};
 
 #[derive(Debug, Serialize)]
 pub struct ConnectLink {
@@ -15,34 +17,29 @@ pub struct ConnectLink {
 }
 
 pub fn emit_connections(connections: &[ConnectionView], json: bool) -> Result<(), String> {
-    if json {
-        return emit_json(&connections);
-    }
-    if connections.is_empty() {
-        progress("No connections.");
-        progress("Connect one in the browser with: cloudthinker connections connect-url <prefix>");
-        return Ok(());
-    }
-    let mut out = std::io::stdout().lock();
-    write_line(&mut out, "CONNECTION ID\tTYPE\tPREFIX\tALIAS\tSTATUS\tNAME")?;
-    for connection in connections {
-        write_line(
-            &mut out,
-            &format!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
-                connection.id,
-                connection.kind.label(),
-                terminal_text(&connection.prefix),
-                connection
-                    .alias
-                    .as_deref()
-                    .map_or_else(|| "-".to_string(), terminal_text),
-                terminal_text(connection.status.label()),
-                terminal_text(&connection.name)
-            ),
-        )?;
-    }
-    Ok(())
+    let spec = TableSpec {
+        name: "connections",
+        columns: &["CONNECTION ID", "TYPE", "PREFIX", "ALIAS", "STATUS", "NAME"],
+        rows: connections
+            .iter()
+            .map(|connection| {
+                vec![
+                    connection.id.to_string(),
+                    connection.kind.label().into(),
+                    terminal_text(&connection.prefix),
+                    connection
+                        .alias
+                        .as_deref()
+                        .map_or_else(|| "-".to_string(), terminal_text),
+                    terminal_text(connection.status.label()),
+                    terminal_text(&connection.name),
+                ]
+            })
+            .collect(),
+        total: None,
+        empty_hint: "No connections. Connect one in the browser with: cloudthinker connections connect-url <prefix>",
+    };
+    render::render_list(&spec, &connections, json)
 }
 
 pub fn emit_connection(detail: &ConnectionDetail, json: bool) -> Result<(), String> {

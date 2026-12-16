@@ -10,6 +10,34 @@ pub fn emit_workspaces(
     selection_hint: bool,
     json: bool,
 ) -> Result<(), String> {
+    let config = crate::engine::render::current();
+    if config.quiet || config.format.is_some() || config.no_header {
+        let spec = crate::engine::render::TableSpec {
+            name: "workspaces",
+            columns: &["WORKSPACE ID", "SELECTED", "NAME", "ROLE", "SAVED LOGIN"],
+            rows: workspaces
+                .data
+                .iter()
+                .map(|workspace| {
+                    let saved = match workspace.saved_login {
+                        Some(true) => "yes",
+                        Some(false) => "no",
+                        None => "unknown",
+                    };
+                    vec![
+                        workspace.id.to_string(),
+                        if workspace.selected { "*" } else { "-" }.into(),
+                        terminal_text(&workspace.name),
+                        terminal_text(&workspace.role),
+                        saved.into(),
+                    ]
+                })
+                .collect(),
+            total: None,
+            empty_hint: "No workspaces found in your current login's organization.",
+        };
+        return crate::engine::render::render_list(&spec, &workspaces.data, json);
+    }
     let mut out = std::io::stdout().lock();
     if json {
         return emit_json_to(&mut out, &workspaces.data);

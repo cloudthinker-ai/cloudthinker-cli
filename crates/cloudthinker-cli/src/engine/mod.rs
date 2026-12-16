@@ -12,6 +12,7 @@ pub mod piped_input;
 pub mod private_fs;
 #[cfg(unix)]
 pub mod remote;
+pub mod render;
 pub mod timing;
 pub mod watch;
 pub mod which;

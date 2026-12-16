@@ -1,3 +1,11 @@
+## [0.13.13]
+
+- Manage workspace Automations from the CLI with `cloudthinker automation ls`, `runs`, `show`, `run --wait`, `logs`, `pause`, `resume`, and `delete`.
+- Attach local UTF-8 text files directly to headless chat prompts with `cloudthinker chat -p "..." -f <path>` (repeatable).
+- Stream live tool progress and answer text during headless chat runs with `cloudthinker chat -p "..." --stream` (and NDJSON events with `--json`).
+- Unify list output across modules with global `--format <table|tsv|csv|json|toon|id>`, `-q`/`--quiet` (IDs only), and `--no-header`, with TTY-aware table/TSV defaults and stderr-only footers and empty-state hints for clean piping.
+- Support both singular and plural resource nouns across commands (`automation`/`automations`, `incident`/`incidents`, `approval`/`approvals`, `recommendation`/`recommendations`/`rec`, `connection`/`connections`/`conn`, `workspace`/`workspaces`), consistent `ls`/`list`, `show`/`get`, and `rm`/`delete` verbs, and parallelized `vault ls` reads.
+
 ## [0.13.12]
 
 - `cloudthinker --skill cloud` now instructs agents to run `aws sts assume-role` and follow-up AWS calls in the same `cloud exec` command so assumed-role credentials stay valid.

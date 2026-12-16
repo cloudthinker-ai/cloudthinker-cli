@@ -24,6 +24,7 @@ use crate::retry::classify;
 
 mod agents;
 mod approvals;
+mod automations;
 mod connections;
 mod conversation_search;
 mod cyber;
@@ -34,6 +35,7 @@ mod policy;
 mod public;
 mod recommendations;
 mod reviews;
+mod stream;
 mod trace;
 mod vault;
 mod web_url;
@@ -44,6 +46,11 @@ pub use agents::{AgentChatSelection, AgentKind, AgentMatch, AgentView, Agents};
 pub use approvals::{
     APPROVALS_DEFAULT_LIMIT, APPROVALS_MAX_LIMIT, ApprovalKind, ApprovalListQuery, ApprovalObject,
     ApprovalPage, ApprovalPerson, ApprovalSourceStatus, ApprovalState, ApprovalView, Unreported,
+};
+pub use automations::{
+    AutomationDeleteOutcome, AutomationPagination, AutomationRunFeed, AutomationRunFeedItem,
+    AutomationRunHistory, AutomationRunHistoryList, AutomationRunStatus, AutomationTask,
+    AutomationTaskList,
 };
 pub use connections::{
     ConnectionDetail, ConnectionDisconnect, ConnectionDisconnectPhase, ConnectionKind,
@@ -91,6 +98,7 @@ pub use reviews::{
     LoupeSetupScope, LoupeSetupState, ReviewFinding, ReviewSeverityCounts, ReviewStatus,
     ReviewVerdict, ReviewView, valid_setup_web_url,
 };
+pub use stream::{ChatStreamEvent, StreamOutcome, parse_sse_data_line};
 pub use trace::{ConversationTrace, TRACE_MAX_MESSAGES};
 pub use vault::{
     VaultDeleteOutcome, VaultKeyList, VaultKeyView, VaultListScope, VaultScope, VaultSetOutcome,

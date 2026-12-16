@@ -1,41 +1,38 @@
 use cloudthinker_client::{AgentChatSelection, AgentView};
 
-use super::{emit_json, terminal_text, write_line};
+use crate::engine::render::{self, TableSpec};
+
+use super::{emit_json, progress, terminal_text, write_line};
 
 pub fn emit_agents(agents: &[AgentView], json: bool) -> Result<(), String> {
-    if json {
-        return emit_json(&agents);
+    let spec = TableSpec {
+        name: "agents",
+        columns: &["AGENT ID", "ALIAS", "TYPE", "ACTIVE", "CHAT", "NAME"],
+        rows: agents
+            .iter()
+            .map(|agent| {
+                vec![
+                    agent.id.to_string(),
+                    terminal_text(&agent.alias),
+                    agent.agent_type.label().into(),
+                    agent.is_active.to_string(),
+                    agent.chat_selection.label().into(),
+                    terminal_text(&agent.name),
+                ]
+            })
+            .collect(),
+        total: None,
+        empty_hint: "No agents in this workspace. Check your selected workspace with cloudthinker whoami.",
+    };
+    render::render_list(&spec, &agents, json)?;
+    if !agents.is_empty()
+        && !json
+        && !render::current().quiet
+        && render::current().format.is_none()
+    {
+        progress("Use an eligible custom agent UUID or alias with `cloudthinker chat --agent <id-or-alias>`.");
     }
-    let mut out = std::io::stdout().lock();
-    if agents.is_empty() {
-        return write_line(
-            &mut out,
-            "No agents in this workspace. Check your selected workspace with cloudthinker whoami.",
-        );
-    }
-    write_line(&mut out, "AGENT ID\tALIAS\tTYPE\tACTIVE\tCHAT\tNAME")?;
-    for agent in agents {
-        write_line(
-            &mut out,
-            &format!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
-                agent.id,
-                terminal_text(&agent.alias),
-                agent.agent_type.label(),
-                agent.is_active,
-                agent.chat_selection.label(),
-                terminal_text(&agent.name)
-            ),
-        )?;
-    }
-    write_line(
-        &mut out,
-        "Use an eligible custom agent UUID with chat --agent. Chat checks access and runtime requirements.",
-    )?;
-    write_line(
-        &mut out,
-        "The default agent is used when --agent is omitted; inactive custom agents cannot be selected.",
-    )
+    Ok(())
 }
 
 pub fn emit_agent(agent: &AgentView, json: bool) -> Result<(), String> {

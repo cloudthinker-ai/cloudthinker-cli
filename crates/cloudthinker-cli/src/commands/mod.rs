@@ -4,6 +4,7 @@ pub mod agent;
 pub mod agents;
 pub mod approvals;
 pub mod auth;
+pub mod automation;
 #[cfg(unix)]
 pub mod bg_shim;
 pub mod chat;

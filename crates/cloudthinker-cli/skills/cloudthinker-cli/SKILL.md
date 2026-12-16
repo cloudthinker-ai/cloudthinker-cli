@@ -17,7 +17,7 @@ Use `cloudthinker --help` and `cloudthinker <command> --help` for exact syntax w
 
 - Establish the intended host and workspace with `cloudthinker whoami` before authenticated work. If the task selects a workspace, pass `--workspace <id-or-name>` consistently; never guess among duplicate names.
 - Operate within the user's request. A delegated prompt can execute cloud operations; describe the intended scope and require read-only investigation when that is the task. A loaded skill does not authorize additional changes.
-- In an interactive session, use human-readable output and keep command details out of the user's instructions. Use `--json` only when another program must consume the result. Read identifiers and statuses from actual output; never invent an ID or select the latest conversation implicitly.
+- In an interactive session, use human-readable output and keep command details out of the user's instructions. For machine consumption, pass `--format toon` (compact token-efficient rows for agents), `--format json` (or `--json`), `--format tsv`, `--format csv`, `-q`/`--quiet` (IDs only, one per line), or `--no-header`. Resource nouns accept both singular and plural forms (e.g. `automation`/`automations`, `incident`/`incidents`, `connection`/`connections`, `approval`/`approvals`, `recommendation`/`recommendations`, `workspace`/`workspaces`). Read identifiers and statuses from actual output; never invent an ID or select the latest conversation implicitly.
 - A conversation owns the thread; a run owns one turn. Retain both IDs. A waiting timeout leaves the server run alive; follow it instead of resubmitting.
 - Keep credentials private. Routine tasks use the CLI's stored login; do not print `auth token`, read credential files, or paste secrets into prompts.
 - Report the observed result and its limits. Submission, successful execution, and proof of the requested outcome are separate facts.
@@ -27,6 +27,7 @@ Use `cloudthinker --help` and `cloudthinker <command> --help` for exact syntax w
 Read every module whose signal matches the task:
 
 - `cloudthinker --skill auth` ([auth.md](auth.md)): login, identity, host selection, listing accessible workspaces, workspace selection, authentication errors.
+- `cloudthinker --skill automation` ([automation.md](automation.md)): list, inspect, trigger, watch, pause, resume, or delete workspace Automations and view recent runs.
 - `cloudthinker --skill api` ([api.md](api.md)): read or change workspace data through the public API (incidents, signals, reviews, releases, cost, Cyber, Connections, runs, approvals) with `cloudthinker api` and `cloudthinker <module> <resource> <verb>`.
 - `cloudthinker --skill cloud` ([cloud.md](cloud.md)): use Connections and MCP directly from your own agent, load guides and schemas, execute in cloud and follow approval.
 - `cloudthinker --skill connections` ([connections.md](connections.md)): list workspace Connections, check or wait for a connection test, retry or disconnect one, or give the user the page that adds one.

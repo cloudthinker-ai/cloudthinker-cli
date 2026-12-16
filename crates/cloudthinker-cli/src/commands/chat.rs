@@ -1,12 +1,13 @@
 //! Headless chat submit, continuation, status, and run-list commands.
 
 use std::future::Future;
+use std::io::Write;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use cloudthinker_client::{
-    ConversationSearchQuery, ConversationSearchStatus, CtClient, CtError, CtResult,
-    RunApprovalDecision, RunPendingApproval, RunStatus, RunView,
+    ChatStreamEvent, ConversationSearchQuery, ConversationSearchStatus, CtClient, CtError,
+    CtResult, RunApprovalDecision, RunPendingApproval, RunStatus, RunView, StreamOutcome,
 };
 use uuid::Uuid;
 
@@ -67,6 +68,7 @@ pub struct PromptOptions<'a> {
     pub continue_id: Option<Uuid>,
     pub selected_agent_reference: Option<&'a str>,
     pub no_wait: bool,
+    pub stream: bool,
     pub json: bool,
     pub timeout_secs: u64,
 }
@@ -119,6 +121,7 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
     }
 
     let run_id = submitted.run_id;
+    let conversation_id = submitted.conversation_id;
     let interrupted = listen_for_interrupt();
     if !options.json {
         output::progress(&format!(
@@ -126,16 +129,175 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
         ));
     }
 
+    if options.stream {
+        return stream_and_finish(
+            &client,
+            run_id,
+            conversation_id,
+            options.json,
+            options.timeout_secs,
+            interrupted,
+        )
+        .await;
+    }
+
     wait_for_run(
         &client,
-        run_id,
-        options.json,
-        options.timeout_secs,
-        &format!("cloudthinker chat status {run_id}"),
+        WaitOptions {
+            run_id,
+            json: options.json,
+            timeout_secs: options.timeout_secs,
+            resume: &format!("cloudthinker chat status {run_id}"),
+            decide_here: !options.json && confirm::interactive(),
+            suppress_answer_stdout: false,
+        },
         interrupted,
-        !options.json && confirm::interactive(),
     )
     .await
+}
+
+async fn stream_and_finish(
+    client: &CtClient,
+    run_id: Uuid,
+    conversation_id: Uuid,
+    json: bool,
+    timeout_secs: u64,
+    interrupted: Interrupted,
+) -> ExitCode {
+    let started = Instant::now();
+    let timeout = Duration::from_secs(timeout_secs);
+    let mut streamed_any_text = false;
+    let mut interrupted_signal = false;
+
+    let stream_fut = async {
+        let mut last_event_id: Option<String> = None;
+        let mut not_active_attempts = 0u8;
+        let mut reconnect_attempts = 0u8;
+        loop {
+            let outcome = client
+                .stream_conversation_events(conversation_id, last_event_id.as_deref(), |event| {
+                    if json {
+                        if let Ok(line) = serde_json::to_string(&event) {
+                            println!("{line}");
+                        }
+                        return;
+                    }
+                    match event {
+                        ChatStreamEvent::Text { content } => {
+                            streamed_any_text = true;
+                            let _ = std::io::stdout().write_all(content.as_bytes());
+                            let _ = std::io::stdout().flush();
+                        }
+                        ChatStreamEvent::ToolStart { name } => {
+                            if streamed_any_text {
+                                let _ = std::io::stdout().write_all(b"\n");
+                                let _ = std::io::stdout().flush();
+                            }
+                            output::progress(&format!("Running {name}…"));
+                        }
+                        ChatStreamEvent::Error { message } => {
+                            output::eprintln_error(&message);
+                        }
+                        ChatStreamEvent::Interrupt | ChatStreamEvent::Complete => {}
+                    }
+                })
+                .await;
+            match outcome {
+                Ok((StreamOutcome::NotActive, cursor)) if not_active_attempts < 4 => {
+                    not_active_attempts += 1;
+                    last_event_id = cursor;
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                }
+                Ok((StreamOutcome::Disconnected, Some(cursor))) if reconnect_attempts < 2 => {
+                    reconnect_attempts += 1;
+                    last_event_id = Some(cursor);
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                Ok((state, _)) => return Ok(state),
+                Err(err) => return Err(err),
+            }
+        }
+    };
+
+    let outcome = tokio::select! {
+        res = tokio::time::timeout(timeout, stream_fut) => Some(res),
+        () = interrupted => {
+            interrupted_signal = true;
+            None
+        }
+    };
+
+    if interrupted_signal {
+        if streamed_any_text && !json {
+            println!();
+        }
+        output::progress(&format!(
+            "Stopped waiting. The run continues server-side — resume with: cloudthinker chat status {run_id} --wait"
+        ));
+        return ExitCode::Interrupted;
+    }
+
+    match outcome {
+        Some(Ok(Ok(StreamOutcome::Completed))) => {
+            if streamed_any_text && !json {
+                println!();
+            }
+            match client.get_run(run_id).await {
+                Ok(view) if view.status.is_terminal() => {
+                    finish_with_options(&view, json, streamed_any_text)
+                }
+                Ok(_) => {
+                    let remaining = timeout_secs.saturating_sub(started.elapsed().as_secs()).max(1);
+                    wait_for_run(
+                        client,
+                        WaitOptions {
+                            run_id,
+                            json,
+                            timeout_secs: remaining,
+                            resume: &format!("cloudthinker chat status {run_id}"),
+                            decide_here: !json && confirm::interactive(),
+                            suppress_answer_stdout: streamed_any_text,
+                        },
+                        listen_for_interrupt(),
+                    )
+                    .await
+                }
+                Err(err) => exit::report(&err),
+            }
+        }
+        Some(Err(_)) => {
+            if streamed_any_text && !json {
+                println!();
+            }
+            output::progress(&format!(
+                "Timed out. The run continues server-side — resume with: cloudthinker chat status {run_id}"
+            ));
+            ExitCode::Timeout
+        }
+        Some(Ok(Ok(
+            StreamOutcome::Interrupted | StreamOutcome::NotActive | StreamOutcome::Disconnected,
+        )))
+        | Some(Ok(Err(_)))
+        | None => {
+            if streamed_any_text && !json {
+                println!();
+            }
+            let remaining = timeout_secs.saturating_sub(started.elapsed().as_secs()).max(1);
+            wait_for_run(
+                client,
+                WaitOptions {
+                    run_id,
+                    json,
+                    timeout_secs: remaining,
+                    resume: &format!("cloudthinker chat status {run_id}"),
+                    decide_here: !json && confirm::interactive(),
+                    suppress_answer_stdout: streamed_any_text,
+                },
+                listen_for_interrupt(),
+            )
+            .await
+        }
+    }
 }
 
 pub(crate) type Interrupted = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -165,31 +327,41 @@ pub(crate) fn listen_for_interrupt() -> Interrupted {
     })
 }
 
-async fn wait_for_run(
-    client: &CtClient,
+struct WaitOptions<'a> {
     run_id: Uuid,
     json: bool,
     timeout_secs: u64,
-    resume: &str,
-    interrupted: Interrupted,
+    resume: &'a str,
     decide_here: bool,
+    suppress_answer_stdout: bool,
+}
+
+async fn wait_for_run(
+    client: &CtClient,
+    options: WaitOptions<'_>,
+    interrupted: Interrupted,
 ) -> ExitCode {
-    let timeout = Duration::from_secs(timeout_secs);
+    let timeout = Duration::from_secs(options.timeout_secs);
     let outcome = tokio::select! {
-        outcome = tokio::time::timeout(timeout, watch_run(client, run_id, json, decide_here, timeout)) => outcome,
+        outcome = tokio::time::timeout(
+            timeout,
+            watch_run(client, options.run_id, options.json, options.decide_here, timeout),
+        ) => outcome,
         () = interrupted => {
             output::progress(&format!(
-                "Stopped waiting. The run continues server-side — resume with: cloudthinker chat status {run_id} --wait"
+                "Stopped waiting. The run continues server-side — resume with: cloudthinker chat status {} --wait",
+                options.run_id
             ));
             return ExitCode::Interrupted;
         }
     };
 
     match outcome {
-        Ok(Ok(view)) => finish(&view, json),
+        Ok(Ok(view)) => finish_with_options(&view, options.json, options.suppress_answer_stdout),
         Ok(Err(CtError::Timeout(_))) | Err(_) => {
             output::progress(&format!(
-                "Timed out. The run continues server-side — resume with: {resume}"
+                "Timed out. The run continues server-side — resume with: {}",
+                options.resume
             ));
             ExitCode::Timeout
         }
@@ -335,12 +507,15 @@ pub async fn run_status(
     if wait {
         return wait_for_run(
             &client,
-            run_id,
-            json,
-            timeout_secs,
-            &format!("cloudthinker chat status {run_id} --wait"),
+            WaitOptions {
+                run_id,
+                json,
+                timeout_secs,
+                resume: &format!("cloudthinker chat status {run_id} --wait"),
+                decide_here: false,
+                suppress_answer_stdout: false,
+            },
             listen_for_interrupt(),
-            false,
         )
         .await;
     }
@@ -402,7 +577,7 @@ pub async fn run_list(
 }
 
 /// Render a terminal run and pick its exit code.
-fn finish(view: &RunView, json: bool) -> ExitCode {
+fn finish_with_options(view: &RunView, json: bool, suppress_answer_stdout: bool) -> ExitCode {
     if json && let Err(err) = output::emit_json(&ChatEnvelope::from_view(view)) {
         output::eprintln_error(&err);
         return ExitCode::JobFailed;
@@ -412,12 +587,12 @@ fn finish(view: &RunView, json: bool) -> ExitCode {
 
     match view.status {
         RunStatus::Succeeded => {
-            if !json {
-                // CA-CLI-10: the answer is the ONLY thing on stdout.
-                if let Err(err) = output::print_answer(view.answer.as_deref().unwrap_or_default()) {
-                    output::eprintln_error(&err);
-                    return ExitCode::JobFailed;
-                }
+            if !json
+                && !suppress_answer_stdout
+                && let Err(err) = output::print_answer(view.answer.as_deref().unwrap_or_default())
+            {
+                output::eprintln_error(&err);
+                return ExitCode::JobFailed;
             }
             ExitCode::Ok
         }

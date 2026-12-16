@@ -60,6 +60,11 @@ pub use client::{
     ApprovalPage, ApprovalPerson, ApprovalSourceStatus, ApprovalState, ApprovalView, Unreported,
 };
 pub use client::{
+    AutomationDeleteOutcome, AutomationPagination, AutomationRunFeed, AutomationRunFeedItem,
+    AutomationRunHistory, AutomationRunHistoryList, AutomationRunStatus, AutomationTask,
+    AutomationTaskList, ChatStreamEvent, StreamOutcome, parse_sse_data_line,
+};
+pub use client::{
     AgentChatSelection, AgentKind, AgentMatch, AgentView, Agents, CliIdentity, ConnectionDetail,
     ConnectionDisconnect, ConnectionDisconnectPhase, ConnectionKind, ConnectionLocation,
     ConnectionMatch, ConnectionStatus, ConnectionTest, ConnectionTestPhase, ConnectionView,
