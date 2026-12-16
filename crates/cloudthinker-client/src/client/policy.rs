@@ -162,6 +162,11 @@ impl CtClient {
                     "Policy export download did not complete; retry the export".into(),
                 )
             })?;
+            if bytes.len().saturating_add(chunk.len()) > POLICY_DOCUMENT_MAX_BYTES {
+                return Err(CtError::Protocol(format!(
+                    "Policy export exceeded {POLICY_DOCUMENT_MAX_BYTES} bytes"
+                )));
+            }
             bytes.extend_from_slice(&chunk);
         }
         let yaml = String::from_utf8(bytes)

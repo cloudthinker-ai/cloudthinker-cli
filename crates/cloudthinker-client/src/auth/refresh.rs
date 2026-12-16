@@ -130,15 +130,17 @@ impl RefreshCoordinator {
         let token = match api.login_refresh_token(&body).await {
             Ok(response) => response.into_inner(),
             Err(error) => {
-                return Err(match crate::error::to_ct_error_at(error, &self.base_url).await {
-                    CtError::Api {
-                        status: 400 | 401 | 403,
-                        ..
-                    } => CtError::Auth(format!(
-                        "could not switch to workspace '{target_workspace_name}' without a fresh login; run `{login}`"
-                    )),
-                    other => other,
-                });
+                return Err(
+                    match crate::error::to_ct_error_at(error, &self.base_url).await {
+                        CtError::Api {
+                            status: 400 | 401 | 403,
+                            ..
+                        } => CtError::Auth(format!(
+                            "could not switch to workspace '{target_workspace_name}' without a fresh login; run `{login}`"
+                        )),
+                        other => other,
+                    },
+                );
             }
         };
 

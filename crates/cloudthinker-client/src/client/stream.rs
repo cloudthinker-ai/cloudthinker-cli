@@ -151,21 +151,35 @@ impl CtClient {
             return Ok((StreamOutcome::NotActive, last_event_id.map(str::to_string)));
         }
         if status >= 400 {
-            return Err(CtError::Api {
-                status,
-                detail: None,
-            });
+            let err = crate::error::to_ct_error_at(
+                cloudthinker_api::Error::<()>::UnexpectedResponse(resp),
+                &self.base_url,
+            )
+            .await;
+            return Err(self.reclassify(err));
         }
+
+        const STREAM_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+        const MAX_STREAM_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
         let mut resp = resp;
         let mut buffer: Vec<u8> = Vec::new();
         let mut seen_event_id = last_event_id.map(str::to_string);
         let mut pending_sse_id: Option<String> = None;
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| CtError::Transport(format!("stream read failed: {e}")))?
-        {
+        loop {
+            let chunk = match tokio::time::timeout(STREAM_IDLE_TIMEOUT, resp.chunk()).await {
+                Ok(Ok(Some(chunk))) => chunk,
+                Ok(Ok(None)) => break,
+                Ok(Err(e)) => {
+                    return Err(CtError::Transport(format!("stream read failed: {e}")));
+                }
+                Err(_) => return Ok((StreamOutcome::Disconnected, seen_event_id)),
+            };
+            if buffer.len().saturating_add(chunk.len()) > MAX_STREAM_BUFFER_BYTES {
+                return Err(CtError::Protocol(
+                    "stream event exceeded maximum buffer size".into(),
+                ));
+            }
             buffer.extend_from_slice(&chunk);
             while let Some(pos) = buffer.iter().position(|&byte| byte == b'\n') {
                 let raw_line: Vec<u8> = buffer.drain(..=pos).collect();
@@ -269,9 +283,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            parse_sse_frame(
-                r#"data: {"stream_id":"1700000000-2","event":{"type":"heartbeat"}}"#
-            ),
+            parse_sse_frame(r#"data: {"stream_id":"1700000000-2","event":{"type":"heartbeat"}}"#),
             None
         );
         assert_eq!(
@@ -300,10 +312,7 @@ mod tests {
             parse_sse_data_line(r#"data: {"type":"complete"}"#),
             Some(ChatStreamEvent::Complete)
         );
-        assert_eq!(
-            parse_sse_data_line(r#"data: {"type":"heartbeat"}"#),
-            None
-        );
+        assert_eq!(parse_sse_data_line(r#"data: {"type":"heartbeat"}"#), None);
         assert_eq!(parse_sse_data_line(": keepalive"), None);
     }
 

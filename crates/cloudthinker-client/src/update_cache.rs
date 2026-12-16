@@ -91,6 +91,7 @@ pub(crate) fn write_json_file<T: Serialize>(path: &Path, value: &T) -> CtResult<
 }
 
 pub(crate) fn write_file(path: &Path, body: &[u8]) -> CtResult<()> {
+    use std::io::Write;
     let parent = path
         .parent()
         .ok_or_else(|| CtError::Store(format!("no parent for {}", path.display())))?;
@@ -99,8 +100,35 @@ pub(crate) fn write_file(path: &Path, body: &[u8]) -> CtResult<()> {
         .and_then(|name| name.to_str())
         .unwrap_or(CACHE_FILE_NAME);
     std::fs::create_dir_all(parent).map_err(|e| store_error("create", parent, &e))?;
-    let tmp = parent.join(format!(".{name}.tmp-{:08x}", rand::random::<u32>()));
-    std::fs::write(&tmp, body).map_err(|e| store_error("write", &tmp, &e))?;
+    let mut tmp = None;
+    for _ in 0..8 {
+        let candidate = parent.join(format!(".{name}.tmp-{}", uuid::Uuid::new_v4()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(mut file) => {
+                if let Err(err) = file.write_all(body).and_then(|()| file.sync_all()) {
+                    let _ = std::fs::remove_file(&candidate);
+                    return Err(store_error("write", &candidate, &err));
+                }
+                tmp = Some(candidate);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(store_error("write", &candidate, &err)),
+        }
+    }
+    let Some(tmp) = tmp else {
+        return Err(CtError::Store(format!(
+            "could not allocate temporary file for {}",
+            path.display()
+        )));
+    };
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         store_error("replace", path, &e)

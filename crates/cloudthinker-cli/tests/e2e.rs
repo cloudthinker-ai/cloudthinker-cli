@@ -4072,6 +4072,9 @@ fn binary_on_a_tty(
     cmd.env("HOME", home);
     cmd.env_remove("CLOUDTHINKER_NO_UPDATE_CHECK");
     cmd.env_remove("CLOUDTHINKER_WORKSPACE");
+    cmd.env_remove("SSH_CONNECTION");
+    cmd.env_remove("SSH_CLIENT");
+    cmd.env_remove("SSH_TTY");
 
     let mut child = pair.slave.spawn_command(cmd).unwrap();
     drop(pair.slave);

@@ -5,6 +5,51 @@ use cloudthinker_client::{ApprovalPage, ApprovalState, ApprovalView};
 use super::{emit_json_to, progress, shell_word, terminal_text, write_line};
 
 pub fn emit_approval_page(page: &ApprovalPage, json: bool) -> Result<(), String> {
+    let config = crate::engine::render::current();
+    if config.quiet
+        || config.format.is_some()
+        || config.default_format.is_some()
+        || config.no_header
+    {
+        let spec = crate::engine::render::TableSpec {
+            name: "approvals",
+            columns: &[
+                "REQUEST ID",
+                "KIND",
+                "ASKED AT",
+                "EXPIRES AT",
+                "REQUESTER",
+                "TITLE",
+            ],
+            rows: page
+                .items
+                .iter()
+                .map(|view| {
+                    vec![
+                        view.request_id.to_string(),
+                        view.kind.label().to_string(),
+                        view.asked_at.to_rfc3339(),
+                        view.expires_at.to_rfc3339(),
+                        terminal_text(view.requester.name.as_deref().unwrap_or("unknown")),
+                        terminal_text(&view.title),
+                    ]
+                })
+                .collect(),
+            total: None,
+            empty_hint: "No approval requests wait for you.",
+        };
+        crate::engine::render::render_list(&spec, page, json)?;
+        if !json
+            && !config.quiet
+            && let Some(cursor) = &page.next_cursor
+        {
+            progress(&format!(
+                "More requests: run the same command with --cursor {}",
+                shell_word(cursor)
+            ));
+        }
+        return Ok(());
+    }
     let mut out = std::io::stdout().lock();
     if json {
         return emit_json_to(&mut out, page);

@@ -362,14 +362,34 @@ fn terminal_check() -> ServerCheck {
 }
 
 fn project_check(cwd: Option<&Path>) -> ServerCheck {
-    let found: Vec<&str> = ["AGENTS.md", "CLAUDE.md"]
+    let mut found: Vec<String> = ["AGENTS.md", "CLAUDE.md"]
         .into_iter()
         .filter(|name| cwd.is_some_and(|cwd| cwd.join(name).is_file()))
+        .map(str::to_string)
         .collect();
+    if let Some(dir) = cwd {
+        match cloudthinker_client::ProjectConfig::discover_from(dir) {
+            Ok(Some(loaded)) => {
+                if let Some(name) = loaded.path.file_name().and_then(|n| n.to_str()) {
+                    found.push(name.to_string());
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                return local(
+                    Area::Project,
+                    "project",
+                    "Project",
+                    Status::Fail,
+                    format!("{err}"),
+                );
+            }
+        }
+    }
     let summary = if found.is_empty() {
-        "No AGENTS.md or CLAUDE.md in this folder".to_string()
+        "No AGENTS.md, CLAUDE.md, or .cloudthinker.yaml in this folder".to_string()
     } else {
-        format!("{} found", found.join(" and "))
+        format!("{} found", found.join(", "))
     };
     local(Area::Project, "project", "Project", Status::Pass, summary)
 }

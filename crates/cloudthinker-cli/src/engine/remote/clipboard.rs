@@ -173,6 +173,7 @@ async fn pipe(program: &str, args: &[&str], text: &str) -> bool {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .kill_on_drop(true)
         .spawn()
     else {
         return false;

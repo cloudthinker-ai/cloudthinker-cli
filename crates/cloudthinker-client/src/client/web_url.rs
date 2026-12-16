@@ -70,8 +70,13 @@ mod tests {
     fn build_web_url_uses_url_join_and_ws_id_query_seam() {
         let ws = Uuid::from_u128(1);
         assert_eq!(
-            build_web_url("https://app.cloudthinker.io/", WebPage::Vault, Some(ws), &[])
-                .expect("vault url"),
+            build_web_url(
+                "https://app.cloudthinker.io/",
+                WebPage::Vault,
+                Some(ws),
+                &[]
+            )
+            .expect("vault url"),
             "https://app.cloudthinker.io/vault?wsId=00000000-0000-0000-0000-000000000001"
         );
         assert_eq!(

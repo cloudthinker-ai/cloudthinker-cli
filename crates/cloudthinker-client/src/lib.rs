@@ -6,11 +6,13 @@
 
 mod agent_release;
 pub mod auth;
+pub mod automation_spec;
 mod cli_config;
 pub mod cli_log;
 pub mod cli_release;
 mod client;
 mod cloud;
+mod project_config;
 pub mod release_advisory;
 mod release_signature;
 pub use cloud::{CloudExecutionInput, CloudOutcome, CloudResult};
@@ -52,17 +54,20 @@ pub use auth::store::{
     CONFIG_DIR_ENV_VAR, CredentialProvenance, CredentialSource, EnvTokenStore, FileStore,
     StoredToken, StoredWorkspace, TOKEN_ENV_VAR, TokenStore, WorkspaceSelector, config_dir,
 };
+pub use automation_spec::{
+    AUTOMATION_MANIFEST_MAX_BYTES, AUTOMATION_MANIFEST_VERSION, AutomationFieldDiff,
+    AutomationImportPlan, AutomationManifest, AutomationPlanCounts, AutomationPlanEntry,
+    AutomationSpecItem, AutomationValidationIssue, automation_manifest_json_schema,
+    load_manifest_from_path, normalize_cron_expression, plan_automation_import,
+    slugify_automation_title, validate_action, validate_approval_level, validate_cron_expression,
+    validate_manifest,
+};
 pub use cli_config::{
     CliConfig, URL_ENV_VAR, cli_config_path, effective_default_url, resolve_base_url,
 };
 pub use client::{
     APPROVALS_DEFAULT_LIMIT, APPROVALS_MAX_LIMIT, ApprovalKind, ApprovalListQuery, ApprovalObject,
     ApprovalPage, ApprovalPerson, ApprovalSourceStatus, ApprovalState, ApprovalView, Unreported,
-};
-pub use client::{
-    AutomationDeleteOutcome, AutomationPagination, AutomationRunFeed, AutomationRunFeedItem,
-    AutomationRunHistory, AutomationRunHistoryList, AutomationRunStatus, AutomationTask,
-    AutomationTaskList, ChatStreamEvent, StreamOutcome, parse_sse_data_line,
 };
 pub use client::{
     AgentChatSelection, AgentKind, AgentMatch, AgentView, Agents, CliIdentity, ConnectionDetail,
@@ -84,6 +89,12 @@ pub use client::{
     VaultScope, VaultSetOutcome, WebPage, WorkPlan, WorkspaceView, Workspaces, build_web_url,
     display_origin, explicit_url, login_command, origin_of, other_origin, persistent_store,
     resolve_store, valid_setup_web_url, validate_connect_prefix, validate_vault_key,
+};
+pub use client::{AutomationCreateRequest, AutomationUpdateRequest};
+pub use client::{
+    AutomationDeleteOutcome, AutomationPagination, AutomationRunFeed, AutomationRunFeedItem,
+    AutomationRunHistory, AutomationRunHistoryList, AutomationRunStatus, AutomationTask,
+    AutomationTaskList, ChatStreamEvent, StreamOutcome, parse_sse_data_line,
 };
 pub use client::{
     BodyField, BodyInput, JsonDocument, PublicCall, PublicReply, PublicSpec, QueryValue,
@@ -119,6 +130,9 @@ pub use discovery::{
     cyber_discovery_identity_manifest, cyber_discovery_redact,
 };
 pub use error::{CtError, CtResult, is_retryable_status};
+pub use project_config::{
+    LoadedProjectConfig, PROJECT_CONFIG_FILES, ProjectConfig, VALID_LIST_FORMATS,
+};
 pub use review_url::{MrCoordinates, MrProvider, parse_mr_url};
 pub use toolpack::{install_tool, installed_tool_binary, tool_install_dir, tools_bin_root};
 pub use update_cache::{UpdateCache, update_cache_path};

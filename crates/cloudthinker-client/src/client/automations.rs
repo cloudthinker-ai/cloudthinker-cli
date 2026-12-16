@@ -57,6 +57,8 @@ pub struct AutomationTask {
     pub approval_level: Option<String>,
     pub action: Option<String>,
     pub target_conversation_id: Option<Uuid>,
+    #[serde(default)]
+    pub executor_cloud_connections: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +122,35 @@ pub struct AutomationDeleteOutcome {
     pub id: Uuid,
     pub title: Option<String>,
     pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutomationCreateRequest {
+    pub title: String,
+    pub context: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    pub executor_cloud_connections: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AutomationUpdateRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_cloud_connections: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -203,7 +234,12 @@ impl CtClient {
         Ok((status, text))
     }
 
-    fn automation_accept(&self, access: &str, status: u16, text: String) -> CtResult<(u16, String)> {
+    fn automation_accept(
+        &self,
+        access: &str,
+        status: u16,
+        text: String,
+    ) -> CtResult<(u16, String)> {
         if status == 401 {
             return Err(self.record_auth_failure(
                 access,
@@ -233,14 +269,16 @@ impl CtClient {
         Ok((status, text))
     }
 
-    pub async fn list_automations(
+    pub async fn list_automations_page(
         &self,
         search: Option<&str>,
         enable: Option<bool>,
+        skip: u64,
         limit: u64,
     ) -> CtResult<AutomationTaskList> {
+        let skip_str = skip.to_string();
         let limit_str = limit.to_string();
-        let mut query: Vec<(&str, &str)> = vec![("skip", "0"), ("limit", &limit_str)];
+        let mut query: Vec<(&str, &str)> = vec![("skip", &skip_str), ("limit", &limit_str)];
         if let Some(search) = search {
             query.push(("search", search));
         }
@@ -255,6 +293,90 @@ impl CtClient {
             .map_err(|e| CtError::Protocol(format!("invalid Automation list response: {e}")))
     }
 
+    pub async fn list_automations(
+        &self,
+        search: Option<&str>,
+        enable: Option<bool>,
+        limit: u64,
+    ) -> CtResult<AutomationTaskList> {
+        self.list_automations_page(search, enable, 0, limit).await
+    }
+
+    pub async fn list_all_automations(&self) -> CtResult<Vec<AutomationTask>> {
+        const MAX_PAGES: usize = 100;
+        let page_size: u64 = 200;
+        let mut all = Vec::new();
+        let mut seen: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+        let mut skip: u64 = 0;
+        for _ in 0..MAX_PAGES {
+            let page = self
+                .list_automations_page(None, None, skip, page_size)
+                .await?;
+            let count = page.data.len() as u64;
+            if count == 0 {
+                break;
+            }
+            let mut added = 0u64;
+            for task in page.data {
+                if seen.insert(task.id) {
+                    all.push(task);
+                    added += 1;
+                }
+            }
+            if added == 0 || all.len() as u64 >= page.meta.total_items {
+                break;
+            }
+            skip = skip.saturating_add(count);
+        }
+        Ok(all)
+    }
+
+    pub async fn create_automation(
+        &self,
+        req: &AutomationCreateRequest,
+        enable: bool,
+    ) -> CtResult<AutomationTask> {
+        let body = serde_json::to_vec(req)
+            .map_err(|e| CtError::Protocol(format!("failed encoding Automation request: {e}")))?;
+        let (_, resp) = self
+            .automation_request(
+                reqwest::Method::POST,
+                "/api/v1/automations/",
+                &[],
+                Some(body),
+            )
+            .await?;
+        let created: AutomationTask = serde_json::from_str(&resp)
+            .map_err(|e| CtError::Protocol(format!("invalid Automation create response: {e}")))?;
+        if !enable && created.enable {
+            return self
+                .set_automation_enabled(created.id, false)
+                .await
+                .map_err(|err| {
+                    CtError::Protocol(format!(
+                        "automation \"{}\" ({}) was created enabled, but pausing it failed: {err}. Pause manually with `cloudthinker automation pause {}`.",
+                        created.title, created.id, created.id
+                    ))
+                });
+        }
+        Ok(created)
+    }
+
+    pub async fn update_automation(
+        &self,
+        task_id: Uuid,
+        req: &AutomationUpdateRequest,
+    ) -> CtResult<AutomationTask> {
+        let path = format!("/api/v1/automations/{task_id}");
+        let body = serde_json::to_vec(req)
+            .map_err(|e| CtError::Protocol(format!("failed encoding Automation update: {e}")))?;
+        let (_, resp) = self
+            .automation_request(reqwest::Method::PUT, &path, &[], Some(body))
+            .await?;
+        serde_json::from_str(&resp)
+            .map_err(|e| CtError::Protocol(format!("invalid Automation update response: {e}")))
+    }
+
     pub async fn list_automation_runs(
         &self,
         limit: u64,
@@ -266,7 +388,12 @@ impl CtClient {
             query.push(("statuses", status));
         }
         let (_, body) = self
-            .automation_request(reqwest::Method::GET, "/api/v1/automations/runs", &query, None)
+            .automation_request(
+                reqwest::Method::GET,
+                "/api/v1/automations/runs",
+                &query,
+                None,
+            )
             .await?;
         serde_json::from_str(&body)
             .map_err(|e| CtError::Protocol(format!("invalid Automation runs response: {e}")))

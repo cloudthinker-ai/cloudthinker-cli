@@ -204,16 +204,14 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         let [.., a, b, c, d] = ip.octets();
         return is_public_v4(Ipv4Addr::new(a, b, c, d));
     }
-    let blocked: [(Ipv6Addr, u32); 9] = [
-        (Ipv6Addr::UNSPECIFIED, 128),
-        (Ipv6Addr::LOCALHOST, 128),
-        (Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, 0, 0), 96),
-        (Ipv6Addr::new(0x100, 0, 0, 0, 0, 0, 0, 0), 64),
+    if !in_v6(ip, Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0), 3) {
+        return false;
+    }
+    let blocked: [(Ipv6Addr, u32); 4] = [
+        (Ipv6Addr::new(0x2001, 0, 0, 0, 0, 0, 0, 0), 23),
         (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0), 32),
-        (Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7),
-        (Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10),
-        (Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),
-        (Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0, 0), 96),
+        (Ipv6Addr::new(0x2002, 0, 0, 0, 0, 0, 0, 0), 16),
+        (Ipv6Addr::new(0x3fff, 0, 0, 0, 0, 0, 0, 0), 20),
     ];
     !blocked.iter().any(|(net, prefix)| in_v6(ip, *net, *prefix))
 }
@@ -421,6 +419,9 @@ async fn read_head<R: AsyncRead + Unpin>(stream: &mut R) -> io::Result<Option<He
         let mut request = httparse::Request::new(&mut headers);
         match request.parse(&buf) {
             Ok(httparse::Status::Complete(len)) => {
+                if len > MAX_HEAD {
+                    return Ok(None);
+                }
                 return Ok(Some(Head {
                     method: request.method.unwrap_or_default().to_string(),
                     target: request.path.unwrap_or_default().to_string(),
@@ -443,9 +444,6 @@ async fn read_head<R: AsyncRead + Unpin>(stream: &mut R) -> io::Result<Option<He
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         buf.extend_from_slice(&chunk[..n]);
-        if buf.len() > MAX_HEAD {
-            buf.truncate(MAX_HEAD);
-        }
     }
 }
 
@@ -721,8 +719,13 @@ async fn check(
     if !allowlist_matches(&shared.allowlist.current(), &host) {
         return Err((host, Deny::NotListed));
     }
-    let addrs = match (shared.config.resolver)(host.clone(), port).await {
-        Ok(addrs) if !addrs.is_empty() => addrs,
+    let addrs = match tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        (shared.config.resolver)(host.clone(), port),
+    )
+    .await
+    {
+        Ok(Ok(addrs)) if !addrs.is_empty() => addrs,
         _ => return Err((host, Deny::Unresolved)),
     };
     if addrs

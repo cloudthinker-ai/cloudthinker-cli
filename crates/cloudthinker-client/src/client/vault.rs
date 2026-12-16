@@ -339,9 +339,7 @@ impl CtClient {
         scope: VaultScope,
         key: &str,
     ) -> CtResult<VaultDeleteOutcome> {
-        if key.is_empty() {
-            return Err(CtError::Usage("Vault key name cannot be empty.".into()));
-        }
+        validate_vault_key(key)?;
         let workspace_id = self.whoami().await?.workspace_id;
         let path = match scope {
             VaultScope::Personal => {
@@ -405,7 +403,9 @@ mod tests {
         mock_whoami(&server).await;
 
         Mock::given(method("GET"))
-            .and(path(format!("/api/v1/workspaces/{WS}/credentials/personal")))
+            .and(path(format!(
+                "/api/v1/workspaces/{WS}/credentials/personal"
+            )))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": [{
                     "id": Uuid::from_u128(100),

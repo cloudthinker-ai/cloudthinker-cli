@@ -63,11 +63,7 @@ pub struct SetOptions<'a> {
     pub json: bool,
 }
 
-pub async fn run_set(
-    base_url: &str,
-    workspace: Option<&str>,
-    options: SetOptions<'_>,
-) -> ExitCode {
+pub async fn run_set(base_url: &str, workspace: Option<&str>, options: SetOptions<'_>) -> ExitCode {
     let value = match read_secret_value(options.value_stdin, options.from_env) {
         Ok(v) => v,
         Err(error) => return exit::report(&error),
@@ -76,7 +72,7 @@ pub async fn run_set(
         Ok(client) => client,
         Err(error) => return exit::report(&error),
     };
-    if !options.yes && io::stdin().is_terminal() {
+    if !options.yes {
         let list_scope = match options.scope {
             VaultScope::Personal => VaultListScope::Personal,
             VaultScope::Shared => VaultListScope::Shared,
@@ -84,21 +80,21 @@ pub async fn run_set(
         if let Ok(listed) = client.list_vault_keys(list_scope, Some(options.key)).await
             && listed.keys.iter().any(|k| k.key == options.key)
         {
-            eprint!(
-                "Warning: {} already exists in {} Vault and will be overwritten. Continue? [y/N] ",
-                options.key,
-                options.scope.label()
-            );
-            let mut answer = String::new();
-            if let Err(e) = io::stdin().read_line(&mut answer) {
+            let safe_key = output::terminal_text(options.key);
+            if !crate::engine::confirm::interactive() {
                 return exit::report(&CtError::Usage(format!(
-                    "Could not read confirmation: {e}"
+                    "{safe_key} already exists in {} Vault. Pass --yes to overwrite without a terminal.",
+                    options.scope.label()
                 )));
             }
-            let trimmed = answer.trim().to_ascii_lowercase();
-            if trimmed != "y" && trimmed != "yes" {
+            let prompt = format!(
+                "Warning: {safe_key} already exists in {} Vault and will be overwritten. Continue? [y/N] ",
+                options.scope.label()
+            );
+            let mut stdin = io::stdin().lock();
+            if !crate::engine::confirm::ask(&prompt, "Vault key was not overwritten", &mut stdin) {
                 output::progress("Cancelled.");
-                return ExitCode::Ok;
+                return ExitCode::JobFailed;
             }
         }
     }
@@ -113,9 +109,10 @@ pub async fn run_set(
         )
         .await;
     render_fetched(result, options.json, |saved| {
-        println!("Saved {} to {} Vault.", saved.key, saved.scope.label());
+        let safe_key = output::terminal_text(&saved.key);
+        println!("Saved {safe_key} to {} Vault.", saved.scope.label());
         if let Some(hint) = saved.hint.as_deref() {
-            println!("{hint}");
+            println!("{}", output::terminal_text(hint));
         }
         Ok(())
     })
@@ -129,21 +126,21 @@ pub async fn run_delete(
     yes: bool,
     json: bool,
 ) -> ExitCode {
+    if let Err(err) = cloudthinker_client::validate_vault_key(key) {
+        return exit::report(&err);
+    }
     if !yes {
-        if !io::stdin().is_terminal() {
+        if !crate::engine::confirm::interactive() {
             return exit::report(&CtError::Usage(
                 "Pass --yes to delete a Vault key without a terminal.".into(),
             ));
         }
-        eprint!("Delete {} from {} Vault? [y/N] ", key, scope.label());
-        let mut answer = String::new();
-        if let Err(e) = io::stdin().read_line(&mut answer) {
-            return exit::report(&CtError::Usage(format!("Could not read confirmation: {e}")));
-        }
-        let trimmed = answer.trim().to_ascii_lowercase();
-        if trimmed != "y" && trimmed != "yes" {
+        let safe_key = output::terminal_text(key);
+        let prompt = format!("Delete {safe_key} from {} Vault? [y/N] ", scope.label());
+        let mut stdin = io::stdin().lock();
+        if !crate::engine::confirm::ask(&prompt, "Vault key was not deleted", &mut stdin) {
             output::progress("Cancelled.");
-            return ExitCode::Ok;
+            return ExitCode::JobFailed;
         }
     }
     let client = match build_client(base_url, workspace) {
@@ -200,7 +197,9 @@ fn check_value_size(value: String) -> Result<String, CtError> {
         )));
     }
     if value.contains('\0') {
-        return Err(CtError::Usage("Vault value must not contain NUL bytes.".into()));
+        return Err(CtError::Usage(
+            "Vault value must not contain NUL bytes.".into(),
+        ));
     }
     Ok(value)
 }
@@ -247,8 +246,17 @@ pub async fn run_import(
         Err(error) => return exit::report(&CtError::Usage(error)),
     };
     if entries.is_empty() {
-        println!("No key=value entries found in {}.", options.path.display());
-        return ExitCode::Ok;
+        let report = ImportReport {
+            scope: options.scope.label(),
+            dry_run: options.dry_run,
+            created: Vec::new(),
+            updated: Vec::new(),
+            failed: Vec::new(),
+        };
+        return render_fetched(Ok(report), options.json, |_| {
+            println!("No key=value entries found in {}.", options.path.display());
+            Ok(())
+        });
     }
     let client = match build_client(base_url, workspace) {
         Ok(client) => client,
@@ -296,7 +304,7 @@ pub async fn run_import(
         });
     }
     if !to_update.is_empty() && !options.yes {
-        if !io::stdin().is_terminal() {
+        if !crate::engine::confirm::interactive() {
             return exit::report(&CtError::Usage(format!(
                 "Import would overwrite {} existing key(s) in {} Vault ({}). Pass --yes to confirm or --dry-run to preview.",
                 to_update.len(),
@@ -304,22 +312,16 @@ pub async fn run_import(
                 to_update.join(", ")
             )));
         }
-        eprint!(
+        let prompt = format!(
             "Warning: {} existing key(s) in {} Vault will be overwritten ({}). Continue? [y/N] ",
             to_update.len(),
             options.scope.label(),
             to_update.join(", ")
         );
-        let mut answer = String::new();
-        if let Err(err) = io::stdin().read_line(&mut answer) {
-            return exit::report(&CtError::Usage(format!(
-                "Could not read confirmation: {err}"
-            )));
-        }
-        let trimmed = answer.trim().to_ascii_lowercase();
-        if trimmed != "y" && trimmed != "yes" {
+        let mut stdin = io::stdin().lock();
+        if !crate::engine::confirm::ask(&prompt, "Vault import was cancelled", &mut stdin) {
             output::progress("Cancelled.");
-            return ExitCode::Ok;
+            return ExitCode::JobFailed;
         }
     }
     let mut created = Vec::new();
@@ -397,8 +399,8 @@ pub fn parse_dotenv(content: &str) -> Result<Vec<(String, String)>, String> {
         if let Err(err) = cloudthinker_client::validate_vault_key(key) {
             return Err(format!("Line {}: {err}", idx + 1));
         }
-        let val = parse_dotenv_value(raw_val.trim())
-            .map_err(|msg| format!("Line {}: {msg}", idx + 1))?;
+        let val =
+            parse_dotenv_value(raw_val.trim()).map_err(|msg| format!("Line {}: {msg}", idx + 1))?;
         if let Some(slot) = entries.iter_mut().find(|(k, _)| k == key) {
             slot.1 = val;
         } else {

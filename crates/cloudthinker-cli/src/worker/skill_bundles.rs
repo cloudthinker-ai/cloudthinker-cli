@@ -569,8 +569,8 @@ fn open_lock(root: &Path, name: &str) -> Result<File, &'static str> {
     let file = options
         .open(&path)
         .map_err(|_| "BUNDLE_CACHE_UNAVAILABLE")?;
-    let metadata = fs::symlink_metadata(&path).map_err(|_| "BUNDLE_CACHE_UNAVAILABLE")?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
+    let metadata = file.metadata().map_err(|_| "BUNDLE_CACHE_UNAVAILABLE")?;
+    if !metadata.is_file() {
         return Err("BUNDLE_CACHE_CORRUPT");
     }
     #[cfg(unix)]
@@ -581,7 +581,7 @@ fn open_lock(root: &Path, name: &str) -> Result<File, &'static str> {
         {
             return Err("BUNDLE_CACHE_CORRUPT");
         }
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+        file.set_permissions(fs::Permissions::from_mode(0o600))
             .map_err(|_| "BUNDLE_CACHE_UNAVAILABLE")?;
     }
     Ok(file)

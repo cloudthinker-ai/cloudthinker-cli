@@ -227,7 +227,51 @@ impl CtClient {
             let content_type = content.content_type;
             let content_url = url::Url::parse(&content.content_url)
                 .map_err(|_| CtError::Protocol("context content URL was invalid".into()))?;
-            if !matches!(content_url.scheme(), "http" | "https") {
+            let base_is_loopback = url::Url::parse(&self.base_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .is_some_and(|h| matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]"));
+            if !base_is_loopback {
+                if content_url.scheme() != "https" {
+                    return Err(CtError::Protocol(
+                        "context content URL must use https".into(),
+                    ));
+                }
+                if let Some(host) = content_url.host() {
+                    let forbidden = match host {
+                        url::Host::Domain(d) => {
+                            d.eq_ignore_ascii_case("localhost") || d.ends_with(".local")
+                        }
+                        url::Host::Ipv4(ip) => {
+                            ip.is_private()
+                                || ip.is_loopback()
+                                || ip.is_link_local()
+                                || ip.is_unspecified()
+                        }
+                        url::Host::Ipv6(ip) => {
+                            let seg0 = ip.segments()[0];
+                            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+                            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                            let mapped_forbidden = ip.to_ipv4_mapped().is_some_and(|v4| {
+                                v4.is_private()
+                                    || v4.is_loopback()
+                                    || v4.is_link_local()
+                                    || v4.is_unspecified()
+                            });
+                            ip.is_loopback()
+                                || ip.is_unspecified()
+                                || is_ula
+                                || is_link_local
+                                || mapped_forbidden
+                        }
+                    };
+                    if forbidden {
+                        return Err(CtError::Protocol(
+                            "context content URL pointed to a non-public host".into(),
+                        ));
+                    }
+                }
+            } else if !matches!(content_url.scheme(), "http" | "https") {
                 return Err(CtError::Protocol(
                     "context content URL used an unsupported scheme".into(),
                 ));

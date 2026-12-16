@@ -25,12 +25,11 @@ pub fn emit_agents(agents: &[AgentView], json: bool) -> Result<(), String> {
         empty_hint: "No agents in this workspace. Check your selected workspace with cloudthinker whoami.",
     };
     render::render_list(&spec, &agents, json)?;
-    if !agents.is_empty()
-        && !json
-        && !render::current().quiet
-        && render::current().format.is_none()
+    if !agents.is_empty() && !json && !render::current().quiet && render::current().format.is_none()
     {
-        progress("Use an eligible custom agent UUID or alias with `cloudthinker chat --agent <id-or-alias>`.");
+        progress(
+            "Use an eligible custom agent UUID or alias with `cloudthinker chat --agent <id-or-alias>`.",
+        );
     }
     Ok(())
 }

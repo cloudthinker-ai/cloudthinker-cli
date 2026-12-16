@@ -46,7 +46,7 @@ pub fn emit_trace(trace: &ConversationTrace, json: bool) -> Result<(), String> {
             trace
                 .summary
                 .credits
-                .map_or_else(|| "unknown".to_string(), |value| format!("{value:.4}")),
+                .map_or_else(|| "unknown".to_string(), format_credits),
             trace.summary.messages_without_usage,
             trace.summary.messages_with_unknown_tokens
         ),
@@ -80,7 +80,7 @@ pub fn emit_trace(trace: &ConversationTrace, json: bool) -> Result<(), String> {
                 message
                     .usage
                     .credits
-                    .map_or_else(|| "unknown".to_string(), |value| format!("{value:.4}")),
+                    .map_or_else(|| "unknown".to_string(), format_credits),
                 message.usage.records,
                 message.usage.token_records
             ),
@@ -134,4 +134,13 @@ pub fn emit_trace(trace: &ConversationTrace, json: bool) -> Result<(), String> {
         ),
     )?;
     Ok(())
+}
+
+fn format_credits(value: f64) -> String {
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    if normalized > 0.0 && normalized < 0.0001 {
+        "<0.0001".to_string()
+    } else {
+        format!("{normalized:.4}")
+    }
 }

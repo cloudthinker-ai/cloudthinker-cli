@@ -3678,6 +3678,10 @@
           "provider": {
             "$ref": "#/components/schemas/CodeReviewProvider"
           },
+          "queue_info": {
+            "$ref": "#/components/schemas/ReviewQueueInfo",
+            "nullable": true
+          },
           "queue_position": {
             "nullable": true,
             "title": "Queue Position",
@@ -3700,6 +3704,10 @@
           },
           "review_effort": {
             "$ref": "#/components/schemas/ReviewEffort",
+            "nullable": true
+          },
+          "review_stage": {
+            "$ref": "#/components/schemas/ReviewStage",
             "nullable": true
           },
           "review_status": {
@@ -9723,6 +9731,21 @@
         "title": "PortKind",
         "type": "string"
       },
+      "QueueReason": {
+        "description": "Structured reason a Code Review start is waiting or paused.",
+        "enum": [
+          "workspace_cap",
+          "org_cap",
+          "setup_busy",
+          "disk_full",
+          "retry_timeout",
+          "retry_unavailable",
+          "retry_provider",
+          "live_stream"
+        ],
+        "title": "QueueReason",
+        "type": "string"
+      },
       "QuickWinClass": {
         "enum": [
           "quick_win",
@@ -10576,6 +10599,66 @@
           "heavy"
         ],
         "title": "ReviewEffort",
+        "type": "string"
+      },
+      "ReviewQueueInfo": {
+        "description": "Typed queue status projected to the Review UI (no infra jargon or em-dashes).",
+        "properties": {
+          "active_runs": {
+            "nullable": true,
+            "title": "Active Runs",
+            "type": "integer"
+          },
+          "cap": {
+            "nullable": true,
+            "title": "Cap",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "position": {
+            "nullable": true,
+            "title": "Position",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/QueueReason"
+          },
+          "retry_attempt": {
+            "nullable": true,
+            "title": "Retry Attempt",
+            "type": "integer"
+          },
+          "retry_in_seconds": {
+            "nullable": true,
+            "title": "Retry In Seconds",
+            "type": "integer"
+          },
+          "retry_max": {
+            "nullable": true,
+            "title": "Retry Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "message"
+        ],
+        "title": "ReviewQueueInfo",
+        "type": "object"
+      },
+      "ReviewStage": {
+        "description": "Customer-facing lifecycle stage of a Code Review run.",
+        "enum": [
+          "queued",
+          "preparing",
+          "reviewing",
+          "done",
+          "failed"
+        ],
+        "title": "ReviewStage",
         "type": "string"
       },
       "ReviewStatus": {

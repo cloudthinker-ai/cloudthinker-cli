@@ -27,7 +27,7 @@ Use `cloudthinker --help` and `cloudthinker <command> --help` for exact syntax w
 Read every module whose signal matches the task:
 
 - `cloudthinker --skill auth` ([auth.md](auth.md)): login, identity, host selection, listing accessible workspaces, workspace selection, authentication errors.
-- `cloudthinker --skill automation` ([automation.md](automation.md)): list, inspect, trigger, watch, pause, resume, or delete workspace Automations and view recent runs.
+- `cloudthinker --skill automation` ([automation.md](automation.md)): list, inspect, create, export/import YAML (Automation-as-Code), validate schema, trigger with final answer, trace logs, pause, resume, or delete workspace Automations.
 - `cloudthinker --skill api` ([api.md](api.md)): read or change workspace data through the public API (incidents, signals, reviews, releases, cost, Cyber, Connections, runs, approvals) with `cloudthinker api` and `cloudthinker <module> <resource> <verb>`.
 - `cloudthinker --skill cloud` ([cloud.md](cloud.md)): use Connections and MCP directly from your own agent, load guides and schemas, execute in cloud and follow approval.
 - `cloudthinker --skill connections` ([connections.md](connections.md)): list workspace Connections, check or wait for a connection test, retry or disconnect one, or give the user the page that adds one.

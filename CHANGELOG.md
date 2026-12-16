@@ -1,3 +1,11 @@
+## [0.13.14]
+
+- Manage Automations as Code with Markdown + YAML frontmatter (`cloudthinker automation export --dir .cloudthinker/automations`, `import <path>` preview by default with `--apply` and opt-in `--prune`, `test <file.md>` one-off dry-run, `create [--disabled]`, and `schema`).
+- Print the agent's final answer directly from `cloudthinker automation run <id> --wait`, and render the latest run's conversation trace in one step with `cloudthinker automation logs <id> --trace`.
+- Safely manage CLI defaults with atomic `cloudthinker config ls`, `get`, `set`, `unset`, `path`, and `validate`, plus repo-scoped `.cloudthinker.yaml` overrides (`workspace`, `agent`, `format`, `url`) surfaced in `whoami` and `doctor`.
+- Harden CLI reliability, billing diagnostics, and security: clean `BrokenPipe` handling across list commands, strict NDJSON for `chat --stream --json`, dedicated HTTP 402 Billing guidance, Vault key path validation, bounded SSE/policy/proxy reads, and atomic `O_EXCL` file writes.
+- Format CLI Rust sources with rustfmt and update `serde_json` to `1.0.157`.
+
 ## [0.13.13]
 
 - Manage workspace Automations from the CLI with `cloudthinker automation ls`, `runs`, `show`, `run --wait`, `logs`, `pause`, `resume`, and `delete`.

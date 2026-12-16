@@ -714,28 +714,37 @@ pub async fn run_watch(
     }
 
     let cfg = WatchConfig::for_run(Duration::from_secs(timeout_secs));
-    let outcome = watch(
-        async || {
-            let view = client.lookup_review(&coords).await?;
-            if view.status.is_terminal() {
-                Ok(Poll::Terminal(view))
-            } else {
-                Ok(Poll::Pending)
-            }
-        },
-        &cfg,
-    )
-    .await;
+    let interrupted = super::chat::listen_for_interrupt();
+    let outcome = tokio::select! {
+        res = watch(
+            async || {
+                let view = client.lookup_review(&coords).await?;
+                if view.status.is_terminal() {
+                    Ok(Poll::Terminal(view))
+                } else {
+                    Ok(Poll::Pending)
+                }
+            },
+            &cfg,
+        ) => Some(res),
+        () = interrupted => None,
+    };
 
     match outcome {
-        Ok(view) => finish_watch(&view, json, fail_on),
-        Err(CtError::Timeout(_)) => {
+        None => {
+            output::progress(&format!(
+                "Stopped waiting. The review continues server-side — resume with: cloudthinker review status {url}"
+            ));
+            ExitCode::Interrupted
+        }
+        Some(Ok(view)) => finish_watch(&view, json, fail_on),
+        Some(Err(CtError::Timeout(_))) => {
             output::progress(&format!(
                 "Timed out. The review continues server-side — resume with: cloudthinker review status {url}"
             ));
             ExitCode::Timeout
         }
-        Err(err) => report_lookup_error(&err, url),
+        Some(Err(err)) => report_lookup_error(&err, url),
     }
 }
 

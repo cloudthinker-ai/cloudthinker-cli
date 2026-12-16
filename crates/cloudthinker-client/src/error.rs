@@ -105,7 +105,7 @@ impl CtError {
 /// Statuses whose `detail` is already the full user line.
 fn api_line(status: u16, detail: Option<&str>) -> String {
     match (status, detail) {
-        (403 | 407 | 429 | 500..=599, Some(line)) => line.to_owned(),
+        (402 | 403 | 407 | 429 | 500..=599, Some(line)) => line.to_owned(),
         (_, Some(note)) if note.starts_with(REQUEST_ID_NOTE) => {
             format!("API error {status} {note}")
         }
@@ -169,6 +169,12 @@ fn status_line(
         401 => CtError::Api {
             status,
             detail: skew,
+        },
+        402 => CtError::Api {
+            status,
+            detail: Some(detail.unwrap_or_else(|| {
+                "Your organization is out of credits. Add credits or turn on Pay-As-You-Go in Billing, then try again.".into()
+            })),
         },
         407 => CtError::Api {
             status,

@@ -571,16 +571,22 @@ async fn container_check(detection: Detection) -> Check {
         container::default_proxy_image(),
         container::default_sandbox_image(),
     ] {
-        let present = tokio::process::Command::new(&runtime.program)
-            .args(container::image_present_argv(&image))
-            .env_clear()
-            .envs(container::client_env())
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .await
-            .is_ok_and(|status| status.success());
+        let present = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            tokio::process::Command::new(&runtime.program)
+                .args(container::image_present_argv(&image))
+                .env_clear()
+                .envs(container::client_env())
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .status(),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .is_some_and(|status| status.success());
         if !present {
             missing.push(image);
         }

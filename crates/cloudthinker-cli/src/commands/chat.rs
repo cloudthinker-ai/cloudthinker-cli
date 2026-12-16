@@ -178,14 +178,15 @@ async fn stream_and_finish(
                 .stream_conversation_events(conversation_id, last_event_id.as_deref(), |event| {
                     if json {
                         if let Ok(line) = serde_json::to_string(&event) {
-                            println!("{line}");
+                            let _ = output::print_text(&format!("{line}\n"));
                         }
                         return;
                     }
                     match event {
                         ChatStreamEvent::Text { content } => {
                             streamed_any_text = true;
-                            let _ = std::io::stdout().write_all(content.as_bytes());
+                            let safe = output::terminal_lines(&content);
+                            let _ = std::io::stdout().write_all(safe.as_bytes());
                             let _ = std::io::stdout().flush();
                         }
                         ChatStreamEvent::ToolStart { name } => {
@@ -229,7 +230,7 @@ async fn stream_and_finish(
 
     if interrupted_signal {
         if streamed_any_text && !json {
-            println!();
+            let _ = output::print_text("\n");
         }
         output::progress(&format!(
             "Stopped waiting. The run continues server-side — resume with: cloudthinker chat status {run_id} --wait"
@@ -240,14 +241,16 @@ async fn stream_and_finish(
     match outcome {
         Some(Ok(Ok(StreamOutcome::Completed))) => {
             if streamed_any_text && !json {
-                println!();
+                let _ = output::print_text("\n");
             }
             match client.get_run(run_id).await {
                 Ok(view) if view.status.is_terminal() => {
-                    finish_with_options(&view, json, streamed_any_text)
+                    finish_with_mode(&view, json, streamed_any_text, json)
                 }
                 Ok(_) => {
-                    let remaining = timeout_secs.saturating_sub(started.elapsed().as_secs()).max(1);
+                    let remaining = timeout_secs
+                        .saturating_sub(started.elapsed().as_secs())
+                        .max(1);
                     wait_for_run(
                         client,
                         WaitOptions {
@@ -267,7 +270,7 @@ async fn stream_and_finish(
         }
         Some(Err(_)) => {
             if streamed_any_text && !json {
-                println!();
+                let _ = output::print_text("\n");
             }
             output::progress(&format!(
                 "Timed out. The run continues server-side — resume with: cloudthinker chat status {run_id}"
@@ -280,9 +283,11 @@ async fn stream_and_finish(
         | Some(Ok(Err(_)))
         | None => {
             if streamed_any_text && !json {
-                println!();
+                let _ = output::print_text("\n");
             }
-            let remaining = timeout_secs.saturating_sub(started.elapsed().as_secs()).max(1);
+            let remaining = timeout_secs
+                .saturating_sub(started.elapsed().as_secs())
+                .max(1);
             wait_for_run(
                 client,
                 WaitOptions {
@@ -484,9 +489,9 @@ fn waiting_line(status: Option<RunStatus>, elapsed: Duration) -> String {
             "CloudThinker is working — {} ({secs}s). Ctrl-C stops waiting; the run continues",
             output::status_label(status)
         ),
-        None => format!(
-            "CloudThinker is working ({secs}s). Ctrl-C stops waiting; the run continues"
-        ),
+        None => {
+            format!("CloudThinker is working ({secs}s). Ctrl-C stops waiting; the run continues")
+        }
     }
 }
 
@@ -578,9 +583,27 @@ pub async fn run_list(
 
 /// Render a terminal run and pick its exit code.
 fn finish_with_options(view: &RunView, json: bool, suppress_answer_stdout: bool) -> ExitCode {
-    if json && let Err(err) = output::emit_json(&ChatEnvelope::from_view(view)) {
-        output::eprintln_error(&err);
-        return ExitCode::JobFailed;
+    finish_with_mode(view, json, suppress_answer_stdout, false)
+}
+
+fn finish_with_mode(
+    view: &RunView,
+    json: bool,
+    suppress_answer_stdout: bool,
+    compact_ndjson: bool,
+) -> ExitCode {
+    if json {
+        let emitted = if compact_ndjson {
+            serde_json::to_string(&ChatEnvelope::from_view(view))
+                .map_err(|e| format!("failed encoding JSON: {e}"))
+                .and_then(|line| output::print_text(&format!("{line}\n")))
+        } else {
+            output::emit_json(&ChatEnvelope::from_view(view))
+        };
+        if let Err(err) = emitted {
+            output::eprintln_error(&err);
+            return ExitCode::JobFailed;
+        }
     }
 
     output::continuation_hint(view.conversation_id, view.web_url.as_deref());

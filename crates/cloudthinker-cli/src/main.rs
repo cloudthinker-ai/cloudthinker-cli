@@ -323,14 +323,18 @@ enum Command {
     Workspace(WorkspaceArgs),
     #[command(about = "Export your workspace Policy, preview an import, or explicitly apply it.")]
     Policy(PolicyArgs),
-    #[command(about = "List, set, import, or delete Personal and Shared Vault keys in your workspace.")]
+    #[command(
+        about = "List, set, import, or delete Personal and Shared Vault keys in your workspace."
+    )]
     Vault(VaultArgs),
     #[command(
         about = "List, inspect, trigger, watch, pause, resume, or delete workspace Automations.",
         visible_alias = "automations"
     )]
     Automation(AutomationArgs),
-    #[command(about = "Open your active CloudThinker workspace or a specific page in your browser.")]
+    #[command(
+        about = "Open your active CloudThinker workspace or a specific page in your browser."
+    )]
     Open(OpenArgs),
     /// Log in. Over SSH or without a display, it shows a short code instead of a browser.
     Login(LoginArgs),
@@ -455,7 +459,9 @@ enum AuthSub {
         /// Workspace ID or exact name.
         workspace: String,
     },
-    #[command(about = "Re-authenticate in your browser to add or reset CLI step-up scopes (e.g. vault:delete).")]
+    #[command(
+        about = "Re-authenticate in your browser to add or reset CLI step-up scopes (e.g. vault:delete)."
+    )]
     Refresh {
         #[arg(
             long = "scope",
@@ -1366,7 +1372,11 @@ enum ApprovalsSub {
         request_id: Uuid,
         #[arg(long, help = "Optional note recorded with your approval.")]
         reason: Option<String>,
-        #[arg(long, short = 'y', help = "Approve without asking for interactive confirmation.")]
+        #[arg(
+            long,
+            short = 'y',
+            help = "Approve without asking for interactive confirmation."
+        )]
         yes: bool,
         #[arg(long, help = "Print JSON on stdout instead of text.")]
         json: bool,
@@ -1377,7 +1387,11 @@ enum ApprovalsSub {
         request_id: Uuid,
         #[arg(long, help = "Required explanation for denying the approval request.")]
         reason: String,
-        #[arg(long, short = 'y', help = "Deny without asking for interactive confirmation.")]
+        #[arg(
+            long,
+            short = 'y',
+            help = "Deny without asking for interactive confirmation."
+        )]
         yes: bool,
         #[arg(long, help = "Print JSON on stdout instead of text.")]
         json: bool,
@@ -1454,7 +1468,7 @@ enum RecommendationsSub {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  cloudthinker automation ls\n  cloudthinker automation runs --status failed\n  cloudthinker automation show \"Nightly audit\"\n  cloudthinker automation run \"Nightly audit\" --wait\n  cloudthinker automation logs \"Nightly audit\" --limit 10\n  cloudthinker automation pause \"Nightly audit\"\n  cloudthinker automation resume \"Nightly audit\"\n  cloudthinker automation delete \"Nightly audit\" --yes"
+    after_help = "Examples:\n  cloudthinker automation ls\n  cloudthinker automation runs --status failed\n  cloudthinker automation show \"Nightly audit\"\n  cloudthinker automation create --title \"Nightly audit\" --prompt \"Check cluster health\" --schedule \"0 2 * * *\" --disabled\n  cloudthinker automation export --dir .cloudthinker/automations\n  cloudthinker automation test .cloudthinker/automations/nightly-audit.md\n  cloudthinker automation import .cloudthinker/automations\n  cloudthinker automation import .cloudthinker/automations --apply\n  cloudthinker automation schema\n  cloudthinker automation run \"Nightly audit\" --wait\n  cloudthinker automation logs \"Nightly audit\" --trace\n  cloudthinker automation pause \"Nightly audit\"\n  cloudthinker automation resume \"Nightly audit\"\n  cloudthinker automation delete \"Nightly audit\" --yes"
 )]
 struct AutomationArgs {
     #[command(subcommand)]
@@ -1463,13 +1477,24 @@ struct AutomationArgs {
 
 #[derive(Debug, Subcommand)]
 enum AutomationSub {
-    #[command(about = "List automations in the active workspace.", visible_alias = "list")]
+    #[command(
+        about = "List automations in the active workspace.",
+        visible_alias = "list"
+    )]
     Ls {
         #[arg(long, help = "Filter automations whose title matches this text.")]
         search: Option<String>,
-        #[arg(long, conflicts_with = "paused", help = "Only show enabled automations.")]
+        #[arg(
+            long,
+            conflicts_with = "paused",
+            help = "Only show enabled automations."
+        )]
         enabled: bool,
-        #[arg(long, conflicts_with = "enabled", help = "Only show paused automations.")]
+        #[arg(
+            long,
+            conflicts_with = "enabled",
+            help = "Only show paused automations."
+        )]
         paused: bool,
         #[arg(
             long,
@@ -1513,7 +1538,10 @@ enum AutomationSub {
     Run {
         #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
         automation: String,
-        #[arg(long, help = "Wait until the triggered run finishes and return its exit status.")]
+        #[arg(
+            long,
+            help = "Wait until the triggered run finishes and return its exit status."
+        )]
         wait: bool,
         #[arg(
             long,
@@ -1541,9 +1569,146 @@ enum AutomationSub {
             help = "Filter by run status (e.g. pending, running, succeeded, failed, required_approval)."
         )]
         status: Option<String>,
+        #[arg(
+            long,
+            help = "Render the conversation trace of the latest matching run directly."
+        )]
+        trace: bool,
         #[arg(long, help = "Print JSON on stdout instead of text.")]
         json: bool,
     },
+    #[command(about = "Create a new workspace automation.")]
+    Create {
+        #[arg(
+            long,
+            value_name = "TITLE",
+            help = "Unique automation title (1-255 chars)."
+        )]
+        title: String,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            conflicts_with = "prompt_file",
+            help = "Instructions the agent executes on each run."
+        )]
+        prompt: Option<String>,
+        #[arg(
+            long,
+            value_name = "PATH",
+            conflicts_with = "prompt",
+            help = "Read the automation prompt from a UTF-8 file."
+        )]
+        prompt_file: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "CRON",
+            help = "5-field cron expression (e.g. `0 2 * * *`) or macro (`@daily`). Omit for manual/event-only."
+        )]
+        schedule: Option<String>,
+        #[arg(
+            long,
+            value_name = "LEVEL",
+            help = "Approval policy: manual, auto_rules_ask, auto_rules_refuse, auto_ai_ask, or auto_ai_refuse. Omit to inherit workspace policy."
+        )]
+        approval_level: Option<String>,
+        #[arg(
+            long,
+            value_name = "ACTION",
+            help = "Session behavior: start_session (new conversation per run) or message_session (continue one conversation)."
+        )]
+        action: Option<String>,
+        #[arg(
+            long,
+            help = "Create the automation paused so a human can review and resume it before the first scheduled run."
+        )]
+        disabled: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(
+        about = "Export one or all workspace automations as Markdown files (--dir) or YAML (--output)."
+    )]
+    Export {
+        #[arg(
+            value_name = "ID_OR_TITLE",
+            help = "Optional automation UUID or exact title; omit to export all workspace automations."
+        )]
+        automation: Option<String>,
+        #[arg(
+            long,
+            short = 'd',
+            value_name = "DIR",
+            conflicts_with = "output",
+            help = "Write one Markdown file (YAML frontmatter + prompt body) per automation into this folder."
+        )]
+        dir: Option<PathBuf>,
+        #[arg(
+            long,
+            short = 'o',
+            value_name = "PATH",
+            conflicts_with = "dir",
+            help = "Write YAML (or single-automation `.md`) atomically to this file instead of stdout."
+        )]
+        output: Option<PathBuf>,
+        #[arg(long, help = "Overwrite existing files in --dir or --output.")]
+        force: bool,
+    },
+    #[command(
+        about = "Preview an Automation folder (`.md` files) or manifest file; write changes only with --apply."
+    )]
+    Import {
+        #[arg(
+            value_name = "PATH",
+            help = "Path to a folder of `.md` automations, a single `.md` file, or a `.yaml` manifest."
+        )]
+        file: PathBuf,
+        #[arg(
+            long,
+            help = "Write the planned changes to the workspace (omitting --apply runs a safe dry-run preview)."
+        )]
+        apply: bool,
+        #[arg(
+            long,
+            help = "Delete workspace automations not present in the source (requires confirmation or --yes when applying)."
+        )]
+        prune: bool,
+        #[arg(
+            long,
+            short = 'y',
+            help = "Confirm destructive --prune deletions without prompting."
+        )]
+        yes: bool,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(
+        about = "Validate and dry-run a local automation `.md` file once without changing live schedules."
+    )]
+    Test {
+        #[arg(
+            value_name = "FILE",
+            help = "Path to a local automation `.md` (or single-entry `.yaml`) file."
+        )]
+        file: PathBuf,
+        #[arg(
+            long,
+            value_name = "AGENT",
+            help = "Optional agent alias or UUID to run the test with."
+        )]
+        agent: Option<String>,
+        #[arg(long, help = "Stream live progress and answer text as the test runs.")]
+        stream: bool,
+        #[arg(
+            long,
+            default_value_t = DEFAULT_TIMEOUT_SECS,
+            help = "Stop waiting after this many seconds."
+        )]
+        timeout: u64,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
+    },
+    #[command(about = "Print the JSON Schema for automations.yaml manifests.")]
+    Schema,
     #[command(about = "Pause an automation so scheduled triggers stop firing.")]
     Pause {
         #[arg(value_name = "ID_OR_TITLE", help = "Automation UUID or exact title.")]
@@ -1620,18 +1785,27 @@ enum VaultSub {
         scope: VaultWriteScopeArg,
         #[arg(long, help = "Read the key value from stdin.")]
         value_stdin: bool,
-        #[arg(long, help = "Read the key value from this local environment variable.")]
+        #[arg(
+            long,
+            help = "Read the key value from this local environment variable."
+        )]
         from_env: Option<String>,
         #[arg(long, help = "Optional short description of what this key is for.")]
         description: Option<String>,
         #[arg(long, help = "Store as a plain (non-secret) configuration value.")]
         plain: bool,
-        #[arg(long, short = 'y', help = "Overwrite an existing key without prompting.")]
+        #[arg(
+            long,
+            short = 'y',
+            help = "Overwrite an existing key without prompting."
+        )]
         yes: bool,
         #[arg(long, help = "Print JSON on stdout instead of text.")]
         json: bool,
     },
-    #[command(about = "Bulk import KEY=VALUE entries from a .env file into Personal or Shared Vault.")]
+    #[command(
+        about = "Bulk import KEY=VALUE entries from a .env file into Personal or Shared Vault."
+    )]
     Import {
         #[arg(help = "Path to a UTF-8 .env file containing KEY=VALUE assignments.")]
         path: PathBuf,
@@ -1642,14 +1816,20 @@ enum VaultSub {
             help = "Target Vault scope: personal or shared."
         )]
         scope: VaultWriteScopeArg,
-        #[arg(long, help = "Preview creates and overwrites without writing to Vault.")]
+        #[arg(
+            long,
+            help = "Preview creates and overwrites without writing to Vault."
+        )]
         dry_run: bool,
         #[arg(long, short = 'y', help = "Overwrite existing keys without prompting.")]
         yes: bool,
         #[arg(long, help = "Print JSON on stdout instead of text.")]
         json: bool,
     },
-    #[command(about = "Delete a Vault key from Personal or Shared Vault.", visible_alias = "rm")]
+    #[command(
+        about = "Delete a Vault key from Personal or Shared Vault.",
+        visible_alias = "rm"
+    )]
     Delete {
         #[arg(help = "Environment variable name to delete.")]
         key: String,
@@ -2013,8 +2193,51 @@ fn main() -> std::process::ExitCode {
         option_env!("CLOUDTHINKER_BUILD_COMMIT"),
     );
     engine::crash::install_hook();
-    let origin_source = origin_source_with_config(&matches, &cli_config);
+    let mut origin_source = origin_source_with_config(&matches, &cli_config);
     drop_blank_env_selectors(&matches, &mut cli);
+    let bypass_project_error = cli.skill.is_some()
+        || matches!(
+            &cli.command,
+            Some(
+                Command::Config(_)
+                    | Command::Doctor { .. }
+                    | Command::Completion { .. }
+                    | Command::Update(_)
+                    | Command::Login(_)
+                    | Command::Logout(_)
+                    | Command::Auth(_)
+            )
+        );
+    let project_config = match cloudthinker_client::ProjectConfig::discover() {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            if !bypass_project_error {
+                return engine::exit::report(&error).process();
+            }
+            None
+        }
+    };
+    if cli.url.is_none()
+        && let Some(project_url) = project_config
+            .as_ref()
+            .and_then(|loaded| loaded.config.trimmed_url())
+    {
+        cli.url = Some(project_url.to_string());
+        origin_source = OriginSource::Project;
+    }
+    let default_format = project_config
+        .as_ref()
+        .and_then(|loaded| loaded.config.normalized_format())
+        .or_else(|| cli_config.get().default_format.clone())
+        .as_deref()
+        .and_then(engine::render::OutputFormat::parse);
+    let default_agent = project_config
+        .as_ref()
+        .and_then(|loaded| loaded.config.trimmed_agent().map(str::to_string))
+        .or_else(|| cli_config.get().default_agent.clone());
+    let project_workspace = project_config
+        .as_ref()
+        .and_then(|loaded| loaded.config.trimmed_workspace().map(str::to_string));
     cloudthinker_client::cli_log::init(cli.verbose);
     let (command_path, flags) = command_path_and_flags(&matches);
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
@@ -2036,7 +2259,14 @@ fn main() -> std::process::ExitCode {
     }
     match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime
-            .block_on(dispatch(cli, base_url, origin_source))
+            .block_on(dispatch(
+                cli,
+                base_url,
+                origin_source,
+                project_workspace,
+                default_format,
+                default_agent,
+            ))
             .process(),
         Err(error) => {
             engine::output::eprintln_error(&format!(
@@ -2136,13 +2366,20 @@ async fn public_command(
     commands::public_api::run(base_url, workspace, yes, target).await
 }
 
-async fn dispatch(cli: Cli, base_url: String, origin_source: OriginSource) -> ExitCode {
+async fn dispatch(
+    cli: Cli,
+    base_url: String,
+    origin_source: OriginSource,
+    project_workspace: Option<String>,
+    default_format: Option<engine::render::OutputFormat>,
+    default_agent: Option<String>,
+) -> ExitCode {
     engine::render::set_global(engine::render::RenderConfig {
         format: cli.format,
+        default_format,
         no_header: cli.no_header,
         quiet: cli.quiet,
     });
-    let workspace = cli.workspace;
     let yes = cli.yes;
     let command = match (cli.command, cli.tui_mode) {
         (Some(_), Some(_)) => {
@@ -2158,6 +2395,28 @@ async fn dispatch(cli: Cli, base_url: String, origin_source: OriginSource) -> Ex
                 .unwrap_or_default(),
         }),
     };
+    let allows_project_workspace = matches!(
+        &command,
+        Command::Auth(AuthArgs {
+            command: AuthSub::Token
+        })
+    ) || !matches!(
+        &command,
+        Command::Login(_)
+            | Command::Logout(_)
+            | Command::Auth(_)
+            | Command::Config(_)
+            | Command::Doctor { .. }
+            | Command::Update(_)
+            | Command::Completion { .. }
+    );
+    let workspace = cli.workspace.or_else(|| {
+        if allows_project_workspace && !commands::env_token_is_set() {
+            project_workspace
+        } else {
+            None
+        }
+    });
     let review_setup = matches!(
         &command,
         Command::Review(ReviewArgs {
@@ -2193,7 +2452,15 @@ async fn dispatch(cli: Cli, base_url: String, origin_source: OriginSource) -> Ex
         None
     };
     cloudthinker_client::cli_log::info("command started");
-    let code = run_command(command, &base_url, workspace, yes, origin_source).await;
+    let code = run_command(
+        command,
+        &base_url,
+        workspace,
+        default_agent,
+        yes,
+        origin_source,
+    )
+    .await;
     cloudthinker_client::cli_log::info(&format!("command finished, exit code {}", code as u8));
     cloudthinker_client::report::breadcrumb(
         &format!("command finished exit {}", code as u8),
@@ -2210,6 +2477,7 @@ async fn run_command(
     command: Command,
     base_url: &str,
     workspace: Option<String>,
+    default_agent: Option<String>,
     yes: bool,
     origin_source: OriginSource,
 ) -> ExitCode {
@@ -2305,19 +2573,20 @@ async fn run_command(
                         "conversations" | "runs" | "transcripts" | "help"
                     ) =>
             {
-                let prompt = match engine::piped_input::resolve_prompt_with_files(&argv[0], &args.files) {
-                    Ok(prompt) => prompt,
-                    Err(message) => {
-                        engine::output::eprintln_error(&message);
-                        return ExitCode::Usage;
-                    }
-                };
+                let prompt =
+                    match engine::piped_input::resolve_prompt_with_files(&argv[0], &args.files) {
+                        Ok(prompt) => prompt,
+                        Err(message) => {
+                            engine::output::eprintln_error(&message);
+                            return ExitCode::Usage;
+                        }
+                    };
                 commands::chat::run_prompt(commands::chat::PromptOptions {
                     base_url,
                     workspace: workspace.as_deref(),
                     prompt: &prompt,
                     continue_id: args.continue_id,
-                    selected_agent_reference: args.agent.as_deref(),
+                    selected_agent_reference: args.agent.as_deref().or(default_agent.as_deref()),
                     no_wait: args.no_wait,
                     stream: args.stream,
                     json: args.json,
@@ -2401,20 +2670,25 @@ async fn run_command(
             }
             None => match args.prompt {
                 Some(prompt) => {
-                    let prompt =
-                        match engine::piped_input::resolve_prompt_with_files(&prompt, &args.files) {
-                            Ok(prompt) => prompt,
-                            Err(message) => {
-                                engine::output::eprintln_error(&message);
-                                return ExitCode::Usage;
-                            }
-                        };
+                    let prompt = match engine::piped_input::resolve_prompt_with_files(
+                        &prompt,
+                        &args.files,
+                    ) {
+                        Ok(prompt) => prompt,
+                        Err(message) => {
+                            engine::output::eprintln_error(&message);
+                            return ExitCode::Usage;
+                        }
+                    };
                     commands::chat::run_prompt(commands::chat::PromptOptions {
                         base_url,
                         workspace: workspace.as_deref(),
                         prompt: &prompt,
                         continue_id: args.continue_id,
-                        selected_agent_reference: args.agent.as_deref(),
+                        selected_agent_reference: args
+                            .agent
+                            .as_deref()
+                            .or(default_agent.as_deref()),
                         no_wait: args.no_wait,
                         stream: args.stream,
                         json: args.json,
@@ -2551,9 +2825,12 @@ async fn run_command(
                 workspace: selection,
             } => commands::workspace::run_use(base_url, &selection).await,
         },
-        Command::Open(args) => {
-            commands::open::run(base_url, workspace.as_deref(), args.target.into(), args.no_browser)
-        }
+        Command::Open(args) => commands::open::run(
+            base_url,
+            workspace.as_deref(),
+            args.target.into(),
+            args.no_browser,
+        ),
         Command::Automation(args) => match args.command {
             AutomationSub::Ls {
                 search,
@@ -2611,6 +2888,7 @@ async fn run_command(
                 automation,
                 limit,
                 status,
+                trace,
                 json,
             } => {
                 commands::automation::run_logs(
@@ -2619,10 +2897,102 @@ async fn run_command(
                     &automation,
                     limit,
                     status.as_deref(),
+                    trace,
                     json,
                 )
                 .await
             }
+            AutomationSub::Create {
+                title,
+                prompt,
+                prompt_file,
+                schedule,
+                approval_level,
+                action,
+                disabled,
+                json,
+            } => {
+                let prompt_text = match (prompt, prompt_file) {
+                    (Some(text), None) => text,
+                    (None, Some(path)) => match commands::automation::read_prompt_file(&path) {
+                        Ok(text) => text,
+                        Err(err) => return engine::exit::report(&err),
+                    },
+                    _ => {
+                        engine::output::eprintln_error(
+                            "Provide either --prompt <TEXT> or --prompt-file <PATH>.",
+                        );
+                        return ExitCode::Usage;
+                    }
+                };
+                commands::automation::run_create(
+                    base_url,
+                    workspace.as_deref(),
+                    commands::automation::CreateAutomationArgs {
+                        title: &title,
+                        prompt: &prompt_text,
+                        schedule: schedule.as_deref(),
+                        approval_level: approval_level.as_deref(),
+                        action: action.as_deref(),
+                        disabled,
+                        json,
+                    },
+                )
+                .await
+            }
+            AutomationSub::Export {
+                automation,
+                dir,
+                output,
+                force,
+            } => {
+                commands::automation::run_export(
+                    base_url,
+                    workspace.as_deref(),
+                    automation.as_deref(),
+                    dir.as_deref(),
+                    output.as_deref(),
+                    force,
+                )
+                .await
+            }
+            AutomationSub::Import {
+                file,
+                apply,
+                prune,
+                yes: import_yes,
+                json,
+            } => {
+                commands::automation::run_import(
+                    base_url,
+                    workspace.as_deref(),
+                    &file,
+                    apply,
+                    prune,
+                    yes || import_yes,
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Test {
+                file,
+                agent,
+                stream,
+                timeout,
+                json,
+            } => {
+                commands::automation::run_test_file(
+                    base_url,
+                    workspace.as_deref(),
+                    &file,
+                    agent.as_deref().or(default_agent.as_deref()),
+                    stream,
+                    timeout,
+                    json,
+                )
+                .await
+            }
+            AutomationSub::Schema => commands::automation::run_schema(),
             AutomationSub::Pause { automation, json } => {
                 commands::automation::run_set_enabled(
                     base_url,

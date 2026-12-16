@@ -48,9 +48,9 @@ pub use approvals::{
     ApprovalPage, ApprovalPerson, ApprovalSourceStatus, ApprovalState, ApprovalView, Unreported,
 };
 pub use automations::{
-    AutomationDeleteOutcome, AutomationPagination, AutomationRunFeed, AutomationRunFeedItem,
-    AutomationRunHistory, AutomationRunHistoryList, AutomationRunStatus, AutomationTask,
-    AutomationTaskList,
+    AutomationCreateRequest, AutomationDeleteOutcome, AutomationPagination, AutomationRunFeed,
+    AutomationRunFeedItem, AutomationRunHistory, AutomationRunHistoryList, AutomationRunStatus,
+    AutomationTask, AutomationTaskList, AutomationUpdateRequest,
 };
 pub use connections::{
     ConnectionDetail, ConnectionDisconnect, ConnectionDisconnectPhase, ConnectionKind,
@@ -981,6 +981,21 @@ impl CtClient {
                 status: 403,
                 detail,
             } => {
+                if let Some(ref d) = detail {
+                    let lower = d.to_ascii_lowercase();
+                    if lower.contains("credit")
+                        || lower.contains("quota")
+                        || lower.contains("billing")
+                        || lower.contains("plan")
+                        || lower.contains("subscription")
+                        || lower.contains("license")
+                    {
+                        return CtError::Api {
+                            status: 403,
+                            detail,
+                        };
+                    }
+                }
                 let workspace = self
                     .store
                     .load()
@@ -1064,6 +1079,7 @@ fn build_authed_http(access: &str, timeout: Duration) -> CtResult<reqwest::Clien
     headers.insert(reqwest::header::AUTHORIZATION, value);
     crate::tls::http_client_builder()
         .timeout(timeout)
+        .redirect(same_origin_redirects())
         .default_headers(headers)
         .build()
         .map_err(|e| CtError::Transport(format!("http client build: {e}")))
@@ -1751,7 +1767,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v1/login/cli/device/start"))
-            .and(wiremock::matchers::body_bytes(Vec::<u8>::new()))
+            .and(body_json(serde_json::json!({})))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "device_code": "d".repeat(43),
                 "user_code": "BCDF-GHJK",

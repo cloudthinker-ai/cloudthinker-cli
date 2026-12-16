@@ -11,7 +11,11 @@ pub fn emit_workspaces(
     json: bool,
 ) -> Result<(), String> {
     let config = crate::engine::render::current();
-    if config.quiet || config.format.is_some() || config.no_header {
+    if config.quiet
+        || config.format.is_some()
+        || config.default_format.is_some()
+        || config.no_header
+    {
         let spec = crate::engine::render::TableSpec {
             name: "workspaces",
             columns: &["WORKSPACE ID", "SELECTED", "NAME", "ROLE", "SAVED LOGIN"],

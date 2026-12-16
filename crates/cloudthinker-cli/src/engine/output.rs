@@ -161,7 +161,14 @@ pub fn print_submitted(run: &SubmittedRun) -> Result<(), String> {
 pub fn print_run_list(runs: &[RunListItem]) -> Result<(), String> {
     let spec = crate::engine::render::TableSpec {
         name: "runs",
-        columns: &["RUN ID", "CONVERSATION ID", "STATUS", "PROMPT", "CREATED AT", "WEB URL"],
+        columns: &[
+            "RUN ID",
+            "CONVERSATION ID",
+            "STATUS",
+            "PROMPT",
+            "CREATED AT",
+            "WEB URL",
+        ],
         rows: runs
             .iter()
             .map(|run| {
@@ -251,9 +258,17 @@ pub fn print_recommendation_list(recommendations: &[RecommendationView]) -> Resu
         rows: recommendations
             .iter()
             .map(|recommendation| {
-                let savings = recommendation
-                    .potential_savings
-                    .map_or_else(|| "-".to_string(), |amount| format!("${amount:.2}"));
+                let savings = recommendation.potential_savings.map_or_else(
+                    || "-".to_string(),
+                    |amount| {
+                        let normalized = if amount == 0.0 { 0.0 } else { amount };
+                        if normalized < 0.0 {
+                            format!("-${:.2}", normalized.abs())
+                        } else {
+                            format!("${normalized:.2}")
+                        }
+                    },
+                );
                 let resource = recommendation
                     .resource_name
                     .as_deref()
@@ -360,7 +375,7 @@ pub fn terminal_text(value: &str) -> String {
         .collect()
 }
 
-fn terminal_lines(value: &str) -> String {
+pub fn terminal_lines(value: &str) -> String {
     value
         .chars()
         .filter(|&character| matches!(character, '\n' | '\t') || terminal_safe(character))
@@ -388,7 +403,11 @@ pub fn print_config_value(key: &str, value: &str) -> Result<(), String> {
 
 pub fn print_text(text: &str) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
-    out.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    match out.write_all(text.as_bytes()) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 pub fn print_lines(lines: &[String]) -> Result<(), String> {

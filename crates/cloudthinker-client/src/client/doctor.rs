@@ -30,6 +30,7 @@ const CONNECTION_CONCURRENCY: usize = 4;
 pub enum OriginSource {
     Flag,
     Environment,
+    Project,
     Saved,
     BuiltIn,
 }
@@ -39,6 +40,7 @@ impl OriginSource {
         match self {
             Self::Flag => "from --url",
             Self::Environment => "from CLOUDTHINKER_URL",
+            Self::Project => "from .cloudthinker.yaml",
             Self::Saved => "saved by login",
             Self::BuiltIn => "default",
         }
@@ -783,6 +785,10 @@ fn error_check(id: &'static str, error: &CtError) -> ServerCheck {
         CtError::Protocol(_) => (
             "The API returned an unreadable response.",
             "Check that the URL points to CloudThinker and that the CLI and server support this check.",
+        ),
+        CtError::Api { status: 402, .. } => (
+            "Your organization is out of credits.",
+            "Add credits or turn on Pay-As-You-Go in Billing, then run doctor again.",
         ),
         CtError::Api { .. } => (
             "The API did not allow this check to complete.",

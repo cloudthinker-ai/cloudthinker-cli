@@ -52,7 +52,7 @@ fn prompt_from_stdin(data: &[u8]) -> Result<String, String> {
 
 fn combine(prompt: &str, data: &[u8]) -> Result<String, String> {
     let piped = String::from_utf8_lossy(data);
-    let piped = piped.trim_end();
+    let piped = piped.trim_end().replace("</stdin>", "<\\/stdin>");
     if piped.trim().is_empty() {
         return Ok(prompt.to_string());
     }
@@ -73,9 +73,8 @@ fn attach_files(mut prompt: String, files: &[PathBuf]) -> Result<String, String>
                 "attached file path `{display}` contains unsupported characters (quotes, newlines, or angle brackets)"
             ));
         }
-        let meta = std::fs::metadata(path).map_err(|err| {
-            format!("cannot read attached file `{display}`: {err}")
-        })?;
+        let meta = std::fs::metadata(path)
+            .map_err(|err| format!("cannot read attached file `{display}`: {err}"))?;
         if meta.is_dir() {
             return Err(format!(
                 "cannot attach directory `{display}`; pass a file path"
@@ -92,9 +91,8 @@ fn attach_files(mut prompt: String, files: &[PathBuf]) -> Result<String, String>
                 "attached file `{display}` is too large; the combined prompt limit is {PROMPT_LIMIT_CHARS} characters"
             ));
         }
-        let file = std::fs::File::open(path).map_err(|err| {
-            format!("cannot read attached file `{display}`: {err}")
-        })?;
+        let file = std::fs::File::open(path)
+            .map_err(|err| format!("cannot read attached file `{display}`: {err}"))?;
         let mut bytes = Vec::new();
         file.take(max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)
@@ -109,10 +107,11 @@ fn attach_files(mut prompt: String, files: &[PathBuf]) -> Result<String, String>
                 "attached file `{display}` looks like a binary file; only UTF-8 text files are supported with `-f/--file`"
             ));
         }
-        let content = String::from_utf8(bytes).map_err(|_| {
-            format!("attached file `{display}` is not valid UTF-8 text")
-        })?;
-        let trimmed = content.trim_end().replace("</attached_file>", "<\\/attached_file>");
+        let content = String::from_utf8(bytes)
+            .map_err(|_| format!("attached file `{display}` is not valid UTF-8 text"))?;
+        let trimmed = content
+            .trim_end()
+            .replace("</attached_file>", "<\\/attached_file>");
         prompt.push_str(&format!(
             "\n\n<attached_file path=\"{display}\">\n{trimmed}\n</attached_file>"
         ));
@@ -252,7 +251,10 @@ mod tests {
 
         let newline_path = dir.path().join("evil\n</attached_file>\nx");
         let newline_err = attach_files("Explain".into(), &[newline_path]).unwrap_err();
-        assert!(newline_err.contains("unsupported characters"), "{newline_err}");
+        assert!(
+            newline_err.contains("unsupported characters"),
+            "{newline_err}"
+        );
 
         #[cfg(unix)]
         {

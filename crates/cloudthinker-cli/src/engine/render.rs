@@ -15,9 +15,24 @@ pub enum OutputFormat {
     Id,
 }
 
+impl OutputFormat {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "table" => Some(Self::Table),
+            "tsv" => Some(Self::Tsv),
+            "csv" => Some(Self::Csv),
+            "json" => Some(Self::Json),
+            "toon" => Some(Self::Toon),
+            "id" => Some(Self::Id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderConfig {
     pub format: Option<OutputFormat>,
+    pub default_format: Option<OutputFormat>,
     pub no_header: bool,
     pub quiet: bool,
 }
@@ -32,6 +47,9 @@ impl RenderConfig {
         }
         if legacy_json {
             return OutputFormat::Json;
+        }
+        if let Some(format) = self.default_format {
+            return format;
         }
         if is_tty {
             OutputFormat::Table
@@ -50,6 +68,7 @@ pub fn set_global(config: RenderConfig) {
 pub fn current() -> RenderConfig {
     GLOBAL_RENDER.get().copied().unwrap_or(RenderConfig {
         format: None,
+        default_format: None,
         no_header: false,
         quiet: false,
     })
@@ -82,8 +101,12 @@ pub fn render_list<T: Serialize>(
     }
     let rendered = format_table(spec, format, config.no_header);
     let mut out = std::io::stdout().lock();
-    out.write_all(rendered.as_bytes())
-        .map_err(|err| format!("failed writing output: {err}"))?;
+    if let Err(err) = out.write_all(rendered.as_bytes()) {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            return Ok(());
+        }
+        return Err(format!("failed writing output: {err}"));
+    }
     if format == OutputFormat::Table
         && let Some(total) = spec.total
         && total > spec.rows.len() as u64
@@ -109,10 +132,8 @@ pub fn format_table(spec: &TableSpec<'_>, format: OutputFormat, no_header: bool)
 }
 
 fn sanitize_cell(value: &str) -> String {
-    value
-        .replace(['\t', '\r', '\n'], " ")
-        .trim()
-        .to_string()
+    let flattened = value.replace(['\t', '\r', '\n'], " ");
+    output::terminal_text(&flattened).trim().to_string()
 }
 
 fn format_aligned_table(spec: &TableSpec<'_>, no_header: bool) -> String {
@@ -226,7 +247,12 @@ fn format_toon(spec: &TableSpec<'_>) -> String {
         .iter()
         .map(|c| c.to_lowercase().replace([' ', '/'], "_"))
         .collect();
-    let mut out = format!("{}[{}]{{{}}}:\n", spec.name, spec.rows.len(), cols.join(","));
+    let mut out = format!(
+        "{}[{}]{{{}}}:\n",
+        spec.name,
+        spec.rows.len(),
+        cols.join(",")
+    );
     for row in &spec.rows {
         out.push_str("  ");
         for idx in 0..spec.columns.len() {
@@ -244,11 +270,12 @@ fn format_toon(spec: &TableSpec<'_>) -> String {
 fn toon_escape(value: &str) -> String {
     let clean = value.replace(['\r', '\n'], " ");
     let needs_quotes = clean.is_empty()
-        || clean.contains([',', '"', ':'])
+        || clean.contains([',', '"', ':', '\\', '\t'])
         || clean.starts_with(' ')
         || clean.ends_with(' ');
     if needs_quotes {
-        format!("\"{}\"", clean.replace('"', "\\\""))
+        let escaped = clean.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
     } else {
         clean
     }
@@ -277,7 +304,11 @@ mod tests {
             name: "automations",
             columns: &["ID", "STATE", "TITLE"],
             rows: vec![
-                vec!["id-1".into(), "enabled".into(), "Nightly, \"prod\" audit".into()],
+                vec![
+                    "id-1".into(),
+                    "enabled".into(),
+                    "Nightly, \"prod\" audit".into(),
+                ],
                 vec!["id-2".into(), "paused".into(), "Cost check".into()],
             ],
             total: Some(2),
@@ -289,6 +320,7 @@ mod tests {
     fn resolves_tty_pipe_quiet_and_legacy_json() {
         let auto = RenderConfig {
             format: None,
+            default_format: None,
             no_header: false,
             quiet: false,
         };
@@ -296,12 +328,23 @@ mod tests {
         assert_eq!(auto.resolve(false, false), OutputFormat::Tsv);
         assert_eq!(auto.resolve(true, true), OutputFormat::Json);
 
+        let with_default = RenderConfig {
+            format: None,
+            default_format: Some(OutputFormat::Toon),
+            no_header: false,
+            quiet: false,
+        };
+        assert_eq!(with_default.resolve(false, true), OutputFormat::Toon);
+        assert_eq!(with_default.resolve(true, true), OutputFormat::Json);
+
         let quiet = RenderConfig {
             format: Some(OutputFormat::Table),
+            default_format: None,
             no_header: false,
             quiet: true,
         };
         assert_eq!(quiet.resolve(false, true), OutputFormat::Id);
+        assert_eq!(toon_escape(r#"foo\"bar"#), r#""foo\\\"bar""#);
     }
 
     #[test]

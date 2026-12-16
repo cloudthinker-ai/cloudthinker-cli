@@ -13,6 +13,10 @@ const CONFIG_FILE_NAME: &str = "config.json";
 pub struct CliConfig {
     pub default_url: Option<String>,
     pub reports_auto: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_agent: Option<String>,
 }
 
 pub fn cli_config_path() -> CtResult<PathBuf> {
@@ -39,7 +43,58 @@ impl CliConfig {
             .unwrap_or_default()
     }
 
+    pub fn load_for_edit(path: &Path) -> CtResult<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let bytes = std::fs::read(path)
+            .map_err(|err| CtError::Usage(format!("Could not read {}: {err}", path.display())))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|err| CtError::Usage(format!("Invalid CLI config {}: {err}", path.display())))
+    }
+
+    pub fn load_strict(path: &Path) -> CtResult<Self> {
+        let parsed = Self::load_for_edit(path)?;
+        parsed.validate(path)?;
+        Ok(parsed)
+    }
+
+    pub fn validate(&self, path: &Path) -> CtResult<()> {
+        if let Some(url) = &self.default_url {
+            origin_of(url).map_err(|err| {
+                CtError::Usage(format!(
+                    "Invalid CLI config {}: `default_url` is invalid: {err}",
+                    path.display()
+                ))
+            })?;
+        }
+        if let Some(fmt) = &self.default_format {
+            let normalized = fmt.trim().to_ascii_lowercase();
+            if !crate::project_config::VALID_LIST_FORMATS.contains(&normalized.as_str()) {
+                return Err(CtError::Usage(format!(
+                    "Invalid CLI config {}: unknown `default_format` `{fmt}` (expected one of: {}).",
+                    path.display(),
+                    crate::project_config::VALID_LIST_FORMATS.join(", ")
+                )));
+            }
+        }
+        if let Some(agent) = &self.default_agent
+            && agent.trim().is_empty()
+        {
+            return Err(CtError::Usage(format!(
+                "Invalid CLI config {}: `default_agent` must not be blank.",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+
     pub fn save(&self, path: &Path) -> CtResult<()> {
+        self.validate(path)?;
+        let encoded =
+            serde_json::to_vec_pretty(self).map_err(|err| CtError::Store(err.to_string()))?;
+        let _: Self = serde_json::from_slice(&encoded)
+            .map_err(|err| CtError::Store(format!("config self-check failed: {err}")))?;
         write_json_file(path, self)
     }
 
@@ -47,6 +102,8 @@ impl CliConfig {
         [
             ("default_url", self.default_url.is_some()),
             ("reports.auto", self.reports_auto.is_some()),
+            ("default.format", self.default_format.is_some()),
+            ("default.agent", self.default_agent.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, set)| set.then_some(name))

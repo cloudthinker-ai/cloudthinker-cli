@@ -12455,6 +12455,9 @@ pub mod types {
     ///    "provider": {
     ///      "$ref": "#/components/schemas/CodeReviewProvider"
     ///    },
+    ///    "queue_info": {
+    ///      "$ref": "#/components/schemas/ReviewQueueInfo"
+    ///    },
     ///    "queue_position": {
     ///      "title": "Queue Position",
     ///      "type": [
@@ -12483,6 +12486,9 @@ pub mod types {
     ///    },
     ///    "review_effort": {
     ///      "$ref": "#/components/schemas/ReviewEffort"
+    ///    },
+    ///    "review_stage": {
+    ///      "$ref": "#/components/schemas/ReviewStage"
     ///    },
     ///    "review_status": {
     ///      "$ref": "#/components/schemas/ReviewStatus"
@@ -12660,6 +12666,8 @@ pub mod types {
         pub pipelines_supported: bool,
         pub provider: CodeReviewProvider,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub queue_info: ::std::option::Option<ReviewQueueInfo>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub queue_position: ::std::option::Option<i64>,
         pub repository_name: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -12668,6 +12676,8 @@ pub mod types {
         pub review_conversation_id: ::std::option::Option<::uuid::Uuid>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub review_effort: ::std::option::Option<ReviewEffort>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub review_stage: ::std::option::Option<ReviewStage>,
         pub review_status: ReviewStatus,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub review_summary: ::std::option::Option<::std::string::String>,
@@ -33621,6 +33631,117 @@ pub mod types {
         }
     }
 
+    ///Structured reason a Code Review start is waiting or paused.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "QueueReason",
+    ///  "description": "Structured reason a Code Review start is waiting or
+    /// paused.",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "workspace_cap",
+    ///    "org_cap",
+    ///    "setup_busy",
+    ///    "disk_full",
+    ///    "retry_timeout",
+    ///    "retry_unavailable",
+    ///    "retry_provider",
+    ///    "live_stream"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum QueueReason {
+        #[serde(rename = "workspace_cap")]
+        WorkspaceCap,
+        #[serde(rename = "org_cap")]
+        OrgCap,
+        #[serde(rename = "setup_busy")]
+        SetupBusy,
+        #[serde(rename = "disk_full")]
+        DiskFull,
+        #[serde(rename = "retry_timeout")]
+        RetryTimeout,
+        #[serde(rename = "retry_unavailable")]
+        RetryUnavailable,
+        #[serde(rename = "retry_provider")]
+        RetryProvider,
+        #[serde(rename = "live_stream")]
+        LiveStream,
+    }
+
+    impl ::std::fmt::Display for QueueReason {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::WorkspaceCap => f.write_str("workspace_cap"),
+                Self::OrgCap => f.write_str("org_cap"),
+                Self::SetupBusy => f.write_str("setup_busy"),
+                Self::DiskFull => f.write_str("disk_full"),
+                Self::RetryTimeout => f.write_str("retry_timeout"),
+                Self::RetryUnavailable => f.write_str("retry_unavailable"),
+                Self::RetryProvider => f.write_str("retry_provider"),
+                Self::LiveStream => f.write_str("live_stream"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for QueueReason {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "workspace_cap" => Ok(Self::WorkspaceCap),
+                "org_cap" => Ok(Self::OrgCap),
+                "setup_busy" => Ok(Self::SetupBusy),
+                "disk_full" => Ok(Self::DiskFull),
+                "retry_timeout" => Ok(Self::RetryTimeout),
+                "retry_unavailable" => Ok(Self::RetryUnavailable),
+                "retry_provider" => Ok(Self::RetryProvider),
+                "live_stream" => Ok(Self::LiveStream),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for QueueReason {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for QueueReason {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for QueueReason {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
     ///`QuickWinClass`
     ///
     /// <details><summary>JSON schema</summary>
@@ -36991,6 +37112,188 @@ pub mod types {
     }
 
     impl ::std::convert::TryFrom<::std::string::String> for ReviewEffort {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    ///Typed queue status projected to the Review UI (no infra jargon or
+    /// em-dashes).
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ReviewQueueInfo",
+    ///  "description": "Typed queue status projected to the Review UI (no infra
+    /// jargon or em-dashes).",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "message",
+    ///    "reason"
+    ///  ],
+    ///  "properties": {
+    ///    "active_runs": {
+    ///      "title": "Active Runs",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "cap": {
+    ///      "title": "Cap",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "message": {
+    ///      "title": "Message",
+    ///      "type": "string"
+    ///    },
+    ///    "position": {
+    ///      "title": "Position",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "reason": {
+    ///      "$ref": "#/components/schemas/QueueReason"
+    ///    },
+    ///    "retry_attempt": {
+    ///      "title": "Retry Attempt",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "retry_in_seconds": {
+    ///      "title": "Retry In Seconds",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "retry_max": {
+    ///      "title": "Retry Max",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct ReviewQueueInfo {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub active_runs: ::std::option::Option<i64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cap: ::std::option::Option<i64>,
+        pub message: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub position: ::std::option::Option<i64>,
+        pub reason: QueueReason,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub retry_attempt: ::std::option::Option<i64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub retry_in_seconds: ::std::option::Option<i64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub retry_max: ::std::option::Option<i64>,
+    }
+
+    ///Customer-facing lifecycle stage of a Code Review run.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ReviewStage",
+    ///  "description": "Customer-facing lifecycle stage of a Code Review run.",
+    ///  "type": "string",
+    ///  "enum": [
+    ///    "queued",
+    ///    "preparing",
+    ///    "reviewing",
+    ///    "done",
+    ///    "failed"
+    ///  ]
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum ReviewStage {
+        #[serde(rename = "queued")]
+        Queued,
+        #[serde(rename = "preparing")]
+        Preparing,
+        #[serde(rename = "reviewing")]
+        Reviewing,
+        #[serde(rename = "done")]
+        Done,
+        #[serde(rename = "failed")]
+        Failed,
+    }
+
+    impl ::std::fmt::Display for ReviewStage {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Queued => f.write_str("queued"),
+                Self::Preparing => f.write_str("preparing"),
+                Self::Reviewing => f.write_str("reviewing"),
+                Self::Done => f.write_str("done"),
+                Self::Failed => f.write_str("failed"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for ReviewStage {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "queued" => Ok(Self::Queued),
+                "preparing" => Ok(Self::Preparing),
+                "reviewing" => Ok(Self::Reviewing),
+                "done" => Ok(Self::Done),
+                "failed" => Ok(Self::Failed),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for ReviewStage {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for ReviewStage {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for ReviewStage {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,

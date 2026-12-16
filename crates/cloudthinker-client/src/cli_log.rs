@@ -70,12 +70,31 @@ fn write(level: Level, message: &str) {
 
 fn append(path: &Path, line: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::create_dir_all(parent)?;
+        }
     }
-    if fs::metadata(path).is_ok_and(|meta| meta.len() >= ROTATE_BYTES) {
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() >= ROTATE_BYTES) {
         rotate(path)?;
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+    }
+    let mut file = opts.open(path)?;
     writeln!(file, "{line}")
 }
 

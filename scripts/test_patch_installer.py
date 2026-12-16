@@ -115,6 +115,8 @@ class PatchInstallerTests(unittest.TestCase):
             if repeat:
                 output += run_in_terminal(script, environment, answer)
             saved = rc.read_text().removeprefix(prefix) if rc.is_file() else ""
+            if resolve:
+                (root / ".hushlogin").touch()
             resolved = (
                 subprocess.run(
                     ["/bin/bash", "-ic", "type ct"],

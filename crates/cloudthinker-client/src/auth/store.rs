@@ -355,7 +355,7 @@ impl FileStore {
             origin: origin.into(),
             selector,
             recovered: Mutex::new(None),
-            lock_timeout: None,
+            lock_timeout: Some(std::time::Duration::from_secs(30)),
             cache: Mutex::new(None),
         }
     }
@@ -680,24 +680,37 @@ impl FileStore {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("credentials.json");
-        let tmp_path = parent.join(format!(".{file_name}.tmp-{:08x}", rand::random::<u32>()));
-
-        let write_result = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp_path)
-            .and_then(|mut f| {
-                f.write_all(json.as_bytes())?;
-                f.flush()?;
-                f.sync_all()
-            });
-
-        if let Err(e) = write_result {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(save_error(&self.path, &e, "credentials file write"));
+        let mut tmp_path = None;
+        for _ in 0..8 {
+            let candidate = parent.join(format!(".{file_name}.tmp-{}", uuid::Uuid::new_v4()));
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+            match opts.open(&candidate) {
+                Ok(mut f) => {
+                    let write_result = f
+                        .write_all(json.as_bytes())
+                        .and_then(|()| f.flush())
+                        .and_then(|()| f.sync_all());
+                    if let Err(e) = write_result {
+                        let _ = std::fs::remove_file(&candidate);
+                        return Err(save_error(&self.path, &e, "credentials file write"));
+                    }
+                    tmp_path = Some(candidate);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(save_error(&self.path, &e, "credentials file write")),
+            }
         }
+        let Some(tmp_path) = tmp_path else {
+            return Err(CtError::Store(format!(
+                "could not allocate temporary credentials file for {}",
+                self.path.display()
+            )));
+        };
 
         std::fs::rename(&tmp_path, &self.path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);

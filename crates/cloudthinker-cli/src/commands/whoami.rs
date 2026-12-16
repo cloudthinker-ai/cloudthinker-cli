@@ -18,6 +18,12 @@ pub async fn run(base_url: &str, workspace: Option<&str>, json: bool) -> ExitCod
             cloudthinker_client::CONFIG_DIR_ENV_VAR
         ));
     }
+    if !json && let Ok(Some(loaded)) = cloudthinker_client::ProjectConfig::discover() {
+        output::progress(&format!(
+            "project config: {}",
+            output::terminal_text(&loaded.path.display().to_string())
+        ));
+    }
     let identity = match client.whoami().await {
         Ok(identity) => identity,
         Err(err) => return exit::report(&err),
