@@ -175,25 +175,58 @@ try {
     Push-Location $turn
     try {
         Remove-Item Env:CLOUDTHINKER_TOKEN -ErrorAction SilentlyContinue
-        foreach ($shell in "bash", "powershell") {
-            if ($shell -eq "powershell") {
+        $msysBash = "C:\msys64\usr\bin\bash.exe"
+        $cases = @(
+            @{ name = "Git Bash"; shell = "bash"; expect = "shell=bash" },
+            @{ name = "MSYS2 Bash"; shell = "bash"; expect = "shell=bash"; msys = $true },
+            @{ name = "PowerShell 7"; shell = "powershell"; expect = "shell=powershell ps7" },
+            @{ name = "Windows PowerShell 5.1"; shell = "powershell"; expect = "shell=powershell ps5"; noPwsh = $true }
+        )
+        foreach ($case in $cases) {
+            $env:Path = $savedPath
+            $env:ProgramFiles = $savedProgramFiles
+            ${env:ProgramFiles(x86)} = $savedProgramFilesX86
+            if ($case.msys -and -not (Test-Path $msysBash)) {
+                Write-Host "agent turn: $($case.name) skipped, MSYS2 is not on this runner"
+                continue
+            }
+            if ($case.shell -eq "powershell" -or $case.msys) {
                 $env:ProgramFiles = $work
                 ${env:ProgramFiles(x86)} = $work
-                $env:Path = (($env:Path -split ';') | Where-Object { $_ -and $_ -notmatch '\\(Git|msys64|cygwin64)\\' }) -join ';'
+                $env:Path = (($env:Path -split ';') | Where-Object {
+                    $_ -and $_ -notmatch '\\(Git|msys64|cygwin64)\\' -and ($_ -match '\\System32$' -or -not (Test-Path (Join-Path $_ "bash.exe")))
+                }) -join ';'
             }
+            if ($case.msys) { $env:Path = (Split-Path $msysBash) + ";" + $env:Path }
+            if ($case.noPwsh) {
+                $env:Path = (($env:Path -split ';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell\\' }) -join ';'
+                if (Get-Command pwsh.exe -ErrorAction SilentlyContinue) { throw "pwsh.exe is still on PATH for the Windows PowerShell 5.1 turn" }
+            }
+            $shell = $case.shell
             [System.IO.File]::WriteAllText($note, "first`r`nstate=old`r`n")
             $answer = & {
                 $ErrorActionPreference = "Continue"
                 (& $bin --url $origin agent -p "smoke-start" 2>&1) | Out-String
             }
-            if ($LASTEXITCODE -ne 0 -or $answer -notmatch "smoke-agent-ok shell=$shell") {
-                throw "agent turn in $shell failed (exit $LASTEXITCODE): $answer"
+            if ($LASTEXITCODE -ne 0 -or $answer -notmatch [regex]::Escape("smoke-agent-ok $($case.expect)")) {
+                $seen = (& where.exe bash.exe pwsh.exe powershell.exe 2>$null) -join ", "
+                throw "agent turn in $($case.name) failed (exit $LASTEXITCODE; on PATH: $seen): $answer"
             }
             if ([System.IO.File]::ReadAllText($note) -cne "first`r`nstate=new`r`n") {
-                throw "the agent's edit did not keep CRLF line endings in $shell"
+                throw "the agent's edit did not keep CRLF line endings in $($case.name)"
             }
-            Write-Host "agent turn: saved login, $shell command, CRLF edit"
+            $background = & {
+                $ErrorActionPreference = "Continue"
+                (& $bin --url $origin agent -p "smoke-background" 2>&1) | Out-String
+            }
+            if ($LASTEXITCODE -ne 0 -or $background -notmatch "smoke-background-ok") {
+                throw "background command in $($case.name) failed (exit $LASTEXITCODE): $background"
+            }
+            Write-Host "agent turn: saved login, $($case.name) command, background command, CRLF edit"
         }
+        $env:Path = $savedPath
+        $env:ProgramFiles = $savedProgramFiles
+        ${env:ProgramFiles(x86)} = $savedProgramFilesX86
         New-Item -ItemType Directory -Force -Path (Join-Path $turn "src\deep") | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $turn "src\deep\App.cs"), "class App {}`r`n")
         $found = & {

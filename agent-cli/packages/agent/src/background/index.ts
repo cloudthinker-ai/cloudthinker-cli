@@ -5,6 +5,7 @@ import { isKeyRelease, matchesKey, Text, truncateToWidth, visibleWidth, type Com
 import {
 	createBashToolDefinition,
 	createLocalBashOperations,
+	createLocalPowerShellOperations,
 	getAgentDir,
 	getShellConfig,
 	SettingsManager,
@@ -63,6 +64,10 @@ function hasBash(shellPath: string | undefined): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function usesPowerShell(shellPath: string | undefined): boolean {
+	return process.platform === "win32" && !hasBash(shellPath);
 }
 
 export function registerBackgroundCommands(pi: ExtensionAPI): void {
@@ -127,12 +132,13 @@ export function registerBackgroundCommands(pi: ExtensionAPI): void {
 		if (!managerPromise) {
 			let manager!: BackgroundCommandManager;
 			const { shellPath, commandPrefix } = shellSettings(ctx);
-			const bash = createLocalBashOperations({ shellPath, cleanupOnExit: true });
+			const shell = usesPowerShell(shellPath) ? createLocalPowerShellOperations() : createLocalBashOperations({ shellPath, cleanupOnExit: true });
+			const prefix = usesPowerShell(shellPath) ? undefined : commandPrefix;
 			manager = new BackgroundCommandManager({
 				storageDirectory: BackgroundCommandManager.sessionStorageDirectory(getAgentDir(), key),
 				cwd: ctx.cwd,
 				operations: {
-					exec: (command, cwd, options) => bash.exec(commandPrefix ? `${commandPrefix}\n${command}` : command, cwd, options),
+					exec: (command, cwd, options) => shell.exec(prefix ? `${prefix}\n${command}` : command, cwd, options),
 				},
 				onChange: (tasks) => {
 					const current = contexts.get(key);
@@ -243,10 +249,8 @@ export function registerBackgroundCommands(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		if (process.platform === "win32" && !hasBash(shellSettings(ctx).shellPath)) {
-			const active = pi.getActiveTools().filter((name) => name !== TOOL_NAME).map((name) => name === "bash" ? "powershell" : name);
-			pi.setActiveTools(active);
-			return;
+		if (usesPowerShell(shellSettings(ctx).shellPath)) {
+			pi.setActiveTools(pi.getActiveTools().map((name) => name === "bash" ? "powershell" : name));
 		}
 		const manager = await getManager(ctx);
 		renderStatus(ctx, manager);

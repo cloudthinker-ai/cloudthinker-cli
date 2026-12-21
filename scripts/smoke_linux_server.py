@@ -1,6 +1,7 @@
 import base64
 import http.server
 import json
+import re
 import select
 import socket
 import socketserver
@@ -86,12 +87,32 @@ def agent_turn(body: dict) -> dict:
     seen = last_text(body)
     tools = {tool["name"] for tool in body.get("tools", [])}
     shell = "powershell" if "powershell" in tools else "bash"
+    if "bg-42" in seen:
+        return {"type": "text", "text": "smoke-background-ok"}
+    finished = re.search(r"^- (\S+) ", seen, re.MULTILINE)
+    if 'ct_background(action="output"' in seen and finished:
+        return {
+            "type": "tool_use",
+            "name": "ct_background",
+            "input": {"action": "output", "taskId": finished.group(1)},
+        }
+    if "Started background command" in seen:
+        return {"type": "text", "text": "smoke-background-started"}
+    if "smoke-background" in seen:
+        command = "'bg-' + (6 * 7)" if shell == "powershell" else "echo bg-$((6 * 7))"
+        return {
+            "type": "tool_use",
+            "name": "ct_background",
+            "input": {"action": "start", "command": command},
+        }
     if "smoke-find" in seen:
         return {"type": "tool_use", "name": "find", "input": {"pattern": "src/**/*.cs"}}
     if "App.cs" in seen:
         return {"type": "text", "text": "smoke-search-ok"}
     if "Successfully replaced" in seen:
-        return {"type": "text", "text": f"smoke-agent-ok shell={shell}"}
+        version = re.search(r"smoke-shell-42 ps(\d+)", json.dumps(body["messages"]))
+        suffix = f" ps{version.group(1)}" if version else ""
+        return {"type": "text", "text": f"smoke-agent-ok shell={shell}{suffix}"}
     if "smoke-shell-42" in seen:
         return {
             "type": "tool_use",
@@ -103,7 +124,7 @@ def agent_turn(body: dict) -> dict:
         }
     if "smoke-start" in seen:
         command = (
-            "'smoke-shell-' + (6 * 7)"
+            "'smoke-shell-' + (6 * 7) + ' ps' + $PSVersionTable.PSVersion.Major"
             if shell == "powershell"
             else "echo smoke-shell-$((6 * 7))"
         )
