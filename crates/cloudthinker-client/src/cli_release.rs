@@ -570,8 +570,10 @@ fn installer_output(command: &mut Command) -> std::io::Result<Output> {
 #[cfg(windows)]
 fn installer_output(command: &mut Command) -> std::io::Result<Output> {
     let exe = env::current_exe()?;
+    remove_stale_backups(&exe);
+    let _absorb_ctrl_c = tokio::signal::windows::ctrl_c();
     let mut backup_name = exe.as_os_str().to_os_string();
-    backup_name.push(format!(".{}.previous.exe", std::process::id()));
+    backup_name.push(format!(".{}{BACKUP_SUFFIX}", std::process::id()));
     let backup = PathBuf::from(backup_name);
     std::fs::rename(&exe, &backup)?;
     let result = command.output();
@@ -584,4 +586,69 @@ fn installer_output(command: &mut Command) -> std::io::Result<Output> {
         std::fs::rename(&backup, &exe)?;
     }
     result
+}
+
+const BACKUP_SUFFIX: &str = ".previous.exe";
+
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(
+        dead_code,
+        reason = "only the Windows swap leaves backups; tests cover it everywhere"
+    )
+)]
+fn remove_stale_backups(exe: &Path) {
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file = entry.file_name();
+        let is_backup = file.to_str().is_some_and(|file| {
+            file.strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .and_then(|rest| rest.strip_suffix(BACKUP_SUFFIX))
+                .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+        });
+        if is_backup {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod swap_tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_backup_is_removed_and_everything_else_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("cloudthinker.exe");
+        for name in [
+            "cloudthinker.exe",
+            "cloudthinker.exe.4242.previous.exe",
+            "cloudthinker.exe.previous.exe",
+            "other.exe.7.previous.exe",
+        ] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+
+        remove_stale_backups(&exe);
+
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "cloudthinker.exe",
+                "cloudthinker.exe.previous.exe",
+                "other.exe.7.previous.exe"
+            ]
+        );
+    }
 }

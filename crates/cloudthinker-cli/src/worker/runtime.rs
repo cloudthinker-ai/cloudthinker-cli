@@ -982,8 +982,8 @@ async fn execute(
             ));
         }
         executor.identity.revalidate()?;
+        start_operation(&client, worker, &envelope).await?;
         journal.apply(move |j| j.started(operation_id)).await?;
-        client.start(worker, &envelope).await?;
         let result = if cancel.is_cancelled() {
             super::executor::cancelled()?
         } else {
@@ -1037,6 +1037,17 @@ async fn execute(
         drain.cancel();
     }
     Ok(())
+}
+
+async fn start_operation(
+    client: &WorkerClient,
+    worker: Uuid,
+    envelope: &api::OperationEnvelope,
+) -> CtResult<()> {
+    retry_transport_until(delivery_deadline(envelope), || {
+        client.start(worker, envelope)
+    })
+    .await
 }
 
 fn delivery_deadline(envelope: &api::OperationEnvelope) -> Instant {
@@ -1581,6 +1592,49 @@ mod tests {
         assert_eq!(result.unwrap().worker_id, worker_id);
         assert_eq!(attempts.load(Ordering::SeqCst), 3);
         let _ = stop.send(());
+        server.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn start_retries_a_dropped_connection_before_the_job_runs() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut request = [0_u8; 8192];
+                if stream.read(&mut request).await.is_err() {
+                    continue;
+                }
+                if server_attempts.fetch_add(1, Ordering::SeqCst) < 2 {
+                    continue;
+                }
+                let _ = stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .await;
+                break;
+            }
+        });
+        let client =
+            WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
+        let envelope: api::OperationEnvelope = serde_json::from_value(serde_json::json!({
+            "target_id": Uuid::new_v4(), "session_id": Uuid::new_v4(),
+            "assignment_id": Uuid::new_v4(), "operation_id": Uuid::new_v4(),
+            "operation_sequence": 1, "fence_token": 1, "lease_token": "lease", "nonce": "nonce",
+            "deadline_at": "2030-01-01T00:00:00Z", "effect": "mutation",
+            "payload": { "kind": "script", "script": "true" }, "request_digest": "a".repeat(64)
+        }))
+        .unwrap();
+
+        start_operation(&client, Uuid::new_v4(), &envelope)
+            .await
+            .unwrap();
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
         server.await.unwrap();
     }
 

@@ -364,16 +364,19 @@ impl ReceiptJournal {
                 return Err(journal_error());
             }
             if record.fence != delivery.fence && record.state != JournalState::Acknowledged {
-                let replayable = matches!(
-                    (&record.effect, &delivery.effect),
-                    (api::OperationEffect::Read, api::OperationEffect::Read)
-                        | (
-                            api::OperationEffect::IdempotentMutation,
-                            api::OperationEffect::IdempotentMutation,
-                        )
-                );
+                let replayable = record.state == JournalState::Received
+                    || matches!(
+                        (&record.effect, &delivery.effect),
+                        (api::OperationEffect::Read, api::OperationEffect::Read)
+                            | (
+                                api::OperationEffect::IdempotentMutation,
+                                api::OperationEffect::IdempotentMutation,
+                            )
+                    );
                 if !replayable {
-                    return Err(journal_error());
+                    return Err(CtError::Protocol(
+                        "operation may already have executed; reconciliation required".into(),
+                    ));
                 }
                 let redelivered = OperationRecord {
                     fence: delivery.fence,
@@ -831,6 +834,35 @@ mod tests {
                 .received(Delivery::of(&ordinary_replay, WORKER))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_never_started_mutation_is_delivered_again_under_a_newer_fence() {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = ReceiptJournal::open(&root.path().join("journal")).unwrap();
+        let env = envelope();
+        journal.received(Delivery::of(&env, WORKER)).unwrap();
+        let mut replay = env;
+        replay.fence_token = 2;
+        assert!(journal.received(Delivery::of(&replay, WORKER)).unwrap() == JournalState::Received);
+        assert_eq!(journal.records()[0].fence, 2);
+    }
+
+    #[test]
+    fn a_refused_redelivery_does_not_read_as_a_corrupt_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = ReceiptJournal::open(&root.path().join("journal")).unwrap();
+        let env = envelope();
+        journal.received(Delivery::of(&env, WORKER)).unwrap();
+        journal.started(env.operation_id).unwrap();
+        let mut replay = env;
+        replay.fence_token = 2;
+        let error = journal.received(Delivery::of(&replay, WORKER)).err();
+        assert!(matches!(error, Some(CtError::Protocol(_))), "{error:?}");
+        let mut forged = replay;
+        forged.request_digest = "b".repeat(64);
+        let error = journal.received(Delivery::of(&forged, WORKER)).err();
+        assert!(matches!(error, Some(CtError::Store(_))), "{error:?}");
     }
 
     #[test]
