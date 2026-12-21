@@ -40,7 +40,6 @@ function showRecovery(session: SessionManager, paused: boolean, remote: boolean)
 	try {
 		writeSync(2, `${line}\n`);
 	} catch {
-		// The terminal is no longer writable.
 	}
 }
 

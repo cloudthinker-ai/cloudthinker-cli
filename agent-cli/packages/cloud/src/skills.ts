@@ -251,8 +251,14 @@ export async function refreshSkills(
 ): Promise<SkillRefresh> {
 	const root = skillsRoot(workspaceId, agentDir);
 	const indexPath = skillsIndexPath(workspaceId, agentDir);
+	const listedRequest = client.listSkills().then(
+		(skills) => ({ ok: true as const, skills }),
+		(error: unknown) => ({ ok: false as const, error }),
+	);
 	const recovered = await recoverAbandonedStages(root, indexPath);
-	const listed: WorkspaceSkill[] = await client.listSkills();
+	const listedResult = await listedRequest;
+	if (!listedResult.ok) throw listedResult.error;
+	const listed: WorkspaceSkill[] = listedResult.skills;
 	const installable = listed.filter(
 		(skill) => skill.enabled && skill.content_status === "available",
 	);
@@ -287,7 +293,14 @@ export async function refreshSkills(
 				}
 			}),
 		);
-		for (const result of results) {
+		const keepCached = await Promise.all(
+			results.map(async (result) => {
+				if (result.ok) return false;
+				const cachedRevision = cached[result.skill.name];
+				return onDisk.has(result.skill.name) && cachedRevision !== undefined && (await hasSkillFile(root, result.skill.name));
+			}),
+		);
+		for (const [index, result] of results.entries()) {
 			const { skill } = result;
 			if (result.ok) {
 				next[skill.name] = skill.updated_at;
@@ -296,22 +309,18 @@ export async function refreshSkills(
 			}
 			failed.add(skill.name);
 			const cachedRevision = cached[skill.name];
-			if (
-				onDisk.has(skill.name) &&
-				cachedRevision !== undefined &&
-				(await hasSkillFile(root, skill.name))
-			) {
-				next[skill.name] = cachedRevision;
-			}
+			if (keepCached[index] && cachedRevision !== undefined) next[skill.name] = cachedRevision;
 			onSkillError(skill.name, result.error);
 		}
 	}
 	const removed: string[] = [];
+	const toRemove: string[] = [];
 	for (const name of onDisk) {
 		if (name in next || failed.has(name)) continue;
-		await rm(join(root, name), { recursive: true, force: true });
-		removed.push(name);
+		toRemove.push(name);
 	}
+	await Promise.all(toRemove.map((name) => rm(join(root, name), { recursive: true, force: true })));
+	removed.push(...toRemove);
 	await writeIndex(indexPath, next);
 	return { installed, removed };
 }

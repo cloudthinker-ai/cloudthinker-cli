@@ -1,22 +1,3 @@
-/**
- * Lifetime usage components, accumulated via `message_end` events. Survives
- * compaction (which replaces session.state.messages and would reset any
- * stats-derived sum). cacheRead is excluded because each turn's cacheRead is
- * the cumulative cached prefix re-read on that one call — summing across
- * turns counts the prefix N times. See issue #38.
- *
- * That exclusion is about this *display* total, not about what was billed: the
- * prefix really is re-read and re-charged on every call. So `cacheRead` is
- * accumulated here anyway, kept out of `getLifetimeTotal` and used only where
- * billing is the question — reporting to the parent session, whose own messages
- * pi counts the same way (`addUsageToTotals`). Reporting 0 there would make a
- * subagent's rows count differently from every other row in one total.
- *
- * `cost` is a plain sum for the same reason: it is what pi charged for that one
- * message (`usage.cost.total`, priced from the model's rates), not a cumulative
- * figure. Both are optional because a model with no pricing data reports no
- * cost, and because every accumulator predates them; absent reads as 0.
- */
 export type LifetimeUsage = { input: number; output: number; cacheWrite: number; cacheRead?: number; cost?: number };
 
 export function getLifetimeTotal(u?: LifetimeUsage): number {

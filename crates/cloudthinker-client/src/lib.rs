@@ -18,6 +18,7 @@ mod host_probe;
 mod net_error;
 mod outposts;
 mod redact;
+pub mod rename;
 pub use redact::Redactor;
 pub mod report;
 pub mod text_file;

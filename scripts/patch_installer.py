@@ -34,7 +34,6 @@ cloudthinker_install_report() (
         _libc=$(getconf GNU_LIBC_VERSION 2>/dev/null | LC_ALL=C tr -cd 'a-zA-Z0-9. ' | cut -c1-64)
         case "$_target" in *-musl*) _libc=musl ;; esac
     fi
-    # Only send recognized loader diagnostics. Raw output may contain paths or secrets.
     _error=$(printf '%s\n' "$3" | LC_ALL=C sed -n 's/^.*\(GLIBC_[0-9][0-9.]*\).*not found.*$/\1 not found/p')
     if [ -z "$_error" ]; then
         case "$3" in
@@ -395,13 +394,10 @@ PS_PROXY_BLOCK = """function WebProxyFromUrl {
     }
 
     try {
-        # Parse the proxy URL
         $uri = [System.Uri]$ProxyUrl
 
-        # Create WebProxy instance
         $webProxy = New-Object System.Net.WebProxy($uri)
 
-        # Set credentials if provided in URL
         if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
             $userInfo = $uri.UserInfo.Split(':')
             $username = [System.Uri]::UnescapeDataString($userInfo[0])
@@ -562,7 +558,6 @@ function CloudThinker-ProbeUrl([string]$Url, [switch]$CheckClock) {
             if ($code -eq 407) {
                 return (CloudThinker-FormatNetError $Url $_.Exception)
             }
-            # Any non-407 HTTP status proves DNS, TCP, proxy, and TLS succeeded.
         } else {
             return (CloudThinker-FormatNetError $Url $_.Exception)
         }
@@ -712,7 +707,6 @@ function CloudThinker-InstallReport($ExitCode, [string]$Detail) {
     $response = $request.GetResponse()
     $response.Dispose()
   } catch {
-    # Reporting is best-effort and cannot hide the install error.
   }
 }
 
@@ -764,10 +758,6 @@ def patch(text):
 
 
 def unpatch(text):
-    """Return the stock dist installer from one this script (any version) patched.
-
-    hotbuild uses it to put today's patch on an older release's installer.
-    """
     markers = ("\ncloudthinker_install_failed() {", "\ncloudthinker_offer_alias() (")
     cuts = [text.index(marker) for marker in markers if marker in text]
     if not cuts:

@@ -67,9 +67,9 @@ export function sessionTotals(entries: SessionEntry[]): SessionTotals {
 		if (message.role === "assistant") {
 			totals.assistant += 1;
 			if (Array.isArray(message.content)) {
-				totals.toolCalls += message.content.filter(
-					(block) => block.type === "toolCall",
-				).length;
+				for (const block of message.content) {
+					if (block.type === "toolCall") totals.toolCalls += 1;
+				}
 			}
 			add(totals, message.usage as EntryUsage | undefined);
 		}
@@ -84,8 +84,10 @@ export interface SessionIdentity {
 	webUrl: string | undefined;
 }
 
+const COUNT_FORMAT = new Intl.NumberFormat("en-US");
+
 function count(value: number): string {
-	return value.toLocaleString("en-US");
+	return COUNT_FORMAT.format(value);
 }
 
 export function sessionPanelLines(

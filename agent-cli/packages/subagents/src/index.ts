@@ -352,7 +352,7 @@ export default function (pi: ExtensionAPI) {
     cancelNudge(key);
     pendingNudges.set(key, setTimeout(() => {
       pendingNudges.delete(key);
-      try { send(); } catch { /* ignore stale completion side-effect errors */ }
+      try { send(); } catch {  }
     }, delay));
   }
 
@@ -616,7 +616,6 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("input", async (event, ctx) => {
     if (event.source === "extension" || !isAgentMentionsEnabled()) return { action: "continue" };
-    // only branch allowed to act headlessly; everything else falls through to
     const canDispatchDirectly = ctx.mode === "tui";
     if (!canDispatchDirectly && getAgentMentionMode() !== "model") return { action: "continue" };
 
@@ -657,9 +656,6 @@ export default function (pi: ExtensionAPI) {
         );
         return { action: "handled" };
       }
-      // A live record with no session never got far enough to continue, so it
-      // falls through to the start-fresh path below, like Claude's
-      // `no_transcript`.
     }
 
     if (resolved?.kind === "tombstone") {
@@ -1258,7 +1254,6 @@ Brief the agent like a colleague who just walked into the room: state what you a
         const resolved = resolveModel(resolvedConfig.modelInput, ctx.modelRegistry);
         if (typeof resolved === "string") {
           if (resolvedConfig.modelFromParams) return textResult(resolved);
-          // config-specified: silent fallback to parent
         } else {
           model = resolved;
         }
@@ -1465,7 +1460,6 @@ Brief the agent like a colleague who just walked into the room: state what you a
         await manager.awaitStartup(id);
 
         if (joinMode == null || joinMode === 'async') {
-          // Foreground/no join mode or explicit async — not part of any batch
         } else {
           currentBatchAgents.push({ id, joinMode });
           if (batchFinalizeTimer) clearTimeout(batchFinalizeTimer);
@@ -1947,8 +1941,6 @@ Brief the agent like a colleague who just walked into the room: state what you a
         pi.setActiveTools(active.filter(name => name !== SUBAGENT_TOOL_NAMES.WORKFLOW));
       }
     } catch {
-      // getAllTools/setActiveTools are unavailable in some hosts (print mode,
-      // RPC). Not being able to check is not a reason to fail the session.
     }
   }
 
@@ -2267,8 +2259,8 @@ Brief the agent like a colleague who just walked into the room: state what you a
         items,
         Math.min(items.length, 12),
         slTheme,
-        id => done(id), // Enter/Space on a row → return that agent's name
-        () => done(undefined), // Esc → cancel
+        id => done(id),
+        () => done(undefined),
       );
       const container = new Container();
       container.addChild(new Text("Agent types", 0, 0));

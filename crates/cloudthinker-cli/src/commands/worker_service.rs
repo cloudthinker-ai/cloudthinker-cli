@@ -32,73 +32,81 @@ const SERVICE_NAMESPACE: &str = "io.cloudthinker.worker";
 
 #[derive(Debug, Subcommand)]
 pub enum ServiceCommand {
-    #[doc = " Register the worker with the service manager, without starting it."]
+    #[command(about = "Register the worker with the service manager, without starting it")]
     Install(ServiceInstallArgs),
-    #[doc = " Stop the service and remove its descriptor, keeping the credential."]
+    #[command(about = "Stop the service and remove its descriptor, keeping the credential")]
     Uninstall(ServiceTargetArgs),
-    #[doc = " Report whether the service is absent, inactive, loaded, or active."]
+    #[command(about = "Report whether the service is absent, inactive, loaded, or active")]
     Status(ServiceTargetArgs),
-    #[doc = " Start the registered service now."]
+    #[command(about = "Start the registered service now")]
     Start(ServiceTargetArgs),
-    #[doc = " Stop the service; the worker drains its assignments before it exits."]
+    #[command(about = "Stop the service; the worker drains its assignments before it exits")]
     Stop(ServiceTargetArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct ServiceInstallArgs {
-    #[doc = " Outpost UUID or exact name; defaults to the only outpost set up on this machine."]
+    #[arg(
+        help = "Outpost UUID or exact name; defaults to the only outpost set up on this machine"
+    )]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     pub outpost: Option<String>,
 
-    #[doc = " The one folder the service's worker serves."]
+    #[arg(help = "The one folder the service's worker serves")]
     #[arg(long, default_value = ".")]
     pub workdir: PathBuf,
 
-    #[doc = " How many assignments the service's worker serves at once."]
+    #[arg(help = "How many assignments the service's worker serves at once")]
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..=32))]
     pub concurrency: u16,
 
-    #[doc = " Short display name for the served folder."]
+    #[arg(help = "Short display name for the served folder")]
     #[arg(long)]
     pub label: Option<String>,
 
-    #[doc = " On Linux, turn on lingering for your account so the service runs after logout and at boot."]
+    #[arg(
+        help = "On Linux, turn on lingering for your account so the service runs after logout and at boot"
+    )]
     #[arg(long, conflicts_with = "system")]
     pub enable_linger: bool,
 
     #[command(flatten)]
     pub scope: ServiceScopeArgs,
 
-    #[doc = " Print JSON on stdout instead of text."]
+    #[arg(help = "Print JSON on stdout instead of text")]
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct ServiceScopeArgs {
-    #[doc = " Manage a machine-wide service (systemd system unit or macOS LaunchDaemon); run as root with --user."]
+    #[arg(
+        help = "Manage a machine-wide service (systemd system unit or macOS LaunchDaemon); run as root with --user"
+    )]
     #[arg(long, requires = "user")]
     pub system: bool,
 
-    #[doc = " With --system, the account that runs the worker and keeps its credential."]
+    #[arg(help = "With --system, the account that runs the worker and keeps its credential")]
     #[arg(long, requires = "system")]
     pub user: Option<String>,
 }
 
 #[derive(Debug, Args)]
 pub struct ServiceTargetArgs {
-    #[doc = " Outpost UUID or exact name; defaults to the only outpost set up on this machine."]
+    #[arg(
+        help = "Outpost UUID or exact name; defaults to the only outpost set up on this machine"
+    )]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     pub outpost: Option<String>,
 
-    #[doc = " The served folder that identifies the service."]
+    #[arg(help = "The served folder that identifies the service")]
     #[arg(long, default_value = ".")]
     pub workdir: PathBuf,
 
     #[command(flatten)]
     pub scope: ServiceScopeArgs,
 
-    #[doc = " Print JSON on stdout instead of text."]
+    #[arg(help = "Print JSON on stdout instead of text")]
     #[arg(long)]
     pub json: bool,
 }

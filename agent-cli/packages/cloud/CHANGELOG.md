@@ -1,3 +1,7 @@
+## [0.13.16]
+
+- Internal cleanup: cache derived render and scan work in the agent CLI; no behaviour change.
+
 ## [0.13.15]
 
 - On Windows, accept the CLI's drive-letter path, open links with the system URL handler, and tell the model to use PowerShell when it is the shell (APT-6105).

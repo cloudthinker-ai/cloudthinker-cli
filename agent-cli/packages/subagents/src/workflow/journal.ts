@@ -56,8 +56,6 @@ export function readJournal(path: string): WorkflowJournalEntry[] {
       if (!isEntry(parsed)) continue;
       entries.push(parsed);
     } catch {
-      // A half-written final line, or someone editing the file. Skipping it
-      // keeps what came before, and a shorter prefix is still a useful one.
     }
   }
   entries.sort((a, b) => a.index - b.index);
@@ -68,7 +66,6 @@ export function appendJournal(path: string, entry: WorkflowJournalEntry): void {
   try {
     appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf-8");
   } catch {
-    // A journal that cannot be written costs a future resume, nothing more.
   }
 }
 

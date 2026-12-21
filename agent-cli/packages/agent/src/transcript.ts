@@ -275,6 +275,7 @@ export class TranscriptView implements Component {
 	private searching = false;
 	private query = "";
 	private matches: Match[] = [];
+	private matchRows = new Set<number>();
 	private current = -1;
 
 	constructor(options: TranscriptViewOptions) {
@@ -350,6 +351,8 @@ export class TranscriptView implements Component {
 			});
 		}
 		this.matches = [...shown, ...hidden].sort((a, b) => a.block - b.block || a.line - b.line || (a.row ?? Infinity) - (b.row ?? Infinity));
+		this.matchRows = new Set();
+		for (const match of this.matches) if (match.row !== undefined) this.matchRows.add(match.row);
 		this.current = previous ? this.matches.findIndex((match) => match.block === previous.block && match.line === previous.line) : -1;
 	}
 
@@ -400,7 +403,6 @@ export class TranscriptView implements Component {
 		const selectedStart = this.starts[this.selected()];
 		const body = this.bodyHeight();
 		const currentLine = this.matches[this.current]?.row;
-		const matchSet = new Set(this.matches.map((match) => match.row));
 		const visible: string[] = [];
 		for (let row = 0; row < body; row += 1) {
 			const index = this.top + row;
@@ -413,7 +415,7 @@ export class TranscriptView implements Component {
 				const text = truncateToWidth(plain(line), width);
 				visible.push(theme.bg("selectedBg", `${text}${" ".repeat(Math.max(0, width - visibleWidth(text)))}`));
 			}
-			else if (matchSet.has(index)) visible.push(truncateToWidth(`${theme.fg("warning", "▌")}${line.slice(1)}`, width));
+			else if (this.matchRows.has(index)) visible.push(truncateToWidth(`${theme.fg("warning", "▌")}${line.slice(1)}`, width));
 			else if (index === selectedStart) visible.push(truncateToWidth(`${theme.fg("accent", "▌")}${line.slice(1)}`, width));
 			else visible.push(truncateToWidth(line, width));
 		}
@@ -483,6 +485,7 @@ export class TranscriptView implements Component {
 			this.searching = true;
 			this.query = "";
 			this.matches = [];
+			this.matchRows = new Set();
 			this.current = -1;
 		} else if (data === "y") {
 			const index = this.selected();
@@ -508,6 +511,7 @@ export class TranscriptView implements Component {
 			this.searching = false;
 			this.query = "";
 			this.matches = [];
+			this.matchRows = new Set();
 			this.current = -1;
 		} else if (key.kind === "confirm") {
 			this.searching = false;

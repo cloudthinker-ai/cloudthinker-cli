@@ -29,7 +29,6 @@ export function createStructuredOutputTool(
       "Your final answer MUST be reported by calling StructuredOutput. Prose outside that call is discarded.",
     ],
     parameters: compiled.schema as never,
-    // fall through to validation-and-retry rather than fail the call outright.
     constrainedSampling: { type: "json_schema", strict: "prefer" },
     prepareArguments: (args: unknown) => {
       if (typeof args !== "string") return args as never;

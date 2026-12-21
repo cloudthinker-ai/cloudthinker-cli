@@ -107,7 +107,7 @@ export async function cleanupWorktree(
       path: worktree.path,
     };
   } catch {
-    try { await removeWorktree(pi, cwd, worktree.path); } catch { /* ignore */ }
+    try { await removeWorktree(pi, cwd, worktree.path); } catch {  }
     return { hasChanges: false };
   }
 }
@@ -118,12 +118,12 @@ async function removeWorktree(pi: ExtensionAPI, cwd: string, worktreePath: strin
   } catch {
     try {
       await git(pi, cwd, ["worktree", "prune"], 5000);
-    } catch { /* ignore */ }
+    } catch {  }
   }
 }
 
 export async function pruneWorktrees(pi: ExtensionAPI, cwd: string): Promise<void> {
   try {
     await git(pi, cwd, ["worktree", "prune"], 5000);
-  } catch { /* ignore */ }
+  } catch {  }
 }

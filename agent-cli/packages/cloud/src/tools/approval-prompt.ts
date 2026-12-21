@@ -95,6 +95,8 @@ export class ApprovalPrompt implements Component {
 	private view = 0;
 	private total = 0;
 	private seenEnd = false;
+	private detailsWidth: number | undefined;
+	private detailLines: string[] = [];
 
 	constructor(
 		request: ApprovalRequest,
@@ -162,7 +164,11 @@ export class ApprovalPrompt implements Component {
 	render(width: number): string[] {
 		const theme = this.theme;
 		const inner = Math.max(10, width - 4);
-		const details = this.details(inner);
+		if (this.detailsWidth !== inner) {
+			this.detailsWidth = inner;
+			this.detailLines = this.details(inner);
+		}
+		const details = this.detailLines;
 		const layout = this.layout(Math.max(1, this.rows() - CHROME_ROWS), details.length);
 		this.total = details.length;
 		this.view = layout.detail;
@@ -241,5 +247,8 @@ export class ApprovalPrompt implements Component {
 		return { handled: true };
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.detailsWidth = undefined;
+		this.detailLines = [];
+	}
 }

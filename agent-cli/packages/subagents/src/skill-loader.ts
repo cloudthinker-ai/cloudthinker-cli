@@ -19,11 +19,11 @@ function loadSkillContent(name: string, cwd: string): string {
     return `(Skill "${name}" skipped: name contains path traversal characters)`;
   }
   const roots = [
-    join(cwd, ".pi", "skills"), // project — Pi standard
-    join(cwd, ".agents", "skills"), // project — Agent Skills spec
-    join(getAgentDir(), "skills"), // user — Pi standard
-    join(homedir(), ".agents", "skills"), // user — Agent Skills spec
-    join(homedir(), ".pi", "skills"), // legacy global, pre-Pi
+    join(cwd, ".pi", "skills"),
+    join(cwd, ".agents", "skills"),
+    join(getAgentDir(), "skills"),
+    join(homedir(), ".agents", "skills"),
+    join(homedir(), ".pi", "skills"),
   ];
   for (const root of roots) {
     const content = findInRoot(root, name);

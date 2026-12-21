@@ -454,7 +454,7 @@ fn stage_bundle(
             installed.display()
         )));
     }
-    std::fs::rename(staging, &installed).map_err(|e| fs_error("install", &installed, &e))?;
+    crate::rename::rename(staging, &installed).map_err(|e| fs_error("install", &installed, &e))?;
     Ok(installed.join(BUNDLE_BINARY_NAME))
 }
 

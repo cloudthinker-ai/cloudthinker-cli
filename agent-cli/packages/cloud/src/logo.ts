@@ -169,8 +169,18 @@ function asciiGlyph(glyph: string): string {
 	return count > 4 ? ":" : ".";
 }
 
-function ink(r: number, g: number, b: number): string {
-	return foregroundAnsi(rgbColor(r, g, b), getTerminalColorMode());
+function inkFor(): (r: number, g: number, b: number) => string {
+	const mode = getTerminalColorMode();
+	const cache = new Map<number, string>();
+	return (r, g, b) => {
+		const key = (r << 16) | (g << 8) | b;
+		let value = cache.get(key);
+		if (value === undefined) {
+			value = foregroundAnsi(rgbColor(r, g, b), mode);
+			cache.set(key, value);
+		}
+		return value;
+	};
 }
 
 function paletteFor(styler: HeaderStyler): Palette {
@@ -186,9 +196,21 @@ function noiseColor(palette: Palette): Rgb {
 	return palette === DARK_PALETTE ? [66, 82, 98] : [176, 186, 196];
 }
 
+const TONE_INDEX_CACHE = new Map<Art, readonly (readonly number[])[]>();
+
+function toneRowsOf(art: Art): readonly (readonly number[])[] {
+	const cached = TONE_INDEX_CACHE.get(art);
+	if (cached) return cached;
+	const rows = art.tones.map((row) => Array.from(row, (tone) => TONES.indexOf(tone)));
+	TONE_INDEX_CACHE.set(art, rows);
+	return rows;
+}
+
 function paint(art: Art, styler: HeaderStyler, monochrome: boolean, ascii: boolean, lit?: number): string[] {
 	const palette = paletteFor(styler);
 	const peak = peakColor(palette);
+	const toneRows = toneRowsOf(art);
+	const ink = inkFor();
 	return art.glyphs.map((row, y) => {
 		const glyphs = Array.from(row.padEnd(art.width));
 		if (monochrome) return glyphs.map((glyph) => glyph === " " || !ascii ? glyph : asciiGlyph(glyph)).join("");
@@ -199,7 +221,7 @@ function paint(art: Art, styler: HeaderStyler, monochrome: boolean, ascii: boole
 				output += glyph;
 				continue;
 			}
-			const base = palette[TONES.indexOf(art.tones[y]![x]!)]!;
+			const base = palette[toneRows[y]?.[x] ?? 0] ?? peak;
 			const [r, g, b] = lit === y ? base.map((value, i) => Math.round((value + peak[i]!) / 2)) : base;
 			const next = ink(r, g, b);
 			if (next !== color) {
@@ -269,6 +291,7 @@ export function renderLogoIntro(styler: HeaderStyler, large: boolean, width: num
 	const palette = paletteFor(styler);
 	const peak = peakColor(palette);
 	const noise = noiseColor(palette);
+	const ink = inkFor();
 	const progress = Math.min(1, frame / (INTRO_FRAMES - 1));
 	const left = Math.max(0, Math.floor((width - art.width) / 2));
 	const rows = art.glyphs.length;
@@ -328,7 +351,7 @@ export function renderIntroVeil(styler: HeaderStyler, width: number, rows: numbe
 	const wipe = Math.max(0, (progress - 0.7) / 0.3);
 	const height = Math.round(rows * (1 - wipe * wipe * (3 - 2 * wipe)));
 	const [r, g, b] = noiseColor(paletteFor(styler));
-	const dust = ink(r, g, b);
+	const dust = inkFor()(r, g, b);
 	return Array.from({ length: height }, (_, index) => {
 		const y = rows - height + index;
 		const density = 0.09 * (1 - progress) * (1 - y / rows) ** (1 + progress * 3);

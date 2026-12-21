@@ -10,55 +10,63 @@ use crate::engine::exit::ExitCode;
 pub struct RemoteArgs {
     #[command(subcommand)]
     pub command: Option<RemoteCommand>,
-    #[doc = " SSH destination: a host from ~/.ssh/config, user@host, user@host:port, or ssh://user@host:port; defaults to the last machine you used."]
+    #[arg(
+        help = "SSH destination: a host from ~/.ssh/config, user@host, user@host:port, or ssh://user@host:port; defaults to the last machine you used"
+    )]
     pub target: Option<String>,
-    #[doc = " Attach to or start the agent with this name instead of picking one by folder."]
+    #[arg(help = "Attach to or start the agent with this name instead of picking one by folder")]
     #[arg(long)]
     pub name: Option<String>,
-    #[doc = " Folder on the remote machine to use instead of picking one."]
+    #[arg(help = "Folder on the remote machine to use instead of picking one")]
     #[arg(long, value_name = "DIR")]
     pub cwd: Option<String>,
-    #[doc = " Start the agent and leave it running without attaching, then print how to return to it; works without a terminal."]
+    #[arg(
+        help = "Start the agent and leave it running without attaching, then print how to return to it; works without a terminal"
+    )]
     #[arg(long)]
     pub detach: bool,
-    #[doc = " Command that reaches the machine instead of ssh, such as 'ssh -J jump me@vm'; the remote command is added at the end. It is saved with the machine."]
+    #[arg(
+        help = "Command that reaches the machine instead of ssh, such as 'ssh -J jump me@vm'; the remote command is added at the end. It is saved with the machine"
+    )]
     #[arg(long, value_name = "COMMAND")]
     pub via: Option<String>,
-    #[doc = " Arguments for the agent, after `--`; used only when the agent starts."]
+    #[arg(help = "Arguments for the agent, after `--`; used only when the agent starts")]
     #[arg(last = true, value_name = "AGENT_ARGS")]
     pub agent_args: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum RemoteCommand {
-    #[doc = " List the saved machines, or the agents running on one machine."]
+    #[command(about = "List the saved machines, or the agents running on one machine")]
     #[command(visible_alias = "list")]
     Ls(RemoteLsArgs),
-    #[doc = " Remove a machine from the saved machines."]
+    #[command(about = "Remove a machine from the saved machines")]
     Forget(RemoteForgetArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct RemoteLsArgs {
-    #[doc = " Machine whose running agents to list; without it, lists the saved machines."]
+    #[arg(help = "Machine whose running agents to list; without it, lists the saved machines")]
     pub target: Option<String>,
-    #[doc = " Command that reaches the machine instead of ssh; defaults to the one saved with the machine."]
+    #[arg(
+        help = "Command that reaches the machine instead of ssh; defaults to the one saved with the machine"
+    )]
     #[arg(long, value_name = "COMMAND", requires = "target")]
     pub via: Option<String>,
-    #[doc = " Print JSON on stdout instead of text."]
+    #[arg(help = "Print JSON on stdout instead of text")]
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct RemoteForgetArgs {
-    #[doc = " Saved machine to remove."]
+    #[arg(help = "Saved machine to remove")]
     pub target: String,
 }
 
 #[derive(Debug, Args)]
 pub struct RemoteSideArgs {
-    #[doc = " Name of the agent on this machine."]
+    #[arg(help = "Name of the agent on this machine")]
     #[arg(long, default_value = "default")]
     pub name: String,
 }

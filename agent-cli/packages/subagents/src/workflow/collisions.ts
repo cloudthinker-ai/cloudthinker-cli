@@ -13,17 +13,7 @@ export interface RegisteredToolInfo {
 
 export type WorkflowCollision =
   | { kind: "none" }
-  /**
-   * A foreign tool took our name, but the user pinned `workflowsEnabled: true`.
-   * Nothing changes — pi has already dropped our registration — but it is worth
-   * reporting, because pi resolved it silently.
-   */
   | { kind: "report"; message: string }
-  /**
-   * Stand down for this session. `withdraw` is false in case 1, where ours
-   * never reached the registry and there is nothing to take out of the active
-   * set.
-   */
   | { kind: "standDown"; message: string; withdraw: boolean };
 
 export function decideWorkflowCollision(input: {

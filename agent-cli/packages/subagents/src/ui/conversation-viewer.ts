@@ -146,7 +146,6 @@ export class ConversationViewer implements Component {
       return;
     }
 
-    // not steerable, fall through so the key still disarms a pending stop.
     if (matchesKey(data, "enter") && this.canSteer()) {
       this.stopArmed = false;
       this.openComposer();
@@ -362,7 +361,7 @@ export class ConversationViewer implements Component {
     this.tui.requestRender();
   }
 
-  invalidate(): void { /* no cached state to clear */ }
+  invalidate(): void {  }
 
   dispose(): void {
     this.closed = true;

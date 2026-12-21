@@ -21,7 +21,6 @@ function readField(path: string): string[] | undefined {
     const raw = JSON.parse(readFileSync(path, "utf-8"));
     if (Array.isArray(raw?.enabledModels)) return raw.enabledModels as string[];
   } catch {
-    /* corrupt file — silent */
   }
   return undefined;
 }

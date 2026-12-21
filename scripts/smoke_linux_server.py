@@ -83,7 +83,6 @@ def last_text(body: dict) -> str:
 
 
 def agent_turn(body: dict) -> dict:
-    """Script one run: a shell command, then a CRLF edit, then the answer."""
     seen = last_text(body)
     tools = {tool["name"] for tool in body.get("tools", [])}
     system = json.dumps(body.get("system", ""))

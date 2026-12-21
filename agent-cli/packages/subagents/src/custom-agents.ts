@@ -92,7 +92,7 @@ function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source: "pro
       isolated: fm.isolated != null ? fm.isolated === true : undefined,
       memory: parseMemory(fm.memory),
       isolation: parseIsolation(fm.isolation),
-      enabled: fm.enabled !== false,  // default true; explicitly false disables
+      enabled: fm.enabled !== false,
       source,
       sourcePath: path,
     });

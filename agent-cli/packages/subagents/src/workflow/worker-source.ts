@@ -43,8 +43,6 @@ const pendingCalls = new Map();
 let spentOutput = 0;
 
 function callHost(method, payload) {
-  // Drain first, so the phase() that named this agent reaches the host ahead of
-  // the agent entry rather than a tick behind it.
   flushProgress();
   return new Promise(function (resolve, reject) {
     const callId = nextCallId++;
@@ -64,9 +62,6 @@ port.on("message", function (message) {
     return;
   }
   const error = new Error(message.error || "The workflow host rejected the call.");
-  // Fatal errors are the run's, not the item's: parallel() and pipeline()
-  // swallow ordinary failures into null, and a cap breach must not be
-  // silently absorbed that way.
   if (message.fatal) error.workflowFatal = true;
   waiter.reject(error);
 });
@@ -84,8 +79,6 @@ let flushTimer = null;
 
 function emit(entry) {
   progressQueue.push(entry);
-  // Batched on a macrotask: a fan-out emits a burst of phase/log entries in one
-  // turn, and the host renders once per batch rather than once per entry.
   if (flushTimer === null) flushTimer = setTimeout(flushProgress, 0);
 }
 
@@ -173,8 +166,6 @@ function assertBoundary(value, path, seen) {
   if (Array.isArray(value)) {
     const length = value.length;
     for (let i = 0; i < length; i++) {
-      // A sparse array round-trips through JSON as nulls, which silently
-      // changes the data. Reject instead.
       if (!Object.prototype.hasOwnProperty.call(value, i)) {
         throw boundaryError("a sparse array", path + "[" + i + "]");
       }
@@ -185,9 +176,6 @@ function assertBoundary(value, path, seen) {
   }
 
   const prototype = Object.getPrototypeOf(value);
-  // Two prototypes are legitimate: the realm's own Object.prototype (anything
-  // the script built) and the worker's (arrays we hand back from parallel).
-  // Everything else — Map, Set, Date, a class instance — loses meaning here.
   if (prototype !== null && prototype !== realmObjectPrototype && prototype !== Object.prototype) {
     throw boundaryError("a non-plain object", path);
   }
@@ -307,9 +295,6 @@ function makeScope(name, depth) {
   const scope = {
     name: name,
     depth: depth,
-    // Prefixed into every phase title the child defines, which is the whole of
-    // how a nested run reads as its own group in the progress tree — no new
-    // entry type, no renderer change.
     prefix: name === undefined ? "" : "\u25b8 " + name,
     ambientPhaseIndex: undefined,
     ambientPhaseTitle: undefined,
@@ -354,8 +339,6 @@ function phaseIn(scope, title) {
 
 function describe(value) {
   if (typeof value === "string") return value;
-  // Duck-typed, not \`instanceof Error\`: an error thrown by the script belongs
-  // to the vm realm, so it fails an instanceof check against the worker's.
   if (value && typeof value === "object" && typeof value.message === "string" && typeof value.stack === "string") {
     return value.message;
   }
@@ -423,19 +406,12 @@ async function agentIn(scope, prompt, opts) {
     if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
       throw new Error("agent() opts.schema must be a JSON Schema object.");
     }
-    // Structured clone would happily carry a Map or a cycle that neither the
-    // journal key nor the tool's parameters can survive. Same check the return
-    // value gets.
     checkBoundary(schema, "agent() opts.schema");
   }
   if (effort !== undefined && EFFORT_LEVELS.indexOf(effort) === -1) {
     throw new Error("agent() opts.effort must be one of: " + EFFORT_LEVELS.join(", ") + ".");
   }
 
-  // resume revives a child that already exists, so anything describing how to
-  // *start* one is not a thing this call gets to decide — the revived child
-  // keeps the agent, model and tool contract it was started with. Rejecting is
-  // the point: silently ignoring these opts would look like they applied.
   if (resume !== undefined) {
     if (agentType !== undefined) {
       throw new Error(
@@ -468,9 +444,6 @@ async function agentIn(scope, prompt, opts) {
     }
   }
 
-  // An explicit opts.phase files this agent under that phase without moving
-  // the ambient one, so a stray verify step does not re-point the phases that
-  // follow it.
   const phaseIndex = phaseName !== undefined ? definePhaseIn(scope, phaseName) : scope.ambientPhaseIndex;
   const phaseTitle = phaseName !== undefined ? scopedTitle(scope, phaseName) : scope.ambientPhaseTitle;
 
@@ -490,9 +463,6 @@ async function agentIn(scope, prompt, opts) {
   });
   if (result === undefined || result === null) return null;
   if (schema === undefined && !receipt) return result;
-  // Parsed with the realm's own JSON.parse so the script gets an object whose
-  // prototype is its own — \`x instanceof Object\` and \`x.list instanceof Array\`
-  // both hold, and it survives assertBoundary if the script returns it.
   try {
     return realmParse(result);
   } catch (error) {
@@ -599,8 +569,6 @@ async function workflowIn(scope, nameOrRef, args) {
   if (args !== undefined) checkBoundary(args, 'workflow("' + label + '") args');
 
   if (nestedCount >= workerData.nestedCap) {
-    // Fatal, like the agent cap: a limit that silently drops work would be
-    // worse than no limit.
     const error = new Error(
       "Workflow exceeded its cap of " + workerData.nestedCap + " nested workflow() calls."
     );
@@ -613,26 +581,17 @@ async function workflowIn(scope, nameOrRef, args) {
   try {
     loaded = await callHost("workflow", ref);
   } catch (error) {
-    // Resolution failures are the script's to handle — Claude Code documents
-    // workflow() as throwing on an unknown name so a script can catch it.
-    // Attributed, so a caught error says which reference failed.
     if (isFatal(error)) throw error;
     throw new Error('workflow("' + label + '"): ' + describe(error));
   }
 
   const child = makeScope(loaded.name, scope.depth + 1);
-  // The child's own group, defined before its first agent so a child that never
-  // calls phase() still reads as its own section rather than falling into the
-  // parent's un-phased bucket.
   child.ambientPhaseIndex = definePhaseIn(child, undefined);
   child.ambientPhaseTitle = scopedTitle(child, undefined);
 
   let run;
   try {
     const compiled = new vm.Script(
-      // \`meta\` is deliberately not a parameter: the body still opens with its
-      // own \`const meta = { ... }\` (extractMeta strips only the \`export\`), so a
-      // parameter of that name would collide with it.
       "(async (agent, phase, log, workflow, console, args) => {" + PRELUDE + "\\n" + loaded.body + "\\n})",
       { filename: "workflow:" + loaded.name + ".js", lineOffset: -1 }
     );
@@ -667,7 +626,6 @@ function makeBudget() {
       return spentOutput;
     },
     remaining: function () {
-      // Infinity, not a number, because there is no target to subtract from.
       return Infinity;
     },
   };
@@ -700,16 +658,11 @@ async function main() {
   realmParse = vm.runInContext("JSON.parse", context);
   realmContext = context;
 
-  // meta and args are materialised *inside* the realm rather than injected, so
-  // the script sees objects whose prototype is its own Object.prototype and
-  // whose .constructor is its own Function.
   sandbox.meta = realmParse(workerData.metaJson);
   sandbox.args = workerData.argsJson === undefined ? undefined : realmParse(workerData.argsJson);
 
   const script = new vm.Script("(async () => {" + PRELUDE + "\\n" + workerData.body + "\\n})()", {
     filename: "workflow.js",
-    // The wrapper adds exactly one line above the body; undo it so a thrown
-    // error points at the line the author wrote.
     lineOffset: -1,
   });
 

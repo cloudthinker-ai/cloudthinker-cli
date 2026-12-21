@@ -26,7 +26,6 @@
         "type": "string"
       },
       "AgentCliAutoMode": {
-        "description": "The workspace's Auto Mode as the terminal shows it at session start.",
         "properties": {
           "can_edit": {
             "description": "Whether the caller may flip it through `PATCH /workspaces/{workspace_id}/approval-mode`.",
@@ -46,7 +45,6 @@
         "type": "object"
       },
       "AgentCliConnectionsContext": {
-        "description": "200 response for `GET /agent-cli/connections`.\n\nBoth fields come from one build of the workspace's connection scope, so the\nXML the local model reads and the allowlist the terminal checks\n`connection_list` against cannot disagree.",
         "properties": {
           "connections": {
             "items": {
@@ -77,7 +75,6 @@
         "type": "object"
       },
       "AgentCliEntriesAppended": {
-        "description": "Response for an append: what landed, and the session's arrival high-water mark.",
         "properties": {
           "last_seq": {
             "title": "Last Seq",
@@ -96,7 +93,6 @@
         "type": "object"
       },
       "AgentCliEntryInput": {
-        "description": "One pi JSONL entry the local agent mirrors.",
         "properties": {
           "entry_id": {
             "description": "pi's own `id` for this entry. Unique within the session, and what makes a re-send idempotent.",
@@ -135,7 +131,6 @@
         "type": "object"
       },
       "AgentCliEntryPage": {
-        "description": "One ascending page of the mirror.\n\n`last_seq` is the cursor for the next page, not the session's high-water\nmark: pass it back as `after_seq`. An empty page returns the `after_seq` it\nwas asked for.",
         "properties": {
           "entries": {
             "items": {
@@ -157,7 +152,6 @@
         "type": "object"
       },
       "AgentCliEntryPublic": {
-        "description": "One mirrored entry as a reader gets it back.",
         "properties": {
           "entry_id": {
             "title": "Entry Id",
@@ -193,7 +187,6 @@
         "type": "object"
       },
       "AgentCliExecutionCompleted": {
-        "description": "200 for a synchronous execution.\n\nEvery field is copied out of the Guardrails-protected carrier, so a\ncredential value the script printed arrives here already tokenized.",
         "properties": {
           "return_code": {
             "title": "Return Code",
@@ -225,7 +218,6 @@
         "type": "object"
       },
       "AgentCliExecutionOutput": {
-        "description": "200 for `GET /agent-cli/executions/{task_id}`.\n\n`next_cursor` is the `since` for the next poll. An id that names no task of\nthis conversation answers `unknown` with empty output rather than a 404, so\nthe endpoint is not an existence oracle for another conversation's tasks.",
         "properties": {
           "exit_code": {
             "nullable": true,
@@ -263,7 +255,6 @@
         "type": "object"
       },
       "AgentCliExecutionStarted": {
-        "description": "200 for `run_in_background=true`: nothing has run yet.",
         "properties": {
           "status": {
             "default": "running",
@@ -285,7 +276,6 @@
         "type": "object"
       },
       "AgentCliSessionCreated": {
-        "description": "201 response for a created agent CLI session.",
         "properties": {
           "auto_mode": {
             "$ref": "#/components/schemas/AgentCliAutoMode"
@@ -322,7 +312,6 @@
         "type": "object"
       },
       "AgentCliWriteOutcome": {
-        "description": "200 for a write request or a run: the record, plus the execution once it ran.",
         "properties": {
           "execution": {
             "anyOf": [
@@ -347,7 +336,6 @@
         "type": "object"
       },
       "AgentCliWritePage": {
-        "description": "The newest writes of one session, live ones first among equals.",
         "properties": {
           "writes": {
             "items": {
@@ -364,7 +352,6 @@
         "type": "object"
       },
       "AgentCliWritePublic": {
-        "description": "One cloud write from a local session, as the terminal and the viewer read it.",
         "properties": {
           "approval_instructions": {
             "description": "How the requester can get this write approved.",
@@ -534,7 +521,6 @@
         "type": "string"
       },
       "AgentPublic": {
-        "description": "Typed public projection of an agent.",
         "properties": {
           "agent_type": {
             "$ref": "#/components/schemas/AgentType"
@@ -660,7 +646,6 @@
       },
       "AppCreate": {
         "additionalProperties": false,
-        "description": "Request body for POST /appsec/apps/.",
         "properties": {
           "default_intensity": {
             "$ref": "#/components/schemas/Intensity",
@@ -713,7 +698,6 @@
         "type": "object"
       },
       "AppDomainVerificationPublic": {
-        "description": "Cyber-owned workspace domain verification view.",
         "properties": {
           "blocked_reason": {
             "nullable": true,
@@ -762,7 +746,6 @@
         "type": "object"
       },
       "AppDomainVerificationStatus": {
-        "description": "Domain verification state for an Cyber app target.",
         "enum": [
           "not_required",
           "unclaimed",
@@ -774,7 +757,6 @@
         "type": "string"
       },
       "AppListResponse": {
-        "description": "Response shape for GET /appsec/apps/.",
         "properties": {
           "available_target_types": {
             "items": {
@@ -808,7 +790,6 @@
         "type": "object"
       },
       "AppListSort": {
-        "description": "Orderings for the App list endpoint.",
         "enum": [
           "newest",
           "risk"
@@ -817,7 +798,6 @@
         "type": "string"
       },
       "AppPublic": {
-        "description": "Response shape for a single App \u2014 only client-rendered fields.",
         "properties": {
           "auth_configured": {
             "default": false,
@@ -1071,7 +1051,6 @@
       },
       "AppUpdate": {
         "additionalProperties": false,
-        "description": "Request body for PATCH /appsec/apps/{app_id}.",
         "properties": {
           "complete_setup": {
             "nullable": true,
@@ -1136,7 +1115,6 @@
         "type": "object"
       },
       "AppendAgentCliEntriesRequest": {
-        "description": "Body for `PUT /agent-cli/sessions/{conversation_id}/entries`.",
         "properties": {
           "entries": {
             "description": "The entries this session has not acknowledged yet, oldest first. Re-sending a stored entry is free and changes no sequence.",
@@ -1303,7 +1281,6 @@
         "type": "string"
       },
       "AuthKind": {
-        "description": "Durability class for an Cyber gray-box credential.\n\nsession \u2014 pasted browser session material from cURL; useful for immediate\n          run-now only because it may expire or logout before a schedule fires.\ndurable \u2014 long-lived token/header material that may be reused by scheduled runs.",
         "enum": [
           "session",
           "durable",
@@ -1314,7 +1291,6 @@
         "type": "string"
       },
       "AuthStatus": {
-        "description": "Gray-box auth outcome for a pentest run: did the run authenticate?\n\nnot_required \u2014 run launched in a mode that never attempts auth (black-box).\nunverified   \u2014 gray/white-box run launched but auth was never confirmed\n               (default until the agent proves login succeeded).\nauthenticated \u2014 the agent confirmed the credential logged in successfully.\ndegraded     \u2014 auth was attempted but failed/expired mid-run; the run\n               continued unauthenticated rather than aborting.",
         "enum": [
           "not_required",
           "unverified",
@@ -1430,7 +1406,6 @@
         "type": "object"
       },
       "BgTaskStatus": {
-        "description": "One background CLI task's state. RUNNING moves once to a terminal state.\n\nThe same value lives in several places, all written together:\n- `bgtool:<id>:status` and the meta hash `status` field (one Lua script);\n- `bgtool:running` and `active_count` hold the task only while RUNNING;\n- the DB row `BackgroundCliRun.status` holds only the terminal value\n  (`BgCliRunStatus`, mapped in `bg_cli.persist_terminal`).\nUNKNOWN is a read result (Redis unavailable), never a stored state.",
         "enum": [
           "running",
           "done",
@@ -1442,7 +1417,6 @@
         "type": "string"
       },
       "BuiltinConnectionDetail": {
-        "description": "Detail response for a single connection \u2014 adds SSH-specific fields.\n\nFingerprints and the endpoint triple are server-computed from the decrypted\nenv (backend-kit/conventions.md); never exposed on the list tier because they\nare only needed on the single-connection view.",
         "properties": {
           "access_warnings": {
             "items": {
@@ -1641,7 +1615,6 @@
         "type": "object"
       },
       "BuiltinConnectionDisconnectResponse": {
-        "description": "202 response shape for `DELETE /builtin-connection/{id}`.\n\nReturned immediately after flipping the row to status=DISCONNECTING and\nenqueueing the Celery disconnect job. Frontend polls\n`GET /disconnect-status` until terminal (or until the row 404s, meaning\nthe delete completed).",
         "properties": {
           "connection": {
             "$ref": "#/components/schemas/BuiltinConnectionPublic"
@@ -1658,7 +1631,6 @@
         "type": "object"
       },
       "BuiltinConnectionInstallResponse": {
-        "description": "202 response shape for `POST /builtin-connection/{id}` and OAuth exchange.\n\nReturned immediately after persisting the row with status=TESTING and\nenqueueing the Celery test job. Frontend polls `GET /test-status` for\nprogress until a terminal phase.",
         "properties": {
           "connection": {
             "$ref": "#/components/schemas/BuiltinConnectionPublic"
@@ -1900,7 +1872,6 @@
         "type": "object"
       },
       "ChangeFocusBaseState": {
-        "description": "WHY a target's `base_ref` is empty or set \u2014 resolves the `base_ref==\"\"`\noverload into an explicit, observable state (Gap #3).\n\n- `incremental`: `base_ref` is a real prior-run SHA; a diff is rendered.\n- `first_run`: no prior successful run for this repo yet.\n- `unchanged`: prior head SHA == current HEAD SHA (full scan, no wasted diff).\n- `provider_unsupported`: the provider couldn't resolve a base (e.g. branch\n  pagination cap in `ref_validation.branch_ref_exists`) \u2014 reserved for a\n  future producer; `_derive_diff_focus` does not emit this value today\n  (an unresolved HEAD omits the repo entirely rather than recording a row).",
         "enum": [
           "incremental",
           "first_run",
@@ -1911,7 +1882,6 @@
         "type": "string"
       },
       "ChangeFocusTarget": {
-        "description": "One backend-derived change-focus target for one attached repo.\n\nprovider/repository_identity name WHICH attached repo (an App may attach\nseveral). `head_ref` is the commit SHA this run scanned (the durable\nper-repo cursor the next run reads); `base_ref` is the prior successful\nrun's `head_ref`, or \"\" on a first/unchanged run. `base_state` co-carries\nWHY `base_ref` is empty (or not) \u2014 `first_run`, `unchanged`, or\n`provider_unsupported` all render as `base_ref==\"\"`, but only `base_state`\ndistinguishes them (Gap #3); it defaults to `\"incremental\"` so rows stored\nbefore this field existed still validate. The run clones a real git\nworktree per repo, so the agent diffs these refs (`git diff\nbase...head`) \u2014 the backend only resolves them. NOT a scope fence: it\nsteers, it never narrows targets.\n\n`worktree_name` is the directory name the run's git worktree clones to\n(the repo config entry's `checkout_dir_name()`, the same folder\n`_repository_roots` uses) \u2014 `_change_focus_line` renders\n`./<worktree_name>/`, not `repository_identity` (a GitLab identity is a\nnumeric project ID, useless prose for the agent). Defaults to `\"\"` so\nrows persisted before this field existed still validate; `_change_focus_\nline` falls back to `repository_identity` when empty (legacy rows still\nrender something, just not a worktree path).",
         "properties": {
           "base_ref": {
             "title": "Base Ref",
@@ -2511,7 +2481,6 @@
         "type": "object"
       },
       "CliDeviceAuthorizationResponse": {
-        "description": "Short user code plus the private device credential used for polling.",
         "properties": {
           "device_code": {
             "title": "Device Code",
@@ -2575,7 +2544,6 @@
         "type": "object"
       },
       "CliDeviceTokenErrorCode": {
-        "description": "RFC 8628-shaped terminal and polling responses.",
         "enum": [
           "authorization_pending",
           "slow_down",
@@ -2586,7 +2554,6 @@
         "type": "string"
       },
       "CliDeviceTokenRequest": {
-        "description": "Poll a device authorization using its high-entropy private code.",
         "properties": {
           "device_code": {
             "maxLength": 128,
@@ -2668,7 +2635,6 @@
       },
       "CliReport": {
         "additionalProperties": false,
-        "description": "A CLI failure or issue report: only what helps diagnose the problem.",
         "properties": {
           "at": {
             "format": "date-time",
@@ -2935,7 +2901,6 @@
         "type": "object"
       },
       "CliTokenRequest": {
-        "description": "Token-exchange request: the one-time code plus the PKCE verifier.",
         "properties": {
           "code": {
             "maxLength": 64,
@@ -2967,7 +2932,6 @@
         "type": "string"
       },
       "CliWhoAmIResponse": {
-        "description": "Live identity resolved from the active CLI bearer credential.",
         "properties": {
           "organization_id": {
             "format": "uuid",
@@ -3102,7 +3066,6 @@
         "type": "object"
       },
       "CodeReviewCategoryCounts": {
-        "description": "Unresolved findings per cited-Learning category in the review summary.\n\nA finding joins a category by citing a Learning of that category, so only\nLearning-citing findings count here (mirrors the \"Learnings cited\" row, not\n\"Findings\"). Counts are UNRESOLVED only, matching `severity_counts` \u2014\na fixed finding is not work left to do.",
         "properties": {
           "correctness": {
             "default": 0,
@@ -3129,7 +3092,6 @@
         "type": "object"
       },
       "CodeReviewCitedRule": {
-        "description": "A Learning a finding cited, surfaced as a \"Cites <slug>\" chip.",
         "properties": {
           "category": {
             "$ref": "#/components/schemas/ConventionRuleCategory",
@@ -3152,7 +3114,6 @@
         "type": "object"
       },
       "CodeReviewDetailFinding": {
-        "description": "A finding plus the source it replaces, for the detail page's diff.\n\nExtends rather than widening `CodeReviewFindingPublic`: that schema also\nserves pipeline findings, which are not anchored to an `old_string` and so\ncan never carry a snapshot. Adding the fields there would hand every\nconsumer three columns that are permanently null on half the rows.\n\nAll three are absent together or present together \u2014 a finding anchored by\n`posting_range` has no snapshot row, and the card falls back to rendering the\nreplacement alone.",
         "properties": {
           "acknowledged": {
             "description": "The developer accepted this finding and kept the code as it is.\n\nDistinct from `withdrawn`: the finding was correct. A client that showed\nboth as one \"closed without a fix\" state would be telling the reader the\nreview made a mistake it did not make.",
@@ -3469,7 +3430,6 @@
         "type": "object"
       },
       "CodeReviewMergeRequestDetail": {
-        "description": "Single merge-request review detail (header + stats + findings).",
         "properties": {
           "ask_conversation_id": {
             "format": "uuid",
@@ -3811,7 +3771,6 @@
         "type": "string"
       },
       "CodeReviewProvider": {
-        "description": "The code hosts CloudThinker connects to; the one provider vocabulary.",
         "enum": [
           "gitlab",
           "github",
@@ -3823,7 +3782,6 @@
         "type": "string"
       },
       "CodeReviewSeverityCounts": {
-        "description": "Unresolved finding counts per severity, for the review-summary panel.\n\nSeverity is chosen over specialist deliberately: FAST reviews write\n`specialist='main_agent'` for every finding, so a specialist breakdown reads\n100% \"other\" on them. Severity is set on every finding in every review mode.\n\nCounts are UNRESOLVED only, matching `unresolved_findings_count` and the\nverdict rules \u2014 a fixed finding is not work left to do.",
         "properties": {
           "critical": {
             "default": 0,
@@ -4042,7 +4000,6 @@
         "type": "string"
       },
       "ConnectionDisconnectStatus": {
-        "description": "Phase report for an in-flight or recently-finished disconnect job.\n\nConnection id IS the job id. Backed by Redis (key `conn:disconnect:{id}`)\nwith 1h TTL. A 404 on the status endpoint after the connection row is\ndeleted = terminal `succeeded` from the FE's perspective.",
         "properties": {
           "elapsed_ms": {
             "nullable": true,
@@ -4071,7 +4028,6 @@
         "type": "object"
       },
       "ConnectionLocation": {
-        "description": "A saved non-secret field that names where the Connection points.",
         "properties": {
           "key": {
             "title": "Key",
@@ -4234,7 +4190,6 @@
         "type": "string"
       },
       "ConnectionTestStatus": {
-        "description": "Phase report for an in-flight or recently-finished connection test.\n\nConnection id IS the job id \u2014 there is no separate job_id field.\nBacked by Redis (key `conn:test:{id}`) with 1h TTL. Falls back to\nderiving phase from `Connection.status` if Redis is empty.",
         "properties": {
           "elapsed_ms": {
             "nullable": true,
@@ -4301,7 +4256,6 @@
         "type": "object"
       },
       "ContextSourceContentUrl": {
-        "description": "A short-lived presigned GET for one context file, plus what it renders as.\n\n``content_type`` is derived from the filename, NOT read from storage \u2014 every\ncontext object is stored as ``application/octet-stream``, so the stored value\ntells the client nothing about how to preview the file.",
         "properties": {
           "content_type": {
             "title": "Content Type",
@@ -4331,7 +4285,6 @@
         "type": "object"
       },
       "ContextSourceListResponse": {
-        "description": "Response shape for GET /appsec/apps/{app_id}/context.",
         "properties": {
           "data": {
             "items": {
@@ -4353,7 +4306,6 @@
         "type": "object"
       },
       "ContextSourcePublic": {
-        "description": "Response shape for a single AppContextSource \u2014 storage_key is excluded.",
         "properties": {
           "app_id": {
             "format": "uuid",
@@ -4395,7 +4347,6 @@
         "type": "object"
       },
       "ContextType": {
-        "description": "App context source type for uploaded files and ENV auth links.",
         "enum": [
           "openapi",
           "postman",
@@ -4742,7 +4693,6 @@
         "type": "object"
       },
       "CoveragePublic": {
-        "description": "The run-completion gate over one plan's rows.",
         "properties": {
           "blockers": {
             "items": {
@@ -4796,7 +4746,6 @@
         "type": "object"
       },
       "CoverageReportPublic": {
-        "description": "The gate plus every row, shared by the ingest and the coverage read.",
         "properties": {
           "coverage": {
             "$ref": "#/components/schemas/CoveragePublic"
@@ -4874,7 +4823,6 @@
         "type": "object"
       },
       "CoverageStatus": {
-        "description": "Row status, byte-identical to the executor's ledger status set.",
         "enum": [
           "untested",
           "assigned",
@@ -4890,7 +4838,6 @@
         "type": "string"
       },
       "CreateAgentCliSessionRequest": {
-        "description": "Body for `POST /agent-cli/sessions`.",
         "properties": {
           "cwd": {
             "description": "Absolute directory the local agent session was started in. Its last path segment becomes the conversation title when `title` is omitted.",
@@ -4965,7 +4912,6 @@
         "type": "object"
       },
       "CustomAPIConfigPublic": {
-        "description": "Read-side Custom API summary; secret values are masked with HeaderRef.",
         "properties": {
           "base_url": {
             "nullable": true,
@@ -4984,7 +4930,6 @@
         "type": "object"
       },
       "CustomAgentPublic": {
-        "description": "Response shape for a custom agent.\n\n``soul`` and ``config`` are typed projections of the underlying JSONB\ncolumns, mirroring ``AgentPublic`` (see ``rule-no-dict-dto.md``):\nexpose only what the client needs, never raw JSONB. Pydantic validates\nwhen reading via ``from_attributes=True`` and silently ignores extra\nkeys (default ``extra='ignore'``), so legacy rows pass through cleanly.",
         "properties": {
           "agent_type": {
             "$ref": "#/components/schemas/AgentType"
@@ -5023,7 +4968,6 @@
         "type": "object"
       },
       "CustomConnectionKind": {
-        "description": "Subtype stored inside `Connection.config[\"kind\"]` for `ConnectionType.MCP` rows.",
         "enum": [
           "mcp",
           "custom_api",
@@ -5033,7 +4977,6 @@
         "type": "string"
       },
       "CustomMCPAuthMode": {
-        "description": "Authentication mode for a remote Custom MCP server.",
         "enum": [
           "none",
           "headers",
@@ -5070,7 +5013,6 @@
         "type": "object"
       },
       "CyberDomainCreate": {
-        "description": "Request body for POST /appsec/domains.",
         "properties": {
           "domain": {
             "maxLength": 255,
@@ -5086,7 +5028,6 @@
         "type": "object"
       },
       "CyberDomainListResponse": {
-        "description": "Response shape for GET /appsec/domains.",
         "properties": {
           "data": {
             "items": {
@@ -5113,7 +5054,6 @@
         "type": "object"
       },
       "CyberDomainPublic": {
-        "description": "Workspace-owned Cyber domain verification record.",
         "properties": {
           "can_manage": {
             "default": false,
@@ -5164,7 +5104,6 @@
         "type": "object"
       },
       "CyberFindingListResponse": {
-        "description": "Response shape for GET /appsec/apps/{app_id}/findings (paginated).",
         "properties": {
           "change_counts": {
             "$ref": "#/components/schemas/RunChangeCounts",
@@ -5258,7 +5197,6 @@
         "type": "object"
       },
       "EvidenceBasis": {
-        "description": "Agent self-report of what backs the claim.",
         "enum": [
           "verified",
           "inferred",
@@ -5268,7 +5206,6 @@
         "type": "string"
       },
       "EvidenceFileUpload": {
-        "description": "One bounded text or binary artifact of local evidence.",
         "properties": {
           "content": {
             "nullable": true,
@@ -5383,7 +5320,6 @@
         "type": "object"
       },
       "ExecuteAgentCliReadRequest": {
-        "description": "Body for `POST /agent-cli/executions`.",
         "properties": {
           "connection_list": {
             "description": "Connection prefixes whose credentials the script needs (`aws`, `k8s`, `github_acme`). Every prefix must be connected in this workspace. Omit for a pure-sandbox command.",
@@ -5709,7 +5645,6 @@
         "type": "object"
       },
       "FilePdfDownloadResponse": {
-        "description": "Presigned URL for a markdown file rendered to PDF.",
         "properties": {
           "download_url": {
             "title": "Download Url",
@@ -6133,7 +6068,6 @@
         "type": "object"
       },
       "FindingApiCapturePublic": {
-        "description": "One redacted API request/response pair, derived from metadata.evidence[].\n\nThe API counterpart of ``FindingEvidencePublic``, and a different shape on\npurpose: a screenshot is a presigned URL the client fetches, a capture is\nbounded text the backend already redacted at sync. It therefore needs no\n``url`` and no second request, and it renders identically in the UI and in\nevery PDF export. ``request_truncated``/``response_truncated`` tell the\nrenderer to mark an excerpt so a bounded field never reads as the whole\nexchange.",
         "properties": {
           "caption": {
             "title": "Caption",
@@ -6497,7 +6431,6 @@
         "type": "object"
       },
       "FindingCompliancePublic": {
-        "description": "Deterministic standards mapping derived from CWE / OWASP.",
         "properties": {
           "iso_27001": {
             "default": [],
@@ -6544,7 +6477,6 @@
         "type": "object"
       },
       "FindingCvssPublic": {
-        "description": "Server-computed CVSS assessment derived from the finding's vector.",
         "properties": {
           "score": {
             "title": "Score",
@@ -6586,7 +6518,6 @@
         "type": "string"
       },
       "FindingEvidencePublic": {
-        "description": "One browser-captured evidence image, derived from finding metadata.evidence[].\n\nA screenshot the agent saved via the `evidence` browser verb and referenced in\nthe finding markdown; sync uploaded the .png to S3. ``url`` is a short-lived\npresigned GET the FE renders inline \u2014 the raw S3 key is never exposed. ``url`` is\nNone only if the presign could not be minted (the FE hides that entry rather than\nshowing a broken image).",
         "properties": {
           "caption": {
             "title": "Caption",
@@ -6615,7 +6546,6 @@
         "type": "object"
       },
       "FindingFixPRPublic": {
-        "description": "Rendered fix PR link stored in finding metadata.fix_pr.",
         "properties": {
           "branch": {
             "title": "Branch",
@@ -6654,7 +6584,6 @@
         "type": "object"
       },
       "FindingPublic": {
-        "description": "Response shape for a single Finding \u2014 only client-rendered fields.\n\nNEVER includes: signature (internal dedup key), raw finding_metadata (the\nFE reads the derived owasp/cwe/cve fields instead), or any raw internal\ncolumn not rendered by the FE.\n\nTwo orthogonal axes, both rendered by the FE's triage rail:\n- status \u2014 agent-owned, the 4-state model\n  (confirmed/needs_verification/fixed/dismissed).\n- triage_state \u2014 human-owned work tracking on an OPEN or NEEDS_VERIFICATION\n  finding.\n\n`manually_resolved` splits the one status the two axes share. A RESOLVED\nfinding is either a scan's PoC-replay proof or a human's own verdict, and\nonly the second one a human may undo \u2014 so the FE cannot decide whether to\noffer Reopen without it. It is a derived bool, not the raw\n`manually_resolved_by` UUID, because the FE renders the choice, not the\nactor.",
         "properties": {
           "accept_note": {
             "nullable": true,
@@ -6938,7 +6867,6 @@
         "type": "object"
       },
       "FindingPublicationStatus": {
-        "description": "Provider publication state for the durable finding admission record.",
         "enum": [
           "pending",
           "posted",
@@ -6949,7 +6877,6 @@
         "type": "string"
       },
       "FindingSort": {
-        "description": "Sortable columns for the findings list endpoint.",
         "enum": [
           "severity",
           "title",
@@ -6961,7 +6888,6 @@
         "type": "string"
       },
       "FindingStatus": {
-        "description": "Agent-owned finding lifecycle status \u2014 a 4-state model.\n\nMirrored 1:1 from the finding's folder in app-memory/ at sync()\n(open/ or confirmed/ \u2192 confirmed, resolved/ or fixed/ \u2192 fixed, dismissed/ \u2192\ndismissed, needs-verification/ \u2192 needs_verification). A confirmed finding is a\nreproduced, proven vulnerability \u2014 there is no verified/regressed/stale\nnuance. NEEDS_VERIFICATION is a lead the agent could not confirm\n(it needs a second tenant's session, an admin console with no signup, or an\nunreachable state), so instead of silently dropping it he parks it here for\na human to reconfirm. It is NOT proven (never counted as a confirmed finding)\nand NOT closed (never counted as fixed/dismissed).",
         "enum": [
           "confirmed",
           "fixed",
@@ -6975,7 +6901,6 @@
         "type": "string"
       },
       "FindingTab": {
-        "description": "Action tabs on an App's findings list.",
         "enum": [
           "active",
           "needs_attention",
@@ -6991,7 +6916,6 @@
         "type": "string"
       },
       "FindingTabCounts": {
-        "description": "Findings per action tab under the active non-tab filters.",
         "properties": {
           "accepted": {
             "default": 0,
@@ -7106,7 +7030,6 @@
         "type": "object"
       },
       "HeaderRef": {
-        "description": "Read-side reference to a stored header value. Cleartext never leaves the backend.\n\n``configured`` is True when a non-empty value is stored; ``last4`` is the\nlast 4 characters when the stored value is long enough that revealing them\ndoesn't materially leak the secret, ``None`` otherwise.",
         "properties": {
           "configured": {
             "title": "Configured",
@@ -7748,7 +7671,6 @@
         "type": "object"
       },
       "LocalRunBriefPublic": {
-        "description": "The frozen launch state a local session drives against.\n\n`memory_root` is the canonical namespace evidence rel paths live under;\na local run's rows are projected onto it by the evidence store.",
         "properties": {
           "app_id": {
             "format": "uuid",
@@ -8549,7 +8471,6 @@
         "type": "string"
       },
       "Mode": {
-        "description": "Pentest run mode. \u00a7B: black|gray|white.",
         "enum": [
           "black",
           "gray",
@@ -8559,7 +8480,6 @@
         "type": "string"
       },
       "ModeCapability": {
-        "description": "Availability of one Cyber mode for run-now and scheduled launches.",
         "properties": {
           "available": {
             "title": "Available",
@@ -8643,7 +8563,6 @@
         "type": "object"
       },
       "OpenAPIAuthMode": {
-        "description": "Authentication mode for an OpenAPI / Swagger connection.",
         "enum": [
           "none",
           "bearer",
@@ -8655,7 +8574,6 @@
         "type": "string"
       },
       "OpenAPIConfigPublic": {
-        "description": "Read-side OpenAPI summary; auth credentials are never returned in cleartext.",
         "properties": {
           "api_key_in": {
             "$ref": "#/components/schemas/OpenAPIKeyLocation"
@@ -8704,7 +8622,6 @@
         "type": "object"
       },
       "OpenAPIKeyLocation": {
-        "description": "Where an OpenAPI API key credential is transmitted.",
         "enum": [
           "header",
           "query"
@@ -8713,7 +8630,6 @@
         "type": "string"
       },
       "OpenAPIOperationPublic": {
-        "description": "Public summary of one parsed OpenAPI operation.",
         "properties": {
           "is_write": {
             "default": false,
@@ -9109,7 +9025,6 @@
         "type": "object"
       },
       "PartitionPublic": {
-        "description": "The surface plus the theme lanes the run fans out to.",
         "properties": {
           "axis": {
             "title": "Axis",
@@ -9160,7 +9075,6 @@
         "type": "object"
       },
       "PartitionRequest": {
-        "description": "The themes doc that carves the plan into lanes; null returns surface only.",
         "properties": {
           "max_rows_per_shard": {
             "nullable": true,
@@ -9536,7 +9450,6 @@
         "type": "string"
       },
       "PlanCheckPublic": {
-        "description": "One in-scope row and the check a host executes for it.",
         "properties": {
           "asset_type": {
             "title": "Asset Type",
@@ -9731,7 +9644,6 @@
         "type": "string"
       },
       "QueueReason": {
-        "description": "Structured reason a Code Review start is waiting or paused.",
         "enum": [
           "workspace_cap",
           "org_cap",
@@ -9755,7 +9667,6 @@
         "type": "string"
       },
       "RecommendationListPublic": {
-        "description": "Lightweight schema for list endpoints \u2014 excludes heavy fields.",
         "properties": {
           "assigned_to": {
             "format": "uuid",
@@ -10001,7 +9912,6 @@
         "type": "string"
       },
       "RecommendationsListPublic": {
-        "description": "Paginated list response wrapper using lightweight schema.",
         "properties": {
           "data": {
             "items": {
@@ -10022,7 +9932,6 @@
         "type": "object"
       },
       "RefreshTokenRequest": {
-        "description": "Request to refresh access token.",
         "properties": {
           "refresh_token": {
             "nullable": true,
@@ -10370,7 +10279,6 @@
         "type": "object"
       },
       "RequestAgentCliWriteRequest": {
-        "description": "Body for `POST /agent-cli/writes`.",
         "properties": {
           "connection_list": {
             "description": "Connection prefixes whose credentials the script needs. Every prefix must be connected in this workspace.",
@@ -10591,7 +10499,6 @@
         "type": "object"
       },
       "ReviewEffort": {
-        "description": "How much reviewer attention a change likely demands, as a triage badge.\n\nA single glance signal next to the verdict: LIGHT changes can be skimmed,\nHEAVY ones deserve a careful pass. Derived from diff size (files + lines) in\n`domain/review_effort.py`, NOT the AI quality `score` \u2014 a small change can be\nlow-quality and a huge one clean, so effort and score are orthogonal axes.\n\nAbsent (NULL on the detail) when no diff-stats were ever recorded, so the\nbadge stays hidden rather than mislabelling an unmeasured MR as LIGHT.",
         "enum": [
           "light",
           "moderate",
@@ -10601,7 +10508,6 @@
         "type": "string"
       },
       "ReviewQueueInfo": {
-        "description": "Typed queue status projected to the Review UI (no infra jargon or em-dashes).",
         "properties": {
           "active_runs": {
             "nullable": true,
@@ -10649,7 +10555,6 @@
         "type": "object"
       },
       "ReviewStage": {
-        "description": "Customer-facing lifecycle stage of a Code Review run.",
         "enum": [
           "queued",
           "preparing",
@@ -10704,7 +10609,6 @@
         "type": "string"
       },
       "RunBindRequest": {
-        "description": "Bind the calling agent CLI session's conversation onto a local run.",
         "properties": {
           "conversation_id": {
             "format": "uuid",
@@ -10761,7 +10665,6 @@
         "type": "string"
       },
       "RunChangeKind": {
-        "description": "What a run did to an item, recorded once at the sync transition point.\n\nFindings use added|modified|fixed|dismissed|reopened|needs_verification;\nsurface uses added|modified. One superset enum serves both streams (the FE\nrenders only the kinds each stream can emit). FIXED and DISMISSED\n(false-positive) are kept distinct \u2014 folding dismissed into fixed would\nreport a false-positive dismissal as a real fix in the run badge and stats.\nNEEDS_VERIFICATION is its OWN kind \u2014 never ADDED (which reads as a confirmed\nfinding in the \"N discovered\" count) and never MODIFIED (which would hide the\nunconfirmed lead) \u2014 so a lead Oliver parked for human reconfirm surfaces\ntruthfully. Surface items only ever appear (added) or change\nprovenance/properties (modified) \u2014 there is no stale/removed transition,\nbecause a black-box probe can never prove an endpoint is gone (freshness\nlives in `last_seen_run`).",
         "enum": [
           "added",
           "modified",
@@ -10775,7 +10678,6 @@
         "type": "string"
       },
       "RunExecutionHost": {
-        "description": "The machine where the run executes.\n\n``cloud`` \u2014 the worker + OpenSandbox pipeline (``run_pentest_scan_task``).\n``local`` \u2014 the developer's Mac through a bound ``cloudthinker agent``\nsession; the backend never enqueues a scan task for a local row, and the\nlocal session settles it through the same ``finalize_run`` CAS. Exactly one\nhost is live per run; there is no failover between them.",
         "enum": [
           "cloud",
           "local"
@@ -10851,7 +10753,6 @@
         "type": "object"
       },
       "RunLaunchRequest": {
-        "description": "Request body for POST /appsec/apps/{app_id}/runs.\n\nrun_scope narrows the App's scope for this run \u2014 MUST be \u2286 app.scope.\nOmit or pass null for a full-scope run. mode and intensity are\noptional \u2014 when omitted (None), the use case applies the backend default\n(Mode.BLACK / app.default_intensity). The default lives in\nlaunch_run only, not here. scan_mode is optional too \u2014 omitted (None)\ncoalesces to incremental in the use case (the single default source); pass\n\"full\" for a deep whole-worktree sweep (moot for gray/black).\n\nNote an App with NO prior SUCCESS run always runs \"full\": the use case\ncoerces scan_mode on a first run, so an explicit \"incremental\" here is\nhonoured only once a successful run exists to diff against.",
         "properties": {
           "credit_limit": {
             "description": "Optional soft credit limit for a cloud Deep dive or Fortress run. Testing stops at the first pass checkpoint at or above 90% of it; reporting can exceed it. Omit to use the mode default; pass null for no limit.",
@@ -10922,7 +10823,6 @@
         "type": "object"
       },
       "RunPublic": {
-        "description": "Response shape for a single PentestRun \u2014 only client-rendered fields.",
         "properties": {
           "app_id": {
             "format": "uuid",
@@ -11309,7 +11209,6 @@
         "type": "object"
       },
       "ScanMode": {
-        "description": "Per-run change-focus policy: incremental|full.\n\nincremental \u2014 focus on the git diff between the prior SUCCESSFUL run's HEAD\n              and this run's HEAD (the historic always-on white-box\n              behaviour). `_derive_diff_focus` keeps each repo's `base_ref`\n              so the agent diffs `base...head`.\nfull        \u2014 a deep sweep: `_derive_diff_focus` FORCES `base_ref=\"\"` on\n              every target so no diff is rendered and the whole worktree is\n              scanned. The cursor `head_ref` is still recorded so the NEXT\n              incremental run has a base to diff from.\n\nDEFAULT for both manual and scheduled runs is INCREMENTAL (the use case, not\nthe column, is the source of that default). MOOT for gray/black-box runs:\nthey clone no worktree, so there is nothing to diff and scan_mode is inert.\n\nINVARIANT (first run): on an App with NO prior SUCCESS run,\n`launch_run_with_outcome` COERCES this column to FULL regardless of what the\ncaller asked for \u2014 interactive or scheduled. INCREMENTAL means \"diff since\nthe last successful run\"; with no prior success there is no base, so the\nvalue would lie to both the user and the agent. A schedule's frozen\nINCREMENTAL is therefore honoured only from its first post-success fire\nonward; the schedule row itself is never rewritten.",
         "enum": [
           "incremental",
           "full"
@@ -11319,7 +11218,6 @@
       },
       "ScopeSpec": {
         "additionalProperties": false,
-        "description": "Strict include/exclude safety fence shared by App, run, and schedule APIs.",
         "properties": {
           "browser_resource_origins": {
             "items": {
@@ -11477,7 +11375,6 @@
         "type": "object"
       },
       "SettleLocalRunRequest": {
-        "description": "Terminal claim from the owning session; the finalize CAS decides.",
         "properties": {
           "agent_succeeded": {
             "title": "Agent Succeeded",
@@ -11510,7 +11407,6 @@
         "type": "object"
       },
       "Severity": {
-        "description": "Canonical operational severity bucket.\n\nFive-value ladder ordered from most to least urgent. Used by Pulse signals,\nIncidents, notifications, analytics, and the frontend. Collectors without\nground-truth severity (for example, external messaging channels) emit\n``None`` and let the LLM classifier populate this field asynchronously.",
         "enum": [
           "critical",
           "high",
@@ -11522,7 +11418,6 @@
         "type": "string"
       },
       "SeverityCounts": {
-        "description": "Open-finding counts per severity. Field set mirrors the shared Severity enum.",
         "properties": {
           "critical": {
             "default": 0,
@@ -11554,7 +11449,6 @@
         "type": "object"
       },
       "ShardPublic": {
-        "description": "One theme lane: the disjoint rows a single scout owns for the run.",
         "properties": {
           "auth_context_ref": {
             "title": "Auth Context Ref",
@@ -11652,7 +11546,6 @@
         "type": "string"
       },
       "SimpleMessage": {
-        "description": "Simple message response schema.",
         "properties": {
           "message": {
             "title": "Message",
@@ -11719,7 +11612,6 @@
         "type": "object"
       },
       "SnapshotFileChangeType": {
-        "description": "Whether the file the finding sits in was added or modified by the MR.\n\nDrives how the detail page tints the finding's lines: a newly-added file\nreads as green (its lines are additions, matching the provider's own diff),\na modified file reads as a red \"current\" line the fix replaces. Stored as its\nstring value in a VARCHAR column, never a native Postgres enum, so\nUPPER()/LOWER() and enum-type migrations (DB-02) never enter the picture.\n\nAbsent (NULL) when the file's status could not be determined at review time,\nor for a `posting_range` finding that has no snapshot row at all.",
         "enum": [
           "added",
           "modified"
@@ -11782,7 +11674,6 @@
         "type": "object"
       },
       "SurfaceAssetTypeCount": {
-        "description": "Active surface-item count for one asset type, for the summary chips.",
         "properties": {
           "active_count": {
             "title": "Active Count",
@@ -11801,7 +11692,6 @@
         "type": "object"
       },
       "SurfaceItemListResponse": {
-        "description": "Response shape for GET /appsec/apps/{app_id}/surface.\n\n`data`/`meta` describe the current page of ACTIVE surface items; `counts`\ncarries the full per-asset-type active totals (independent of pagination) so\nthe summary chips stay accurate across pages.",
         "properties": {
           "change_counts": {
             "$ref": "#/components/schemas/RunChangeCounts",
@@ -11843,7 +11733,6 @@
         "type": "object"
       },
       "SurfaceItemPublic": {
-        "description": "Response shape for one backend-backed Cyber surface item.",
         "properties": {
           "app_id": {
             "format": "uuid",
@@ -11920,7 +11809,6 @@
         "type": "object"
       },
       "SurfacePublic": {
-        "description": "The OWASP attack-surface overview an agent authors themes against.",
         "properties": {
           "plan_id": {
             "title": "Plan Id",
@@ -11940,7 +11828,6 @@
         "type": "object"
       },
       "SurfaceSort": {
-        "description": "Sortable columns for the surface list endpoint.",
         "enum": [
           "locator",
           "asset_type",
@@ -11953,7 +11840,6 @@
         "type": "string"
       },
       "SurfaceSource": {
-        "description": "Where a surface item came from \u2014 its PROVENANCE, not its liveness.\n\nLiveness (\"is it still there?\") is unknowable to a black-box probe, so we\ndo NOT encode it as a status. We encode the one thing that IS provable and\nthat carries real risk \u2014 where the endpoint was found (matches how ASM /\nAPI-discovery tools model shadow vs documented surface):\n\n- DOCUMENTED \u2014 declared in the app's spec/context (OpenAPI, runbook, links).\n               The expected, known surface.\n- SHADOW     \u2014 discovered by the agent probing/crawling but ABSENT from the\n               docs. Undocumented attack surface \u2014 the high-value signal.\n\nA row is never deleted, never hidden, never downgraded. Freshness is the\n`last_seen_run` stamp plus the agent's free-text notes in `properties`; it\nis deliberately NOT a stored state (absence from a run proves nothing).",
         "enum": [
           "documented",
           "shadow"
@@ -11962,7 +11848,6 @@
         "type": "string"
       },
       "SurfaceStatus": {
-        "description": "Rendered test posture for one surface row.",
         "enum": [
           "findings",
           "tested_clean",
@@ -11972,7 +11857,6 @@
         "type": "string"
       },
       "SurfaceSummary": {
-        "description": "Backend-owned summary for the search-filtered attack surface.",
         "properties": {
           "open_findings": {
             "default": 0,
@@ -12170,7 +12054,6 @@
         "type": "object"
       },
       "TargetType": {
-        "description": "Target type. The one open plugin axis (\u00a7A/\u00a7B).\n\nV1 ships domain|ip|cidr. connection (cloud/k8s/db) is included in the enum\nso the per-target tool-binding seam can branch on it when infra audits land\n\u2014 zero migration when that happens.",
         "enum": [
           "domain",
           "ip",
@@ -12191,7 +12074,6 @@
         "type": "integer"
       },
       "TicketComplianceStatus": {
-        "description": "How well the MR satisfies its linked ticket's acceptance criteria.\n\nOnly meaningful when the review found a linked Jira/Linear ticket and read\nits acceptance criteria (the reviewer already fetches these via the\nreviewing-jira / reviewing-linear skill). Absent (NULL) when no ticket was\nlinked \u2014 the detail's compliance card then hides rather than claiming\ncoverage it never assessed.\n\nStored as its string value in a VARCHAR column, never a native Postgres\nenum, so UPPER()/LOWER() and enum-type migrations (DB-02) never enter the\npicture \u2014 same treatment as the sibling SnapshotFileChangeType. Lives here\n(data/models) rather than in api/schemas so the column can be typed with it\nand the write path stops passing bare strings; api/schemas re-exports it for\nthe response model. The agent-facing tool declares the same value set as an\ninline Literal (the repo prefers inline Literals in model-visible schemas\nover $ref/$defs); a parity test pins the two equal.",
         "enum": [
           "fully",
           "partially",
@@ -12358,7 +12240,6 @@
         "type": "object"
       },
       "TriageState": {
-        "description": "Human work-tracking on an open finding \u2014 NOT a finding status.\n\nAnswers \"is a person working this?\", which `FindingStatus` cannot: a finding\nis equally CONFIRMED whether nobody has looked at it or an engineer has been\nfixing it all week. The two axes compose into the UI's triage rail\n(open+NONE = \"needs triage\", open+IN_PROGRESS, open+AWAITING_RETEST,\nresolved = \"verified fixed\"). A human reconfirming a NEEDS_VERIFICATION\nlead reuses AWAITING_RETEST \u2014 it flags the finding for the next scan, no new\nTriageState value is minted for it.\n\nOwnership is strictly split: the agent owns `status` (mirrored from the\napp-memory folder at sync()), a human owns this. A human value can never sit\nin `status` \u2014 sync() rewrites that column from the tree every run and would\ndestroy it. AWAITING_RETEST is a LABEL, not a trigger: it flags the finding\nfor the next scan, it does not launch one.\n\nCleared to NONE by sync() when the agent resolves the finding \u2014 the question\nthis was tracking is settled.",
         "enum": [
           "none",
           "in_progress",
@@ -12409,7 +12290,6 @@
         "type": "object"
       },
       "UserOrganizationMinimal": {
-        "description": "Minimal organization info for user's organization list.",
         "properties": {
           "id": {
             "format": "uuid",
@@ -12491,7 +12371,6 @@
         "type": "string"
       },
       "WorkPlanPublic": {
-        "description": "A bounded plan: the host's whole to-do list for one run.",
         "properties": {
           "plan_id": {
             "title": "Plan Id",
@@ -12820,12 +12699,10 @@
         "type": "object"
       },
       "WorkspaceRole": {
-        "description": "Workspace-level roles for RBAC.\n\nRole hierarchy (highest to lowest):\n- ADMIN: Full control within workspace\n- DEVELOPER: Can use chat, view resources, manage recommendations\n- VIEWER: Read-only access\n- SYSTEM: The workspace's own non-login actor for background work; never assignable\n\nNote: OWNER is deprecated. Use organization-level roles instead:\n- ORG_OWNER/ORG_ADMIN inherit to ADMIN in all workspaces\n- ORG_DEVELOPER inherits to DEVELOPER in all workspaces\n- ORG_VIEWER inherits to VIEWER in all workspaces",
         "title": "WorkspaceRole",
         "type": "string"
       },
       "WorkspaceWithRolePublic": {
-        "description": "WorkspacePublic with the current user's role in the workspace.",
         "properties": {
           "current_user_role": {
             "$ref": "#/components/schemas/WorkspaceRole"
@@ -12861,7 +12738,6 @@
         "type": "object"
       },
       "WorkspacesWithRolePublic": {
-        "description": "List of workspaces with the current user's role.",
         "properties": {
           "count": {
             "title": "Count",
@@ -13913,7 +13789,6 @@
     },
     "/api/v1/client-events/cli-report": {
       "post": {
-        "description": "Record the CLI report on this request's wide event and answer with its reference.",
         "operationId": "client-events-report_cli_problem",
         "requestBody": {
           "content": {

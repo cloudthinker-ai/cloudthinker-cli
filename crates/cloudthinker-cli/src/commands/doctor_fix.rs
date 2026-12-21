@@ -27,15 +27,21 @@ const LAUNCH: &str = "Read the file playbook.md in the current folder and follow
 
 #[derive(Debug, Args)]
 pub struct FixArgs {
-    #[doc = " Let a coding agent on this machine look into the problems these checks find and fix them with your OK."]
+    #[arg(
+        help = "Let a coding agent on this machine look into the problems these checks find and fix them with your OK"
+    )]
     #[arg(long, conflicts_with_all = ["json", "report"])]
     fix: bool,
 
-    #[doc = " Coding agent to start with --fix. Default: CloudThinker Agent, else the first installed of Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Pi, Droid, Antigravity and Kiro, after you say yes."]
+    #[arg(
+        help = "Coding agent to start with --fix. Default: CloudThinker Agent, else the first installed of Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Pi, Droid, Antigravity and Kiro, after you say yes"
+    )]
     #[arg(long, requires = "fix", value_enum, value_name = "AGENT")]
     agent: Option<FixAgent>,
 
-    #[doc = " With --fix, print the playbook and machine facts to paste into any agent instead of starting one."]
+    #[arg(
+        help = "With --fix, print the playbook and machine facts to paste into any agent instead of starting one"
+    )]
     #[arg(long = "print", requires = "fix", conflicts_with = "agent")]
     print: bool,
 }
@@ -48,25 +54,25 @@ impl FixArgs {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum FixAgent {
-    #[doc = " CloudThinker Agent (`cloudthinker agent`)."]
+    #[value(help = "CloudThinker Agent (`cloudthinker agent`)")]
     Cloudthinker,
-    #[doc = " Claude Code (`claude`)."]
+    #[value(help = "Claude Code (`claude`)")]
     Claude,
-    #[doc = " Codex (`codex`)."]
+    #[value(help = "Codex (`codex`)")]
     Codex,
-    #[doc = " Gemini CLI (`gemini`)."]
+    #[value(help = "Gemini CLI (`gemini`)")]
     Gemini,
-    #[doc = " GitHub Copilot CLI (`copilot`)."]
+    #[value(help = "GitHub Copilot CLI (`copilot`)")]
     Copilot,
-    #[doc = " OpenCode (`opencode`)."]
+    #[value(help = "OpenCode (`opencode`)")]
     Opencode,
-    #[doc = " Pi (`pi`)."]
+    #[value(help = "Pi (`pi`)")]
     Pi,
-    #[doc = " Factory Droid (`droid`)."]
+    #[value(help = "Factory Droid (`droid`)")]
     Droid,
-    #[doc = " Google Antigravity (`agy`)."]
+    #[value(help = "Google Antigravity (`agy`)")]
     Agy,
-    #[doc = " Kiro CLI (`kiro-cli`)."]
+    #[value(help = "Kiro CLI (`kiro-cli`)")]
     Kiro,
 }
 

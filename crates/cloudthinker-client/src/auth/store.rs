@@ -659,29 +659,10 @@ impl FileStore {
             )));
         };
 
-        replace_file(&tmp_path, &self.path).map_err(|e| {
+        crate::rename::rename(&tmp_path, &self.path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
             save_error(&self.path, &e, "credentials file rename")
         })
-    }
-}
-
-#[cfg(not(windows))]
-fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::rename(from, to)
-}
-
-#[cfg(windows)]
-fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut attempt = 0;
-    loop {
-        match std::fs::rename(from, to) {
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && attempt < 10 => {
-                attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            result => return result,
-        }
     }
 }
 

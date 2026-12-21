@@ -84,7 +84,6 @@ export class GroupJoinManager {
     group.completedRecords.clear();
     group.agentIds = remaining;
     group.isStraggler = true;
-    // Timeout will be started when the next straggler completes
   }
 
   private deliver(group: AgentGroup, partial: boolean): void {

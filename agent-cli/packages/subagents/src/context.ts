@@ -25,7 +25,6 @@ export function buildParentContext(ctx: ExtensionContext): string {
         const text = extractText(msg.content);
         if (text.trim()) parts.push(`[Assistant]: ${text.trim()}`);
       }
-      // Skip toolResult messages — too verbose for context
     } else if (entry.type === "compaction") {
       if (entry.summary) {
         parts.push(`[Summary]: ${entry.summary}`);

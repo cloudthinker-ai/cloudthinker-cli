@@ -15,7 +15,6 @@ export function handleBase(type: string): string {
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, MAX_HANDLE_LENGTH)
-    // The slice can land mid-run and leave the trailing hyphen back.
     .replace(/-+$/, "");
   return slug || "agent";
 }

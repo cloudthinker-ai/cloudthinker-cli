@@ -122,8 +122,8 @@ async function shutdownChildSession(session: AgentSession | undefined): Promise<
         new Promise<void>(resolve => setTimeout(resolve, CHILD_SHUTDOWN_TIMEOUT_MS).unref()),
       ]);
     }
-  } catch { /* a partial session must degrade, not take the teardown down with it */ }
-  try { session?.dispose?.(); } catch { /* ignore */ }
+  } catch {  }
+  try { session?.dispose?.(); } catch {  }
 }
 
 export class AgentManager {
@@ -202,14 +202,16 @@ export class AgentManager {
 
     const id = randomUUID().slice(0, 17);
     const abortController = new AbortController();
+    const topLevel = isTopLevelAgent(options);
+    const taken = topLevel ? this.takenHandles() : undefined;
     const record: AgentRecord = {
       id,
       type,
-      handle: !isTopLevelAgent(options)
+      handle: !topLevel
         ? undefined
-        : options.reclaim?.handle ?? assignHandle(handleBase(type), this.takenHandles()),
+        : options.reclaim?.handle ?? assignHandle(handleBase(type), taken ?? this.takenHandles()),
       description: options.description,
-      alias: isTopLevelAgent(options) ? options.reclaim?.alias : undefined,
+      alias: topLevel ? options.reclaim?.alias : undefined,
       status: options.isBackground ? "queued" : "running",
       toolUses: 0,
       startedAt: Date.now(),
@@ -226,8 +228,9 @@ export class AgentManager {
       rootSessionId: options.rootSessionId,
     };
     this.agents.set(id, record);
-    if (record.handle !== undefined && record.alias === undefined && options.name !== undefined) {
-      record.alias = assignHandle(handleBase(options.name), this.takenHandles());
+    if (taken !== undefined && record.handle !== undefined && record.alias === undefined && options.name !== undefined) {
+      taken.add(record.handle);
+      record.alias = assignHandle(handleBase(options.name), taken);
     }
 
     const args: SpawnArgs = { pi, ctx, type, prompt, options };
@@ -266,19 +269,6 @@ export class AgentManager {
     return true;
   }
 
-  /**
-   * Kick off an agent's startup and register it under `startups`. The returned
-   * promise never rejects — the failure is delivered through `awaitStartup`,
-   * and to the record.
-   *
-   * @param queuedPool - The pool this start was QUEUED on, or undefined for an
-   *   immediate start. A queue drain can be minutes after `spawn()` returned,
-   *   and nobody is awaiting `awaitStartup` by then, so a failure has to live
-   *   on the record as status "error" — what drainQueue did when the throw was
-   *   still synchronous. An immediate start instead drops the record, exactly
-   *   as the throw out of `spawn()` did: no orphan in `listAgents()`, and the
-   *   handle goes back.
-   */
   private launch(id: string, record: AgentRecord, args: SpawnArgs, queuedPool: Pool | undefined): Promise<void> {
     const startup = this.startAgent(id, record, args).then(
       () => { this.startups.delete(id); },
@@ -441,7 +431,7 @@ export class AgentManager {
         detach();
 
         if (record.outputCleanup) {
-          try { record.outputCleanup(); } catch { /* ignore */ }
+          try { record.outputCleanup(); } catch {  }
           record.outputCleanup = undefined;
         }
 
@@ -449,7 +439,7 @@ export class AgentManager {
           if (options.onBeforeWorktreeCleanup) {
             try {
               await options.onBeforeWorktreeCleanup(record.worktree.path);
-            } catch { /* ignore — never block cleanup */ }
+            } catch {  }
           }
           const wtResult = await cleanupWorktree(pi, baseCwd, record.worktree, options.description);
           record.worktreeResult = wtResult;
@@ -475,7 +465,7 @@ export class AgentManager {
         detach();
 
         if (record.outputCleanup) {
-          try { record.outputCleanup(); } catch { /* ignore */ }
+          try { record.outputCleanup(); } catch {  }
           record.outputCleanup = undefined;
         }
 
@@ -483,7 +473,7 @@ export class AgentManager {
           try {
             const wtResult = await cleanupWorktree(pi, baseCwd, record.worktree, options.description);
             record.worktreeResult = wtResult;
-          } catch { /* ignore cleanup errors */ }
+          } catch {  }
         }
 
         this.abortOwnedChildren(id);
@@ -497,31 +487,13 @@ export class AgentManager {
     options.onSpawned?.(id);
   }
 
-  /**
-   * The shared tail of both settle paths: release whatever pool slot the run
-   * held, notify, and let the queue drain into the freed slot.
-   *
-   * The decrement lives HERE and nowhere else. `abort()` on a running record
-   * only fires its controller and leaves the run to settle normally, so
-   * decrementing there too would double-free — permanently lifting the limit.
-   *
-   * Foreground agents fire `onComplete` for lifecycle symmetry, with
-   * `resultConsumed` set so the callback skips notifications the inline result
-   * already delivered.
-   *
-   * @param guardCallback swallow a throwing `onComplete` (the success path does;
-   *   the error path historically did not, and keeps not doing so).
-   * @param pool the pool this run was CHARGED TO at start time — passed in, not
-   *   recomputed, so a mid-run change to `maxConcurrentForeground` can't make
-   *   the release disagree with the acquire.
-   */
   private settleRun(record: AgentRecord, guardCallback: boolean, pool: Pool | undefined): void {
     if (!record.isBackground) record.resultConsumed = true;
     if (pool === "background") this.runningBackground--;
     else if (pool === "foreground") this.runningForeground--;
 
     if (guardCallback) {
-      try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
+      try { this.onComplete?.(record); } catch {  }
     } else {
       this.onComplete?.(record);
     }
@@ -555,16 +527,6 @@ export class AgentManager {
     this.queue = kept;
   }
 
-  /**
-   * Spawn an agent and wait for completion (foreground use).
-   * Charged to the foreground pool (`maxConcurrentForeground`), which is
-   * unlimited by default; never to the background one.
-   * Returns { id, record } so callers can access the agent ID.
-   *
-   * @param onSpawned - Called synchronously once the run is kicked off, before
-   *   onSessionCreated fires. Use this to set record.outputFile so
-   *   streamToOutputFile can pick it up.
-   */
   async spawnAndWait(
     pi: ExtensionAPI,
     ctx: ExtensionContext,
@@ -697,18 +659,18 @@ export class AgentManager {
       detachParentSignal = () => parentSignal.removeEventListener("abort", onParentAbort);
     }
 
-    try { options.onStarted?.(); } catch { /* ignore caller wiring errors */ }
+    try { options.onStarted?.(); } catch {  }
 
     const settle = () => {
       detachParentSignal?.();
       detachParentSignal = undefined;
       if (record.outputCleanup) {
-        try { record.outputCleanup(); } catch { /* ignore */ }
+        try { record.outputCleanup(); } catch {  }
         record.outputCleanup = undefined;
       }
       this.abortOwnedChildren(id);
       if (occupiesPoolSlot(record)) this.runningBackground--;
-      try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
+      try { this.onComplete?.(record); } catch {  }
       this.drainQueue();
     };
 
@@ -921,11 +883,6 @@ export class AgentManager {
     }
   }
 
-  /**
-   * @param pi - Needed to run `git worktree prune`, which is async now and so
-   *   cannot be reached through a stored spawn argument at shutdown. Omitting
-   *   it (tests, teardown of a manager that never spawned) skips the prune.
-   */
   async dispose(pi?: ExtensionAPI): Promise<void> {
     clearInterval(this.cleanupInterval);
     this.dequeue(() => true);

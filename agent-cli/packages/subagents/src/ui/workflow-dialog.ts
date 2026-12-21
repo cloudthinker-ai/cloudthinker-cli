@@ -534,6 +534,7 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
     }
   }
 
+  const prompt = !inPhases && entry ? previewLines(entry.promptPreview) : [];
   const detailRows: WorkflowCardLine[] = [];
   if (!inPhases && entry) {
     const display = displayState(entry, view.workflowActive);
@@ -559,7 +560,6 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
       detailRows.push(clampLine([{ text: ` ${stats.join(" · ")}`, color: "dim" }], rightWidth));
     }
 
-    const prompt = previewLines(entry.promptPreview);
     const collapsed = !state.promptExpanded && prompt.length > PROMPT_COLLAPSED_LINES;
     const promptSuffix: string[] = [];
     if (prompt.length > 0) promptSuffix.push(`${prompt.length} ${prompt.length === 1 ? "line" : "lines"}`);
@@ -625,7 +625,7 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
     hints.push("f filter");
   } else {
     hints.push(`${glyphs.upDown} agent`);
-    if (previewLines(entry?.promptPreview).length > PROMPT_COLLAPSED_LINES) {
+    if (prompt.length > PROMPT_COLLAPSED_LINES) {
       hints.push(`${glyphs.enter} prompt`);
     }
     const actions = agentActions(entry, view.workflowActive);
@@ -636,7 +636,6 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
   else if (view.workflowActive && can("onPause")) hints.push("p pause");
   if (view.workflowActive && can("onKill")) hints.push("x stop");
   hints.push(inPhases ? "esc close" : "esc back");
-  // Last, and abbreviated, for one reason: the footer is clamped rather than
   if (view.selectedEntry?.recordId !== undefined && can("onOpenAgent")) {
     hints.push("c convo");
   }
@@ -686,7 +685,6 @@ export function handleWorkflowDialogKey(
     return { state: { ...state, promptExpanded: !state.promptExpanded } };
   }
 
-  // record id has no conversation to open, and falls through as unbound.
   if (matchesKey(data, "c")) {
     const recordId = view.selectedEntry?.recordId;
     return recordId === undefined ? undefined : { state, action: { kind: "open", recordId } };
@@ -773,7 +771,6 @@ export class WorkflowDialog implements Component {
   }
 
   invalidate(): void {
-    /* no cached state to clear */
   }
 
   dispose(): void {

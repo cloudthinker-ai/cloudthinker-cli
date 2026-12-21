@@ -20,22 +20,22 @@ pub struct InfraArgs {
 
 #[derive(Subcommand, Debug)]
 enum InfraCommand {
-    #[doc = " Read Terraform plan JSON from stdin and print a cleaned Infra upload."]
+    #[command(about = "Read Terraform plan JSON from stdin and print a cleaned Infra upload")]
     StripPlan,
-    #[doc = " Read an HCP Terraform plan and print a cleaned Infra upload."]
+    #[command(about = "Read an HCP Terraform plan and print a cleaned Infra upload")]
     FetchPlan(FetchArgs),
 }
 
 #[derive(Args, Debug)]
 #[group(required = true, multiple = false)]
 struct FetchArgs {
-    #[doc = " Read a plan by the ID supplied by an HCP Terraform run task."]
+    #[arg(help = "Read a plan by the ID supplied by an HCP Terraform run task")]
     #[arg(long)]
     plan: Option<String>,
-    #[doc = " Read the plan for this run ID."]
+    #[arg(help = "Read the plan for this run ID")]
     #[arg(long)]
     run: Option<String>,
-    #[doc = " Read the plan for this health assessment result ID."]
+    #[arg(help = "Read the plan for this health assessment result ID")]
     #[arg(long)]
     assessment: Option<String>,
 }

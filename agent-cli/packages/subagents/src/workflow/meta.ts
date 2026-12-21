@@ -63,8 +63,6 @@ function scanObjectLiteral(source: string, open: number): ScanResult {
       if (mode === "single" && c === "'") mode = "code";
       else if (mode === "double" && c === '"') mode = "code";
       else if (mode === "regex" && c === "/") mode = "code";
-      // An unterminated regex/string can't run past a newline; bail to code so a
-      // misdetected regex (see below) cannot swallow the rest of the literal.
       else if (c === "\n" && mode !== "double") mode = "code";
       i++;
       continue;
@@ -219,7 +217,6 @@ export function workflowCallName(args: { script?: string; scriptPath?: string; n
   try {
     name = extractMeta(source).meta.name;
   } catch {
-    // An invalid script still gets a call line; `execute` reports why.
   }
   workflowNames.set(source, name);
   return name;

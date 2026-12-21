@@ -2709,7 +2709,7 @@ fn backup_dir_if_present(src: &Path, dst: &Path) -> Result<bool, GitWorkspaceErr
         ))?;
         return Ok(false);
     }
-    crate::engine::platform::rename_dir(src, dst).map_err(io_err(
+    cloudthinker_client::rename::rename(src, dst).map_err(io_err(
         format!("Could not back up '{}'", src.display()),
         FS_NEXT,
     ))?;
@@ -2719,7 +2719,7 @@ fn backup_dir_if_present(src: &Path, dst: &Path) -> Result<bool, GitWorkspaceErr
 fn rollback_backup(dst: &Path, backup: &Path, had_backup: bool) {
     let _ = remove_path_if_present(dst);
     if had_backup && fs::symlink_metadata(backup).is_ok() {
-        let _ = crate::engine::platform::rename_dir(backup, dst);
+        let _ = cloudthinker_client::rename::rename(backup, dst);
     }
 }
 
@@ -2727,7 +2727,7 @@ fn swap_in_restored(
     workspace: &Workspace,
     staged_repo: &Path,
 ) -> Result<RestoreResult, GitWorkspaceError> {
-    crate::engine::platform::rename_dir(staged_repo, &workspace.repository)
+    cloudthinker_client::rename::rename(staged_repo, &workspace.repository)
         .map_err(io_err("Could not swap restored repository.git", FS_NEXT))?;
     workspace.add_worktree(&workspace.integration, None, "main")?;
     workspace.ensure_aux_dirs()?;

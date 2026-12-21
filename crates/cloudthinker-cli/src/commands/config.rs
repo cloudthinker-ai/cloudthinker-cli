@@ -18,48 +18,54 @@ pub struct ConfigArgs {
 
 #[derive(Debug, Subcommand)]
 enum ConfigCommand {
-    #[doc = " List all CLI settings, their effective values, and where each came from."]
+    #[command(about = "List all CLI settings, their effective values, and where each came from")]
     #[command(visible_alias = "list")]
     Ls {
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " Show a setting, for example: cloudthinker config get reports.auto"]
+    #[command(about = "Show a setting, for example: cloudthinker config get reports.auto")]
     Get {
-        #[doc = " The setting to show."]
+        #[arg(help = "The setting to show")]
         key: Key,
     },
-    #[doc = " Change a setting safely (validated and written atomically)."]
+    #[command(about = "Change a setting safely (validated and written atomically)")]
     Set {
-        #[doc = " The setting to change."]
+        #[arg(help = "The setting to change")]
         key: Key,
-        #[doc = " The new value (validated against the key's type)."]
+        #[arg(help = "The new value (validated against the key's type)")]
         value: String,
     },
-    #[doc = " Reset a setting back to its built-in default."]
+    #[command(about = "Reset a setting back to its built-in default")]
     Unset {
-        #[doc = " The setting to clear."]
+        #[arg(help = "The setting to clear")]
         key: Key,
     },
-    #[doc = " Print the global config file path and active project `.cloudthinker.yaml` path (if any)."]
+    #[command(
+        about = "Print the global config file path and active project `.cloudthinker.yaml` path (if any)"
+    )]
     Path,
-    #[doc = " Validate global config and active `.cloudthinker.yaml` (if any); exits 2 on invalid config."]
+    #[command(
+        about = "Validate global config and active `.cloudthinker.yaml` (if any); exits 2 on invalid config"
+    )]
     Validate,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Key {
-    #[doc = " Send a crash report by itself when the CLI crashes (true or false; default true)."]
+    #[value(
+        help = "Send a crash report by itself when the CLI crashes (true or false; default true)"
+    )]
     #[value(name = "reports.auto")]
     ReportsAuto,
-    #[doc = " Default CloudThinker server URL (for example https://dev.cloudthinker.io)."]
+    #[value(help = "Default CloudThinker server URL (for example https://dev.cloudthinker.io)")]
     #[value(name = "default.url")]
     DefaultUrl,
-    #[doc = " Default list output format: table, tsv, csv, json, toon, or id."]
+    #[value(help = "Default list output format: table, tsv, csv, json, toon, or id")]
     #[value(name = "default.format")]
     DefaultFormat,
-    #[doc = " Default custom agent alias or UUID for `cloudthinker chat`."]
+    #[value(help = "Default custom agent alias or UUID for `cloudthinker chat`")]
     #[value(name = "default.agent")]
     DefaultAgent,
 }

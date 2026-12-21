@@ -174,6 +174,7 @@ export function formatHeaderText(
 	const lines: string[] = [];
 	const environment = terminalEnvironment();
 	const rowCount = process.stdout.rows ?? 24;
+	const diagnosticRows = startupDiagnosticRows();
 	const launch = presentation === "launch" && !expanded;
 	const largeLogo = launch && width >= 112 && rowCount >= 40;
 	const logo = launch ? renderLogo(styler, environment.monochrome, largeLogo, environment.ascii) : [];
@@ -191,7 +192,7 @@ export function formatHeaderText(
 		state.host ? `on ${sanitizeTerminalText(state.host)}` : undefined,
 	].filter((part): part is string => part !== undefined).join(" · ");
 	const heroFits = launch && width >= 64 && visibleWidth(status) <= width
-		&& rowCount >= logo.length + 2 + 7 + startupDiagnosticRows();
+		&& rowCount >= logo.length + 2 + 7 + diagnosticRows;
 	setStartupHeroVisible(heroFits);
 	if (heroFits) {
 		if (motionStep === undefined) for (const row of logo) lines.push(centerLine(row, width));
@@ -201,7 +202,7 @@ export function formatHeaderText(
 			width,
 		));
 		lines.push(centerLine(styler.fg(state.link === "unavailable" ? "error" : "muted", status), width));
-		if (versions.pi && rowCount >= logo.length + 2 + 7 + startupDiagnosticRows() + 1) {
+		if (versions.pi && rowCount >= logo.length + 2 + 7 + diagnosticRows + 1) {
 			lines.push(centerLine(styler.fg("dim", piCredit(versions)), width));
 		}
 	} else if (width >= 64) {

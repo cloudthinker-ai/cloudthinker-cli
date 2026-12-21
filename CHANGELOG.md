@@ -1,3 +1,7 @@
+## [0.13.16]
+
+- Also ships the unpublished 0.13.15: native Windows support for `cloudthinker agent` and every command.
+
 ## [0.13.15]
 
 - Print the server's role- and install-aware quota and license failure messages on failed runs instead of a hard-coded "Add credits or turn on Pay-As-You-Go" fallback (APT-6084).

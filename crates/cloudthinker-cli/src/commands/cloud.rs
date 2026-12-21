@@ -18,68 +18,69 @@ pub struct CloudArgs {
 
 #[derive(Debug, Subcommand)]
 enum CloudCommand {
-    #[doc = " Open a cloud session that groups this agent's work."]
+    #[command(about = "Open a cloud session that groups this agent's work")]
     Session {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    #[doc = " List the workspace's Connections and the guides each one offers."]
+    #[command(about = "List the workspace's Connections and the guides each one offers")]
     Connections {
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " Load a Connection's guide; without --name, list an MCP Connection's tools."]
+    #[command(about = "Load a Connection's guide; without --name, list an MCP Connection's tools")]
     LoadSkill {
-        #[doc = " The session ID that `cloud session create` printed."]
+        #[arg(help = "The session ID that `cloud session create` printed")]
         #[arg(long)]
         session: Uuid,
-        #[doc = " The Connection prefix that `cloud connections` lists."]
+        #[arg(help = "The Connection prefix that `cloud connections` lists")]
         #[arg(long)]
         connection: String,
-        #[doc = " A guide name the Connection lists. May be repeated."]
+        #[arg(help = "A guide name the Connection lists. May be repeated")]
         #[arg(long)]
         name: Vec<String>,
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " Search the tools your Connections offer. Plain words rank matching"]
-    #[doc = " tools; exact tool names (SDK tools as `prefix.tool`) return full schemas."]
+    #[command(
+        about = "Search the tools your Connections offer. Plain words rank matching tools; exact tool names (SDK tools as `prefix.tool`) return full schemas"
+    )]
     ToolSearch {
-        #[doc = " The session ID that `cloud session create` printed."]
+        #[arg(help = "The session ID that `cloud session create` printed")]
         #[arg(long)]
         session: Uuid,
-        #[doc = " Words to search for, or exact tool names. Joined with spaces."]
+        #[arg(help = "Words to search for, or exact tool names. Joined with spaces")]
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
-        #[doc = " Most results to return."]
+        #[arg(help = "Most results to return")]
         #[arg(long)]
         limit: Option<i64>,
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " Run a command or script in the cloud with the chosen Connections."]
+    #[command(about = "Run a command or script in the cloud with the chosen Connections")]
     Exec(ExecArgs),
-    #[doc = " Read a background task's output, or a write's approval status."]
+    #[command(about = "Read a background task's output, or a write's approval status")]
     Status {
-        #[doc = " The session ID that `cloud session create` printed."]
+        #[arg(help = "The session ID that `cloud session create` printed")]
         #[arg(long)]
         session: Uuid,
-        #[doc = " The task ID that `cloud exec --background` printed."]
+        #[arg(help = "The task ID that `cloud exec --background` printed")]
         #[arg(long, group = "operation")]
         task: Option<String>,
-        #[doc = " The write ID that a write-mode `cloud exec` printed."]
+        #[arg(help = "The write ID that a write-mode `cloud exec` printed")]
         #[arg(long, group = "operation")]
         write: Option<Uuid>,
-        #[doc = " List every write in the session."]
+        #[arg(help = "List every write in the session")]
         #[arg(long, group = "operation")]
         writes: bool,
-        #[doc = " Read task output after this cursor; use the last `next_cursor`."]
+        #[arg(help = "Read task output after this cursor; use the last `next_cursor`")]
         #[arg(long, default_value_t = 0, requires = "task")]
         since: u64,
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
@@ -87,12 +88,12 @@ enum CloudCommand {
 
 #[derive(Debug, Subcommand)]
 enum SessionCommand {
-    #[doc = " Create a session; it runs no model."]
+    #[command(about = "Create a session; it runs no model")]
     Create {
-        #[doc = " A title for the session in the web app."]
+        #[arg(help = "A title for the session in the web app")]
         #[arg(long)]
         title: Option<String>,
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
@@ -108,37 +109,39 @@ enum Mode {
 #[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("input").required(true).args(["command", "script_file", "write"])))]
 struct ExecArgs {
-    #[doc = " The session ID that `cloud session create` printed."]
+    #[arg(help = "The session ID that `cloud session create` printed")]
     #[arg(long)]
     session: Uuid,
-    #[doc = " A shell command to run in the cloud."]
+    #[arg(help = "A shell command to run in the cloud")]
     #[arg(long)]
     command: Option<String>,
-    #[doc = " A local script whose bytes run in the cloud."]
+    #[arg(help = "A local script whose bytes run in the cloud")]
     #[arg(long)]
     script_file: Option<PathBuf>,
-    #[doc = " Resume an approved write by its ID; nothing else may change."]
+    #[arg(help = "Resume an approved write by its ID; nothing else may change")]
     #[arg(long, conflicts_with_all = ["mode", "connection", "background", "reason", "request_id", "timeout"])]
     write: Option<Uuid>,
-    #[doc = " read (the default) or write; a write waits for approval."]
+    #[arg(help = "read (the default) or write; a write waits for approval")]
     #[arg(long, value_enum)]
     mode: Option<Mode>,
-    #[doc = " A Connection prefix the command needs. May be repeated."]
+    #[arg(help = "A Connection prefix the command needs. May be repeated")]
     #[arg(long)]
     connection: Vec<String>,
-    #[doc = " Stop waiting after this many seconds."]
+    #[arg(help = "Stop waiting after this many seconds")]
     #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u16).range(1..=120))]
     timeout: u16,
-    #[doc = " Return a task ID at once; read its output with `cloud status --task`."]
+    #[arg(help = "Return a task ID at once; read its output with `cloud status --task`")]
     #[arg(long)]
     background: bool,
-    #[doc = " Why this write is needed, shown to the approver."]
+    #[arg(help = "Why this write is needed, shown to the approver")]
     #[arg(long)]
     reason: Option<String>,
-    #[doc = " Your own ID for a write, to find it again with `cloud status --writes`; one is generated when omitted."]
+    #[arg(
+        help = "Your own ID for a write, to find it again with `cloud status --writes`; one is generated when omitted"
+    )]
     #[arg(long)]
     request_id: Option<Uuid>,
-    #[doc = " Print JSON on stdout instead of text."]
+    #[arg(help = "Print JSON on stdout instead of text")]
     #[arg(long)]
     json: bool,
 }

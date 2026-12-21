@@ -309,7 +309,6 @@ def _drop_typed_error_responses(operation: dict) -> dict:
 
 
 def _collect_refs(node: object, out: set[str]) -> None:
-    """Add the schema name of every `#/components/schemas/*` $ref under ``node``."""
     if isinstance(node, dict):
         for key, value in node.items():
             if key == "$ref" and isinstance(value, str):
@@ -322,7 +321,6 @@ def _collect_refs(node: object, out: set[str]) -> None:
 
 
 def _transitive_schemas(seeds: set[str], schemas: dict[str, object]) -> set[str]:
-    """Return ``seeds`` plus every schema reachable from them via $ref."""
     seen: set[str] = set()
     stack = list(seeds)
     while stack:

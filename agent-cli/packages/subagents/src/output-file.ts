@@ -36,7 +36,7 @@ export function createOutputFilePath(cwd: string, agentId: string, sessionId: st
 export function ensureOutputFile(path: string): void {
   try {
     appendFileSync(path, "", "utf-8");
-  } catch { /* ignore — streaming writes are best-effort too */ }
+  } catch {  }
 }
 
 export function writeInitialEntry(path: string, agentId: string, prompt: string, cwd: string): void {
@@ -74,7 +74,7 @@ export function streamToOutputFile(
       };
       try {
         appendFileSync(path, JSON.stringify(entry) + "\n", "utf-8");
-      } catch { /* ignore write errors */ }
+      } catch {  }
       writtenCount++;
     }
   };

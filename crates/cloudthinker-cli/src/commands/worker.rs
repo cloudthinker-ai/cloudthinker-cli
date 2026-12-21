@@ -42,66 +42,74 @@ pub struct WorkerArgs {
 
 #[derive(Debug, Subcommand)]
 enum WorkerCommand {
-    #[doc = " Create, list, or archive the self-hosted sandboxes this workspace can run work on."]
+    #[command(
+        about = "Create, list, or archive the self-hosted sandboxes this workspace can run work on"
+    )]
     Outpost {
         #[command(subcommand)]
         command: OutpostCommand,
     },
-    #[doc = " Serve one folder on this machine as a self-hosted sandbox worker until interrupted."]
+    #[command(
+        about = "Serve one folder on this machine as a self-hosted sandbox worker until interrupted"
+    )]
     Start(StartArgs),
-    #[doc = " Keep a worker running under systemd --user or launchd."]
+    #[command(about = "Keep a worker running under systemd --user or launchd")]
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
     },
-    #[doc = " Check that this machine can run a worker and print one fix for each problem."]
+    #[command(
+        about = "Check that this machine can run a worker and print one fix for each problem"
+    )]
     Doctor(DoctorArgs),
-    #[doc = " List or clean up the git worktrees this machine made for conversations."]
+    #[command(about = "List or clean up the git worktrees this machine made for conversations")]
     Worktrees {
         #[command(subcommand)]
         command: WorktreesCommand,
     },
-    #[doc = " Show one self-hosted sandbox's availability as the workspace sees it."]
+    #[command(about = "Show one self-hosted sandbox's availability as the workspace sees it")]
     Status {
-        #[doc = " Self-hosted sandbox UUID or exact name."]
+        #[arg(help = "Self-hosted sandbox UUID or exact name")]
         #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
         outpost: String,
 
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " Supervise one background command for a running worker."]
+    #[command(about = "Supervise one background command for a running worker")]
     #[command(hide = true)]
     BgShim(BgShimArgs),
-    #[doc = " Run one command inside the Landlock sandbox of a running worker."]
+    #[command(about = "Run one command inside the Landlock sandbox of a running worker")]
     #[command(hide = true)]
     SandboxExec(SandboxExecArgs),
-    #[doc = " Run the session-network HTTP egress proxy that enforces the host allowlist."]
+    #[command(about = "Run the session-network HTTP egress proxy that enforces the host allowlist")]
     #[command(hide = true)]
     EgressProxy(EgressProxyArgs),
 }
 
 #[derive(Debug, Subcommand)]
 enum WorktreesCommand {
-    #[doc = " List worktrees with their branch, last use, and whether they hold uncommitted changes."]
+    #[command(
+        about = "List worktrees with their branch, last use, and whether they hold uncommitted changes"
+    )]
     #[command(visible_alias = "list")]
     Ls {
-        #[doc = " Only this self-hosted sandbox's worktrees: UUID or exact name."]
+        #[arg(help = "Only this self-hosted sandbox's worktrees: UUID or exact name")]
         #[arg(long)]
         outpost: Option<String>,
 
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " Remove worktrees unused for 14 days that have no uncommitted changes."]
+    #[command(about = "Remove worktrees unused for 14 days that have no uncommitted changes")]
     Prune {
-        #[doc = " Only this self-hosted sandbox's worktrees: UUID or exact name."]
+        #[arg(help = "Only this self-hosted sandbox's worktrees: UUID or exact name")]
         #[arg(long)]
         outpost: Option<String>,
 
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
@@ -109,32 +117,34 @@ enum WorktreesCommand {
 
 #[derive(Debug, Subcommand)]
 enum OutpostCommand {
-    #[doc = " Register a new self-hosted sandbox and store its worker credential on this machine."]
+    #[command(
+        about = "Register a new self-hosted sandbox and store its worker credential on this machine"
+    )]
     Create {
-        #[doc = " Display name, unique within the scope."]
+        #[arg(help = "Display name, unique within the scope")]
         name: String,
 
-        #[doc = " Let the whole workspace run work on it instead of you alone."]
+        #[arg(help = "Let the whole workspace run work on it instead of you alone")]
         #[arg(long)]
         shared: bool,
 
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " List the self-hosted sandboxes this workspace can run work on."]
+    #[command(about = "List the self-hosted sandboxes this workspace can run work on")]
     #[command(visible_alias = "list")]
     Ls {
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
-    #[doc = " Retire a self-hosted sandbox so no further work is routed to it."]
+    #[command(about = "Retire a self-hosted sandbox so no further work is routed to it")]
     Archive {
-        #[doc = " Self-hosted sandbox UUID or exact name."]
+        #[arg(help = "Self-hosted sandbox UUID or exact name")]
         outpost: String,
 
-        #[doc = " Print JSON on stdout instead of text."]
+        #[arg(help = "Print JSON on stdout instead of text")]
         #[arg(long)]
         json: bool,
     },
@@ -142,15 +152,17 @@ enum OutpostCommand {
 
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
-    #[doc = " Self-hosted sandbox UUID or exact name; defaults to the only self-hosted sandbox set up on this machine."]
+    #[arg(
+        help = "Self-hosted sandbox UUID or exact name; defaults to the only self-hosted sandbox set up on this machine"
+    )]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     outpost: Option<String>,
 
-    #[doc = " The folder you serve or plan to serve."]
+    #[arg(help = "The folder you serve or plan to serve")]
     #[arg(long, default_value = ".")]
     workdir: PathBuf,
 
-    #[doc = " Print JSON on stdout instead of text."]
+    #[arg(help = "Print JSON on stdout instead of text")]
     #[arg(long)]
     json: bool,
 }
@@ -178,55 +190,63 @@ enum LogFormat {
 
 #[derive(Debug, Args)]
 pub struct StartArgs {
-    #[doc = " Self-hosted sandbox UUID or exact name; omit it only with `--register`."]
+    #[arg(help = "Self-hosted sandbox UUID or exact name; omit it only with `--register`")]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     outpost: Option<String>,
 
-    #[doc = " The one folder file tools are confined to; shell commands run here."]
+    #[arg(help = "The one folder file tools are confined to; shell commands run here")]
     #[arg(long)]
     workdir: PathBuf,
 
-    #[doc = " How many assignments this worker serves at once."]
+    #[arg(help = "How many assignments this worker serves at once")]
     #[arg(long,default_value_t=4,value_parser=clap::value_parser!(u16).range(1..=32))]
     concurrency: u16,
 
-    #[doc = " One-time registration reference from the install command."]
+    #[arg(help = "One-time registration reference from the install command")]
     #[arg(long, allow_hyphen_values = true)]
     register: Option<String>,
 
-    #[doc = " Short display name for the served folder. Defaults to `<folder> · <hostname>`."]
+    #[arg(help = "Short display name for the served folder. Defaults to `<folder> · <hostname>`")]
     #[arg(long)]
     label: Option<String>,
 
-    #[doc = " Pass this variable's value from the worker's own environment to shell commands. Give the name only, not NAME=VALUE; repeat for more."]
+    #[arg(
+        help = "Pass this variable's value from the worker's own environment to shell commands. Give the name only, not NAME=VALUE; repeat for more"
+    )]
     #[arg(long = "env", value_name = "NAME")]
     env: Vec<String>,
 
-    #[doc = " Pass this shell's whole environment to shell commands."]
+    #[arg(help = "Pass this shell's whole environment to shell commands")]
     #[arg(long)]
     inherit_env: bool,
 
-    #[doc = " Serve a replaced folder at --workdir as a new folder for this self-hosted sandbox."]
+    #[arg(
+        help = "Serve a replaced folder at --workdir as a new folder for this self-hosted sandbox"
+    )]
     #[arg(long)]
     reset_folder: bool,
 
-    #[doc = " Print worker logs on stderr as plain text or as one JSON object per line."]
+    #[arg(help = "Print worker logs on stderr as plain text or as one JSON object per line")]
     #[arg(long, value_enum, default_value_t = LogFormat::Text)]
     log_format: LogFormat,
 
-    #[doc = " Also print each file and shell step, for debugging."]
+    #[arg(help = "Also print each file and shell step, for debugging")]
     #[arg(short, long)]
     verbose: bool,
 
-    #[doc = " Serve /healthz and /metrics on this address, for example 127.0.0.1:9464."]
+    #[arg(help = "Serve /healthz and /metrics on this address, for example 127.0.0.1:9464")]
     #[arg(long)]
     health_addr: Option<SocketAddr>,
 
-    #[doc = " Read the worker credential from this machine's worker store, as an installed service does."]
+    #[arg(
+        help = "Read the worker credential from this machine's worker store, as an installed service does"
+    )]
     #[arg(long, hide = true)]
     stored_credential: bool,
 
-    #[doc = " Run the worker as a background service that keeps running after you close this terminal."]
+    #[arg(
+        help = "Run the worker as a background service that keeps running after you close this terminal"
+    )]
     #[arg(
         long,
         conflicts_with_all = ["env", "inherit_env", "reset_folder", "log_format", "verbose", "health_addr", "stored_credential"]
@@ -236,22 +256,26 @@ pub struct StartArgs {
 
 #[derive(Debug, Args)]
 pub struct BgShimArgs {
-    #[doc = " The task's private state directory, holding its command file."]
+    #[arg(help = "The task's private state directory, holding its command file")]
     #[arg(long)]
     pub task_dir: PathBuf,
-    #[doc = " Stop the command after this many seconds."]
+    #[arg(help = "Stop the command after this many seconds")]
     #[arg(long)]
     pub timeout_secs: u64,
-    #[doc = " Run the command inside the Landlock sandbox."]
+    #[arg(help = "Run the command inside the Landlock sandbox")]
     #[arg(long)]
     pub sandbox: bool,
-    #[doc = " Let the sandboxed command read and run files beneath this path; repeat for more."]
+    #[arg(
+        help = "Let the sandboxed command read and run files beneath this path; repeat for more"
+    )]
     #[arg(long, value_name = "PATH", requires = "sandbox")]
     pub read: Vec<PathBuf>,
-    #[doc = " Let the sandboxed command read and write files beneath this path; repeat for more."]
+    #[arg(
+        help = "Let the sandboxed command read and write files beneath this path; repeat for more"
+    )]
     #[arg(long, value_name = "PATH", requires = "sandbox")]
     pub write: Vec<PathBuf>,
-    #[doc = " Run the command inside this session container instead of on this machine."]
+    #[arg(help = "Run the command inside this session container instead of on this machine")]
     #[arg(
         long,
         value_name = "NAME",
@@ -259,29 +283,29 @@ pub struct BgShimArgs {
         requires_all = ["container_runtime", "container_cwd"]
     )]
     pub container: Option<String>,
-    #[doc = " The Docker program that reaches the session container."]
+    #[arg(help = "The Docker program that reaches the session container")]
     #[arg(long, value_name = "PATH", requires = "container")]
     pub container_runtime: Option<PathBuf>,
-    #[doc = " The folder inside the session container where the command starts."]
+    #[arg(help = "The folder inside the session container where the command starts")]
     #[arg(long, value_name = "PATH", requires = "container")]
     pub container_cwd: Option<PathBuf>,
-    #[doc = " Pass this environment variable into the session container; repeat for more."]
+    #[arg(help = "Pass this environment variable into the session container; repeat for more")]
     #[arg(long = "container-env", value_name = "KEY", requires = "container")]
     pub container_env: Vec<String>,
 }
 
 #[derive(Debug, Args)]
 pub struct SandboxExecArgs {
-    #[doc = " Only check that this machine fully enforces the sandbox, then exit."]
+    #[arg(help = "Only check that this machine fully enforces the sandbox, then exit")]
     #[arg(long, conflicts_with_all = ["read", "write", "command"])]
     pub probe: bool,
-    #[doc = " Let the command read and run files beneath this path; repeat for more."]
+    #[arg(help = "Let the command read and run files beneath this path; repeat for more")]
     #[arg(long, value_name = "PATH")]
     pub read: Vec<PathBuf>,
-    #[doc = " Let the command read and write files beneath this path; repeat for more."]
+    #[arg(help = "Let the command read and write files beneath this path; repeat for more")]
     #[arg(long, value_name = "PATH")]
     pub write: Vec<PathBuf>,
-    #[doc = " The program to run and its arguments, after `--`."]
+    #[arg(help = "The program to run and its arguments, after `--`")]
     #[arg(last = true, required_unless_present = "probe")]
     pub command: Vec<std::ffi::OsString>,
 }
@@ -878,13 +902,13 @@ fn sandbox_exec(_args: SandboxExecArgs) -> CtResult<()> {
 
 #[derive(Debug, Args)]
 pub struct EgressProxyArgs {
-    #[doc = " Address and port to listen on."]
+    #[arg(help = "Address and port to listen on")]
     #[arg(long)]
     pub listen: std::net::SocketAddr,
-    #[doc = " File with one allowed host pattern per line."]
+    #[arg(help = "File with one allowed host pattern per line")]
     #[arg(long)]
     pub allowlist_file: PathBuf,
-    #[doc = " Destination port to allow; repeat for more (default 80 and 443)."]
+    #[arg(help = "Destination port to allow; repeat for more (default 80 and 443)")]
     #[arg(long = "allow-port")]
     pub allow_port: Vec<u16>,
 }

@@ -23,7 +23,6 @@ NEWER_RESPONSE_FIELDS = {
 
 
 def _fix_nullable(node: object) -> object:
-    """Collapse Pydantic `anyOf/oneOf … {type: null}` into `nullable: true`."""
     if isinstance(node, list):
         return [_fix_nullable(item) for item in node]
     if not isinstance(node, dict):
@@ -59,7 +58,6 @@ def _fix_nullable(node: object) -> object:
 
 
 def _fix_exclusive_bounds(node: object) -> None:
-    """Rewrite 3.1 numeric exclusive bounds to the 3.0 boolean form in place."""
     if isinstance(node, dict):
         for bound in ("exclusiveMinimum", "exclusiveMaximum"):
             value = node.get(bound)
@@ -97,7 +95,6 @@ def _dedupe_operation_ids(spec: dict) -> None:
 
 
 def _pin_title(spec: dict) -> None:
-    """Pin `info.title` so the snapshot does not depend on the dumping env."""
     info = spec.get("info")
     if isinstance(info, dict):
         info["title"] = SPEC_TITLE
@@ -164,12 +161,6 @@ _CONSTRAINT_KEYWORDS = ("enum", "pattern", "minLength", "maxLength")
 
 
 def _title_constrained_properties(spec: dict) -> None:
-    """Give every inline-constrained property a schema-unique title.
-
-    progenitor names the newtype it emits for a constrained inline field after
-    that field's title, so two schemas whose fields share a name collide on one
-    generated type.
-    """
     for name, schema in spec.get("components", {}).get("schemas", {}).items():
         for key, field in schema.get("properties", {}).items():
             if any(keyword in field for keyword in _CONSTRAINT_KEYWORDS):

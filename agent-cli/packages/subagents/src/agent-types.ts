@@ -91,7 +91,6 @@ export function resolveEnabledTypeIn(
 
 export type SpawnTypeResolution =
   | { ok: true; type: string; fellBackFrom?: string }
-  /** Refuse the spawn and return this message to the caller. */
   | { ok: false; message: string };
 
 export function resolveSpawnTypeIn(

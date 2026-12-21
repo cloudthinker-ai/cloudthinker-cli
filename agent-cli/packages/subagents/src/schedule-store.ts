@@ -22,9 +22,9 @@ function acquireLock(lockPath: string): void {
             unlinkSync(lockPath);
             continue;
           }
-        } catch { /* ignore — try again */ }
+        } catch {  }
         const start = Date.now();
-        while (Date.now() - start < LOCK_RETRY_MS) { /* busy wait */ }
+        while (Date.now() - start < LOCK_RETRY_MS) {  }
         continue;
       }
       throw e;
@@ -34,7 +34,7 @@ function acquireLock(lockPath: string): void {
 }
 
 function releaseLock(lockPath: string): void {
-  try { unlinkSync(lockPath); } catch { /* ignore */ }
+  try { unlinkSync(lockPath); } catch {  }
 }
 
 export function resolveStorePath(cwd: string, sessionId: string): string {
@@ -62,7 +62,7 @@ export class ScheduleStore {
       const data: ScheduleStoreData = JSON.parse(readFileSync(this.filePath, "utf-8"));
       this.jobs.clear();
       for (const j of data.jobs ?? []) this.jobs.set(j.id, j);
-    } catch { /* corrupt — start fresh, next save rewrites */ }
+    } catch {  }
   }
 
   private save(): void {
@@ -124,7 +124,7 @@ export class ScheduleStore {
 
   deleteFileIfEmpty(): void {
     if (this.jobs.size === 0 && existsSync(this.filePath)) {
-      try { unlinkSync(this.filePath); } catch { /* ignore */ }
+      try { unlinkSync(this.filePath); } catch {  }
     }
   }
 }

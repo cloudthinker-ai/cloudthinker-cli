@@ -1,3 +1,7 @@
+## [0.13.16]
+
+- Internal cleanup: cache derived render and scan work in the agent CLI; no behaviour change.
+
 ## [0.13.15]
 
 - Internal cleanup: dead exports removed from subagents modules; no behaviour change.

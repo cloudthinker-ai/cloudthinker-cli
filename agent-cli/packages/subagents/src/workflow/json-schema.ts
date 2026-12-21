@@ -73,8 +73,6 @@ function checkAgainst(schema: Record<string, unknown>, value: unknown): true | s
       if (reported.length >= MAX_REPORTED_ERRORS) break;
     }
   } catch {
-    // Errors() can trip where Check() merely returned false. A vaguer message
-    // still names the right problem.
   }
   return reported.length > 0 ? reported.join("; ") : "the value does not match the required schema";
 }

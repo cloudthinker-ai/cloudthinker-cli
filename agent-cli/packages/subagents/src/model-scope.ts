@@ -7,9 +7,7 @@ export function setScopeModelsEnabled(enabled: boolean): void { scopeModelsEnabl
 
 export type ModelScopeVerdict =
   | { kind: "ok" }
-  /** Caller-supplied out-of-scope choice — refuse the spawn with this message. */
   | { kind: "error"; message: string }
-  /** Frontmatter-pinned or parent-inherited — proceed, but tell the user. */
   | { kind: "warn"; message: string };
 
 export function checkModelScope(args: {

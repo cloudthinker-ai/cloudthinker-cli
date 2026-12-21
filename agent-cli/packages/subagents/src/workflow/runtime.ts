@@ -91,12 +91,6 @@ export interface WorkflowHost {
   resumeAgent?(
     agentId: string,
     prompt: string,
-    /**
-     * Same reporter {@link WorkflowSpawnRequest.onResolved} carries, for the
-     * same reason: a resumed row is rebuilt from scratch, so without it the
-     * continuation of a child would show the model the script *asked* for while
-     * the row above it shows the one that ran.
-     */
     onResolved?: WorkflowSpawnRequest["onResolved"],
   ): Promise<WorkflowSpawnResult>;
   runGate?(command: string, options: { agentId: string; cwd?: string }): Promise<WorkflowGateResult>;

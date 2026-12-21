@@ -93,6 +93,7 @@ function utf8Boundary(bytes: Buffer, start: number): number {
 
 export class BackgroundCommandManager {
 	private readonly tasks = new Map<string, BackgroundTask>();
+	private readonly outputBuffers = new WeakMap<BackgroundTask, Buffer>();
 	private readonly running = new Map<string, RunningProcess>();
 	private readonly logs = new Map<string, { stream: WriteStream; bytes: number }>();
 	private readonly completions: string[] = [];
@@ -259,7 +260,7 @@ export class BackgroundCommandManager {
 		if (!Number.isSafeInteger(afterByte) || afterByte < 0) throw new Error("afterByte must be a nonnegative integer");
 		if (!Number.isSafeInteger(maxBytes) || maxBytes < 4) throw new Error("maxBytes must be an integer of at least 4");
 		const task = this.requireTask(taskId);
-		const bytes = Buffer.from(task.output, "base64");
+		const bytes = this.outputBytes(task);
 		const max = Math.min(maxBytes, BACKGROUND_MAX_READ_BYTES);
 		const totalBytes = task.totalOutputBytes;
 		const requested = Math.min(afterByte, totalBytes);
@@ -284,8 +285,9 @@ export class BackgroundCommandManager {
 		const task = this.tasks.get(taskId);
 		if (!task) return "";
 		const chars = Math.ceil(maxBytes / 3) * 4;
-		const bytes = Buffer.from(task.output.slice(-chars), "base64");
-		return bytes.subarray(utf8Boundary(bytes, 0)).toString("utf8");
+		const bytes = this.outputBytes(task);
+		const start = Math.max(0, Math.ceil(bytes.length / 3) - Math.floor(chars / 4)) * 3;
+		return bytes.subarray(utf8Boundary(bytes, start)).toString("utf8");
 	}
 
 	async cancel(taskId: string, byUser = false): Promise<BackgroundTaskSummary> {
@@ -429,17 +431,28 @@ export class BackgroundCommandManager {
 		log.stream.write(`\n[log truncated at ${BACKGROUND_MAX_LOG_BYTES} bytes]\n`);
 	}
 
+	private outputBytes(task: BackgroundTask): Buffer {
+		let bytes = this.outputBuffers.get(task);
+		if (bytes === undefined) {
+			bytes = Buffer.from(task.output, "base64");
+			this.outputBuffers.set(task, bytes);
+		}
+		return bytes;
+	}
+
 	private appendOutput(task: BackgroundTask, chunk: Buffer): void {
 		if (chunk.length === 0) return;
 		this.writeLog(task.id, chunk);
-		const existing = Buffer.from(task.output, "base64");
+		const existing = this.outputBytes(task);
 		const joined = Buffer.concat([existing, chunk]);
 		const excess = Math.max(0, joined.length - BACKGROUND_MAX_OUTPUT_BYTES);
 		const retained = joined.subarray(excess);
 		const alignedStart = utf8Boundary(retained, 0);
 		task.outputBaseByte += excess + alignedStart;
 		task.totalOutputBytes += chunk.length;
-		task.output = retained.subarray(alignedStart).toString("base64");
+		const kept = Buffer.from(retained.subarray(alignedStart));
+		this.outputBuffers.set(task, kept);
+		task.output = kept.toString("base64");
 	}
 
 	private schedulePersist(): void {
@@ -520,6 +533,7 @@ export class BackgroundCommandManager {
 		while (this.tasks.size >= BACKGROUND_MAX_TASKS && terminal.length > 0) {
 			const task = terminal.shift()!;
 			this.tasks.delete(task.id);
+			this.outputBuffers.delete(task);
 			const logPath = this.logPath(task.id);
 			void rm(logPath, { force: true }).catch((error: unknown) => process.emitWarning(`Unable to delete background command log ${logPath}: ${errorText(error)}`));
 		}

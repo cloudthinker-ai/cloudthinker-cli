@@ -500,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "cloudthinker-cli"
-version = "0.13.15"
+version = "0.13.16"
 dependencies = [
  "anstyle-query",
  "assert_cmd",

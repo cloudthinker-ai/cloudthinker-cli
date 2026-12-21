@@ -126,16 +126,3 @@ pub async fn kill_process_tree(process_id: Option<u32>) {
     #[cfg(not(windows))]
     let _ = process_id;
 }
-
-pub(crate) fn rename_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    for _ in 0..40 {
-        match std::fs::rename(from, to) {
-            Err(error) if matches!(error.raw_os_error(), Some(5 | 32)) => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            result => return result,
-        }
-    }
-    std::fs::rename(from, to)
-}

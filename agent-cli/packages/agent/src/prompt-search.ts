@@ -93,6 +93,8 @@ export class PromptSearch implements Component {
 	private readonly theme: Theme;
 	private readonly done: (prompt: string | undefined) => void;
 	private query = "";
+	private cachedQuery: string | undefined;
+	private cachedMatches: string[] = [];
 	private selected = 0;
 
 	constructor(prompts: readonly string[], theme: Theme, done: (prompt: string | undefined) => void, query = "") {
@@ -104,7 +106,11 @@ export class PromptSearch implements Component {
 	}
 
 	private matches(): string[] {
-		return matchPromptsDetailed(this.searchable, this.query);
+		if (this.cachedQuery !== this.query) {
+			this.cachedQuery = this.query;
+			this.cachedMatches = matchPromptsDetailed(this.searchable, this.query);
+		}
+		return this.cachedMatches;
 	}
 
 	render(width: number): string[] {
