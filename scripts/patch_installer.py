@@ -394,10 +394,13 @@ PS_PROXY_BLOCK = """function WebProxyFromUrl {
     }
 
     try {
+        # Parse the proxy URL
         $uri = [System.Uri]$ProxyUrl
 
+        # Create WebProxy instance
         $webProxy = New-Object System.Net.WebProxy($uri)
 
+        # Set credentials if provided in URL
         if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
             $userInfo = $uri.UserInfo.Split(':')
             $username = [System.Uri]::UnescapeDataString($userInfo[0])

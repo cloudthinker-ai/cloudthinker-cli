@@ -2,13 +2,13 @@ data: {"stream_id": "1700000000000-0", "event": {"type": "message_id", "message_
 
 data: {"stream_id": "1700000000000-1", "event": {"type": "heartbeat", "status": "processing", "timestamp": "2026-03-02T09:14:55+00:00"}, "position": 1}
 
-data: {"stream_id": "1700000000000-2", "event": {"type": "fs_e", "name": "computer_cli_read", "presentation_kind": "command", "id": "call_replay", "reasoning": "Check readiness", "partial_args": {"script": "echo ready"}, "position": 2, "presentation_facts": {"memory": null, "toolkit": null, "display": {"title": null, "operation": "read", "input_shape": null}, "background": null, "failed": false, "error_message": null}, "message_id": "11111111-2222-4333-8444-555555555555", "console_step": 0}, "position": 2}
+data: {"stream_id": "1700000000000-2", "event": {"type": "fs_e", "name": "computer_cli_read", "presentation_kind": "command", "id": "call_replay", "reasoning": "Check readiness", "partial_args": {"script": "echo ready"}, "position": 2, "presentation_facts": {"memory": null, "toolkit": null, "display": {"title": null, "operation": "read", "input_shape": null}, "background": null}, "message_id": "11111111-2222-4333-8444-555555555555", "console_step": 0}, "position": 2}
 
 data: {"stream_id": "1700000000000-3", "event": {"type": "interrupt", "namespace": "alex", "content": {"tool_name": "computer_cli_read", "tool_args": {"script": "echo ready"}, "tool_call_id": "call_replay", "approval_reason": "Run readiness check?", "request_type": "runbook_approval", "is_destructive": false, "can_propose_rule": true}, "interrupt_raised_timestamp": "2026-03-02T09:14:55+00:00"}, "position": 3}
 
 data: {"stream_id": "1700000000000-4", "event": {"type": "resume_marker", "message_id": "11111111-2222-4333-8444-555555555555", "continue_stream": true, "interrupt_response_timestamp": "2026-03-02T09:14:55+00:00", "interrupt_wait_ms": 0}, "position": 4}
 
-data: {"stream_id": "1700000000000-5", "event": {"type": "fs_r", "name": "computer_cli_read", "id": "call_replay", "output": "ready", "status": "success"}, "position": 5}
+data: {"stream_id": "1700000000000-5", "event": {"type": "fs_r", "name": "computer_cli_read", "id": "call_replay", "output": "ready", "status": "completed"}, "position": 5}
 
 data: {"stream_id": "1700000000000-6", "event": {"type": "text", "id": "22222222-2222-4333-8444-555555555555", "content": "Replay finished.", "position": 6}, "position": 6}
 
