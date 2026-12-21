@@ -272,7 +272,6 @@ async fn idle_tunnel_times_out_and_releases_connection_permit() {
     let n = idle_tunnel.read(&mut buf).await.unwrap();
     assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
 
-    // after the idle timeout and release the single connection semaphore permit.
     let eof = tokio::time::timeout(Duration::from_secs(2), idle_tunnel.read(&mut buf))
         .await
         .expect("idle tunnel should be closed by timeout")
@@ -349,7 +348,6 @@ async fn active_tunnel_stays_open_past_idle_timeout_while_traffic_flows() {
     let n = tunnel.read(&mut buf).await.unwrap();
     assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
 
-    // 4 exchanges * 100ms = 400ms (> 250ms idle timeout): must remain open while active.
     for round in 0..4 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let payload = format!("msg-{round}");
@@ -361,7 +359,6 @@ async fn active_tunnel_stays_open_past_idle_timeout_while_traffic_flows() {
         assert_eq!(&buf[..n], payload.as_bytes());
     }
 
-    // Once traffic stops, the tunnel closes after the idle timeout.
     let eof = tokio::time::timeout(Duration::from_secs(2), tunnel.read(&mut buf))
         .await
         .expect("tunnel should close once idle")

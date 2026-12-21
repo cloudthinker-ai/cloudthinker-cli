@@ -14,7 +14,6 @@ use url::{Host, Url};
 use crate::engine::exit::ExitCode;
 use crate::engine::output;
 
-/// Opt out of the start-up release check entirely.
 const UPDATE_CHECK_OPT_OUT: &str = "CLOUDTHINKER_NO_UPDATE_CHECK";
 const UPDATE_DISABLE_ALIAS: &str = "CLOUDTHINKER_CLI_DISABLE_UPDATE";
 
@@ -24,44 +23,36 @@ fn update_checks_disabled() -> bool {
         .any(|name| std::env::var_os(name).is_some())
 }
 
-/// The version the start-up offer prints as "you have" and compares against.
 const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// How long the start-up check may take before the agent starts anyway. The
-/// check exists to save a user a stale session, never to delay one.
 const UPDATE_CHECK_BUDGET: Duration = Duration::from_secs(2);
 
 const CHECK_INTERVAL_SECS: u64 = 20 * 60 * 60;
 const RETRY_INTERVAL_SECS: u64 = 60 * 60;
 
-/// Printed when the freshly installed binary could not take over this start.
 const RESTART_HINT: &str = "restart cloudthinker to pick up the new version";
 
-/// Manual reinstall command, printed when self-update is not possible.
-const REINSTALL_HINT: &str = "reinstall with: curl -fsSL https://cloudthinker.io/install.sh | sh";
+const INSTALL_COMMAND: &str = if cfg!(windows) {
+    "powershell -ExecutionPolicy Bypass -c \"irm https://cloudthinker.io/install.ps1 | iex\""
+} else {
+    "curl -fsSL https://cloudthinker.io/install.sh | sh"
+};
 
-/// Where a user picks a version for `update --version`.
 const RELEASES_URL: &str = "https://github.com/cloudthinker-ai/cloudthinker-cli/releases";
 
-/// The `--json` envelope for `update`.
 #[derive(Debug, Serialize)]
 pub struct UpdateEnvelope {
-    /// Whether a new release was actually installed.
     pub updated: bool,
-    /// Version before the update; null when nothing was installed.
     pub old_version: Option<String>,
-    /// Version after the update; null when nothing was installed.
     pub new_version: Option<String>,
 }
 
-/// Refuse to update: reason + the manual reinstall command, both on stderr.
 fn refuse(reason: &str) -> ExitCode {
     output::eprintln_error(&format!("cannot self-update this installation: {reason}"));
-    output::eprintln_error(REINSTALL_HINT);
+    output::eprintln_error(&format!("reinstall with: {INSTALL_COMMAND}"));
     ExitCode::JobFailed
 }
 
-/// What one attempt to install a release did.
 enum Outcome {
     Updated { old: Option<String>, new: String },
     Current,
@@ -73,10 +64,8 @@ enum Outcome {
     Failed(String),
 }
 
-/// Which release track this installation follows.
 #[derive(Clone, Copy)]
 pub(crate) enum Channel {
-    /// The production origin: GitHub `releases/latest` only.
     Stable,
     Dev,
 }
@@ -117,7 +106,6 @@ pub(crate) fn channel_of(base_url: &str) -> Channel {
     if dev { Channel::Dev } else { Channel::Stable }
 }
 
-/// Accepts `0.12.2` or `v0.12.2` and keeps the bare semver the release tags use.
 pub fn parse_version(raw: &str) -> Result<String, String> {
     let bare = raw.trim().trim_start_matches('v');
     Version::parse(bare)
@@ -208,9 +196,6 @@ pub async fn run(force: bool, pinned: Option<&str>, json: bool, base_url: &str) 
     render(&outcome, json)
 }
 
-/// The one place owning the stdout-purity + exit-code mapping for an update
-/// outcome: JSON envelope on stdout when `--json`, else the human line; any
-/// render failure goes to stderr and maps to `JobFailed`.
 fn render(outcome: &Outcome, json: bool) -> ExitCode {
     let (envelope, human) = match outcome {
         Outcome::Updated { old, new } => (
@@ -244,9 +229,9 @@ fn render(outcome: &Outcome, json: bool) -> ExitCode {
             return ExitCode::Usage;
         }
         Outcome::RateLimited => {
-            output::eprintln_error(
-                "GitHub is limiting update checks from your network. Run: curl -fsSL https://cloudthinker.io/install.sh | sh",
-            );
+            output::eprintln_error(&format!(
+                "GitHub is limiting update checks from your network. Run: {INSTALL_COMMAND}"
+            ));
             return ExitCode::JobFailed;
         }
         Outcome::Rejected(message) => {
@@ -256,7 +241,7 @@ fn render(outcome: &Outcome, json: bool) -> ExitCode {
         Outcome::Failed(err) => {
             output::eprintln_error(&format!("update failed: {err}"));
             output::eprintln_error(&format!(
-                "run `cloudthinker update` again, or {REINSTALL_HINT}"
+                "run `cloudthinker update` again, or reinstall with: {INSTALL_COMMAND}"
             ));
             return ExitCode::JobFailed;
         }
@@ -471,9 +456,6 @@ fn updated_line(old: &str, new: &str) -> String {
     format!("Updated cloudthinker from {old} to {new}")
 }
 
-/// Continue this start in the binary the installer renamed into place: the old
-/// process would run the old agent bundle, and on macOS its first Keychain
-/// read fails once its on-disk code changed (`errSecAuthFailed`).
 #[cfg(unix)]
 fn restart_into_installed_binary() {
     use std::os::unix::process::CommandExt;
@@ -491,20 +473,39 @@ fn restart_into_installed_binary() {
     output::progress(RESTART_HINT);
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn restart_into_installed_binary() {
+    let Some(binary) = installed_binary_path() else {
+        output::progress(RESTART_HINT);
+        return;
+    };
+    let absorb_ctrl_c = tokio::signal::windows::ctrl_c();
+    crate::engine::crash::stop_tracking();
+    let status = std::process::Command::new(&binary)
+        .args(std::env::args_os().skip(1))
+        .env(UPDATE_CHECK_OPT_OUT, "1")
+        .status();
+    drop(absorb_ctrl_c);
+    match status {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => {
+            output::eprintln_error(&format!("could not restart {}: {error}", binary.display()));
+            output::progress(RESTART_HINT);
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn restart_into_installed_binary() {
     output::progress(RESTART_HINT);
 }
 
-/// This executable's directory plus the released name; on Linux `current_exe`
-/// alone names the unlinked inode as `<path> (deleted)`.
 fn installed_binary_path() -> Option<PathBuf> {
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .parent()?
-            .join(env!("CARGO_BIN_NAME")),
-    )
+    Some(std::env::current_exe().ok()?.parent()?.join(format!(
+        "{}{}",
+        env!("CARGO_BIN_NAME"),
+        std::env::consts::EXE_SUFFIX
+    )))
 }
 
 pub(crate) enum ReleaseLookup {
@@ -541,18 +542,14 @@ async fn latest_release(channel: Channel) -> Option<String> {
     }
 }
 
-/// The release worth offering, given the latest one the source carries.
 fn newer_than_running(latest: &Version) -> Option<String> {
     newer_than(latest, &Version::parse(RUNNING_VERSION).ok()?)
 }
 
-/// Whether `latest` is worth offering to a binary at `running`.
 fn newer_than(latest: &Version, running: &Version) -> Option<String> {
     (latest > running).then(|| latest.to_string())
 }
 
-/// The one offer line; the dev channel is named so a tester always knows
-/// which track pulled the build in.
 fn offer_line(channel: Channel, version: &str) -> String {
     let track = match channel {
         Channel::Stable => "",

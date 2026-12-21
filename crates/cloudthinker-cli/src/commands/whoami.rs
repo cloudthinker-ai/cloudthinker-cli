@@ -1,5 +1,3 @@
-//! `cloudthinker whoami` output.
-
 use crate::commands::build_client;
 use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;

@@ -220,7 +220,7 @@ export function runCli(
 
 function opener(): { command: string; args: string[] } | undefined {
 	if (process.platform === "darwin") return { command: "open", args: [] };
-	if (process.platform === "win32") return { command: "cmd", args: ["/c", "start", ""] };
+	if (process.platform === "win32") return { command: "rundll32", args: ["url.dll,FileProtocolHandler"] };
 	if (process.platform === "linux") return { command: "xdg-open", args: [] };
 	return undefined;
 }

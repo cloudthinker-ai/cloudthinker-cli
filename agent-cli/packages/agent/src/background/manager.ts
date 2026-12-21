@@ -6,6 +6,9 @@ import { join } from "node:path";
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 
+import { errorText } from "@cloudthinker/cloud/src/cloud-error.ts";
+import { isMissingFile } from "@cloudthinker/cloud/src/settings.ts";
+
 export const BACKGROUND_MAX_OUTPUT_BYTES = 128 * 1024;
 export const BACKGROUND_MAX_LOG_BYTES = 256 * 1024 * 1024;
 export const BACKGROUND_MAX_READ_BYTES = 16 * 1024;
@@ -538,14 +541,6 @@ function hasCode(error: unknown, code: string): boolean {
 	return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
-function isMissingFile(error: unknown): boolean {
-	return hasCode(error, "ENOENT");
-}
-
 function isLocked(error: unknown): boolean {
 	return hasCode(error, "ELOCKED");
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

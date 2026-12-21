@@ -1,3 +1,7 @@
+## [0.13.15]
+
+- Internal cleanup: dead exports removed from subagents modules; no behaviour change.
+
 ## [0.13.3]
 
 - Internal cleanup: shared helpers replace duplicated code; no behaviour change.

@@ -1,27 +1,13 @@
-//! Parse a pasted GitLab/GitHub merge-request URL into MR coordinates.
-//!
-//! Detection is by PATH SEGMENT, not host, so a self-hosted GitLab instance
-//! still resolves correctly: GitLab URLs carry a literal `-` segment before
-//! `merge_requests/<n>`; GitHub URLs carry `pull/<n>`. Anything else — an
-//! unparseable URL, a recognized-but-unsupported provider shape (Bitbucket,
-//! Azure DevOps, AWS CodeCommit), or a non-numeric/missing MR number — is a
-//! usage error (V1 scope, `product-cli-mr-f-review.md`).
-
 use std::num::NonZeroU64;
 
 use crate::error::{CtError, CtResult};
 
-/// Which provider a parsed MR URL belongs to. V1 only ever produces these two
-/// variants — other providers' URL shapes are unrecognized and rejected as
-/// `CtError::Usage` before a `MrCoordinates` is ever built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MrProvider {
     Gitlab,
     Github,
 }
 
-/// Coordinates resolved from a pasted MR/PR URL: enough to look up the
-/// tracked review server-side via `CtClient::lookup_review`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MrCoordinates {
     pub provider: MrProvider,
@@ -29,14 +15,6 @@ pub struct MrCoordinates {
     pub mr_iid: NonZeroU64,
 }
 
-/// Parse a GitLab or GitHub merge-request URL into its coordinates.
-///
-/// - GitLab: `.../<project_path>/-/merge_requests/<n>` (subgroups supported —
-///   `project_path` is everything before the literal `-` segment).
-/// - GitHub: `.../<owner>/<repo>/pull/<n>`.
-///
-/// A trailing slash and any query string/fragment are ignored. Any other
-/// shape, or a non-numeric/missing MR number, returns `CtError::Usage`.
 pub fn parse_mr_url(url: &str) -> CtResult<MrCoordinates> {
     let parsed = url::Url::parse(url).map_err(|_| unparseable(url))?;
     let path = parsed.path().trim_end_matches('/');
@@ -65,8 +43,6 @@ pub fn parse_mr_url(url: &str) -> CtResult<MrCoordinates> {
     Err(unparseable(url))
 }
 
-/// Shared GitLab/GitHub coordinate builder: `project_segments` is everything
-/// before the provider's marker segment, `iid_segment` the MR/PR number.
 fn build_coordinates(
     project_segments: &[&str],
     iid_segment: Option<&str>,
@@ -119,8 +95,6 @@ mod tests {
         assert_eq!(c.mr_iid.get(), 123);
     }
 
-    // CA-RV-EC1: trailing slash, query string, self-hosted host all normalize
-    // to the same coordinates.
     #[test]
     fn ca_rv_ec1_trailing_slash_query_and_self_hosted_host_are_ignored() {
         let base = coords("https://gitlab.com/group/project/-/merge_requests/42");
@@ -135,7 +109,6 @@ mod tests {
         assert_eq!(base.mr_iid, self_hosted.mr_iid);
     }
 
-    // CA-RV-EC2: GitLab subgroup paths keep every segment before `-`.
     #[test]
     fn ca_rv_ec2_gitlab_subgroup_path() {
         let c = coords("https://gitlab.com/g/sub/repo/-/merge_requests/7");
@@ -144,7 +117,6 @@ mod tests {
         assert_eq!(c.mr_iid.get(), 7);
     }
 
-    // CA-RV-EC3: a non-numeric MR number is a usage error, not a panic.
     #[test]
     fn ca_rv_ec3_non_numeric_iid_is_usage_error() {
         let err = parse_mr_url("https://gitlab.com/group/project/-/merge_requests/abc")
@@ -168,7 +140,6 @@ mod tests {
         }
     }
 
-    // CA-RV-SP1: an unparseable/unrecognized URL is a usage error.
     #[test]
     fn ca_rv_sp1_unrecognized_shape_is_usage_error() {
         let err = parse_mr_url("https://example.com/not-a-review-url")
@@ -179,8 +150,6 @@ mod tests {
         assert!(matches!(err, CtError::Usage(_)), "got {err:?}");
     }
 
-    // Unsupported-provider URL shapes (Bitbucket etc.) don't match either
-    // pattern, so they fall through to the same usage error (V1 scope).
     #[test]
     fn bitbucket_shaped_url_is_usage_error() {
         let err = parse_mr_url("https://bitbucket.org/owner/repo/pull-requests/9")
@@ -188,7 +157,6 @@ mod tests {
         assert!(matches!(err, CtError::Usage(_)), "got {err:?}");
     }
 
-    // Missing MR number entirely (path ends at the marker segment).
     #[test]
     fn missing_iid_is_usage_error() {
         let err = parse_mr_url("https://gitlab.com/group/project/-/merge_requests")

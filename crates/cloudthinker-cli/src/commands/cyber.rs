@@ -24,27 +24,27 @@ use crate::{CyberAppSub, CyberDomainSub, CyberFindingSub, CyberProbeSub, CyberRu
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct RunOpenArgs {
-    /// Existing App UUID or exact App name.
+    #[doc = " Existing App UUID or exact App name."]
     #[arg(long)]
     pub(crate) app: Option<String>,
-    /// Create an App when --app does not resolve.
+    #[doc = " Create an App when --app does not resolve."]
     #[arg(long)]
     pub(crate) name: Option<String>,
-    /// Target used when creating an App.
+    #[doc = " Target used when creating an App."]
     #[arg(long)]
     pub(crate) target: Option<String>,
-    /// Select OWASP API coverage when creating an App.
+    #[doc = " Select OWASP API coverage when creating an App."]
     #[arg(long)]
     pub(crate) api: bool,
-    /// How far a probe may push. Mode and scan-focus are derived, not set.
+    #[doc = " How far a probe may push. Mode and scan-focus are derived, not set."]
     #[arg(long, value_enum)]
     pub(crate) intensity: Option<crate::IntensityArg>,
-    /// The agent session's conversation to attach the run to.
+    #[doc = " The agent session's conversation to attach the run to."]
     #[arg(long, env = "CLOUDTHINKER_CONVERSATION_ID")]
     pub(crate) conversation_id: Option<Uuid>,
     #[command(flatten)]
     pub(crate) scope: RunScopeOptions,
-    /// Print JSON on stdout instead of text.
+    #[doc = " Print JSON on stdout instead of text."]
     #[arg(long)]
     pub(crate) json: bool,
 }

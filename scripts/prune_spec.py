@@ -1,27 +1,9 @@
 #!/usr/bin/env python3
-"""Prune the full backend OpenAPI doc to the CLI path allowlist + its schema closure.
-
-The full spec (≈700 paths / 1200 schemas) makes progenitor emit duplicate
-definitions and type cycles that fail `cargo check` (arch plan §Codegen spike).
-The CLI drives a small, named subset, so we keep exactly those paths plus the
-transitive `$ref` closure of their request/response schemas and drop everything
-else — the allowlist doubles as the CLI's explicit contract surface.
-
-Auth is injected client-side (a Bearer header set by `cloudthinker-client`), so
-per-operation `security` and `components.securitySchemes` are stripped: the
-generated operations take no auth params.
-
-Input is OpenAPI 3.1 (fresh dump); output stays 3.1 for the down-convert step.
-"""
-
 from __future__ import annotations
 
 import json
 import sys
 
-# The endpoints the CLI drives, grouped by the command that reaches them. Keep
-# these lists in lockstep with the CLI commands — an endpoint absent here never
-# reaches the generated client.
 _OUTPOST_PATHS = frozenset(
     {
         "/api/v1/workspaces/{workspace_id}/executor-targets",
@@ -154,7 +136,6 @@ _CLOUD_PATHS = frozenset(
     }
 )
 
-# Opt-in crash and issue reports land on the existing client-events beacon.
 _REPORT_PATHS = frozenset({"/api/v1/client-events/cli-report"})
 
 ALLOWED_PATHS = (

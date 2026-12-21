@@ -1,5 +1,3 @@
-//! Crash and issue reports: what the CLI records about a failure and sends to CloudThinker.
-
 mod facts;
 
 use std::collections::VecDeque;
@@ -494,8 +492,6 @@ pub fn track_run(base_url: &str) -> Option<ActiveRun> {
     serde_json::to_writer(&mut draft, &marker).ok()?;
     let name = format!("{RUN_PREFIX}{:016x}.json", rand::random::<u64>());
     let path = dir.join(name);
-    // Keep the original lock held while the marker is visible to other runs.
-    // TempPath deletes the published marker on ordinary process exit.
     let published = draft.persist_noclobber(&path).ok()?;
     let path = tempfile::TempPath::try_from_path(path).ok()?;
     Some(ActiveRun {

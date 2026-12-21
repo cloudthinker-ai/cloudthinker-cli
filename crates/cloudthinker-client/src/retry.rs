@@ -41,7 +41,6 @@ pub(crate) async fn classify(error: ApiError<()>) -> (CtError, Option<Duration>)
     (to_ct_error(error).await, retry_after)
 }
 
-/// Wait out a short 429 once; a long wait is reported to the user instead.
 #[expect(
     clippy::result_large_err,
     reason = "Passes the generated client's response error through unchanged"

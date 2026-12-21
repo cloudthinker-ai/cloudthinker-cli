@@ -7,7 +7,6 @@ const FILE_SUFFIXES: &[&str] = &[
 ];
 const SECRET_HEADERS: [&str; 3] = ["authorization", "cookie", "x-api-key"];
 
-/// The one filter for everything a report shows, saves, or sends.
 #[derive(Debug, Clone)]
 pub struct Redactor {
     home: Option<String>,

@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use super::{CtClient, login_command};
 use crate::auth::store::EnvTokenStore;
-use crate::error::{CtError, CtResult, parse_coded_error_message};
+use crate::error::{
+    CtError, CtResult, is_workspace_access_refusal, reference_suffix, reply_error, transport_error,
+};
 use crate::update_cache::{cloudthinker_home, write_file, write_json_file};
 use crate::worker_api::{CappedReadError, read_capped};
 
@@ -85,7 +87,6 @@ pub struct TokenView {
     pub token_id: Uuid,
     pub user_id: Uuid,
     pub client: String,
-    /// Absent on servers that predate workspace roles; they send `scopes`.
     pub role: Option<String>,
     #[serde(default)]
     pub scopes: Vec<String>,
@@ -118,6 +119,7 @@ struct PageShape {
 
 struct Reply {
     status: u16,
+    headers: reqwest::header::HeaderMap,
     request_id: Option<String>,
     etag: Option<String>,
     location: Option<String>,
@@ -144,7 +146,7 @@ impl CtClient {
         }
         let reply = match request.send().await {
             Ok(response) => read_reply(response, SPEC_MAX_BYTES).await,
-            Err(error) => Err(CtError::Transport(format!("public API spec: {error}"))),
+            Err(error) => Err(transport_error(&error)),
         };
         let reply = match (reply, cached) {
             (Ok(reply), Some(mut cache)) if reply.status == 304 => {
@@ -157,6 +159,15 @@ impl CtClient {
                 });
             }
             (Ok(reply), _) if reply.status == 200 => reply,
+            (Ok(reply), _) if reply.status != 404 => {
+                check_redirect(&reply)?;
+                return Err(reply_error(
+                    reply.status,
+                    &reply.headers,
+                    &reply.body,
+                    &self.base_url,
+                ));
+            }
             (Ok(reply), _) => {
                 return Err(CtError::Api {
                     status: reply.status,
@@ -198,7 +209,7 @@ impl CtClient {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|e| CtError::Transport(format!("token check: {e}")))?;
+            .map_err(|e| transport_error(&e))?;
         let reply = read_reply(response, RESPONSE_MAX_BYTES).await?;
         match reply.status {
             200 => {
@@ -219,10 +230,15 @@ impl CtClient {
                 "the server rejected this token; it may be revoked, expired or for another host"
                     .into(),
             )),
-            status => Err(CtError::Api {
-                status,
-                detail: parse_coded_error_message(&String::from_utf8_lossy(&reply.body)),
-            }),
+            status => {
+                check_redirect(&reply)?;
+                Err(reply_error(
+                    status,
+                    &reply.headers,
+                    &reply.body,
+                    &self.base_url,
+                ))
+            }
         }
     }
 
@@ -252,18 +268,13 @@ impl CtClient {
             .public_send(&call, query, body, key.as_deref())
             .await
             .map_err(|error| self.reclassify(error))?;
-        match reply.status {
-            200..=299 => serde_json::from_slice(&reply.body).map_err(|_| {
-                CtError::Protocol(format!(
-                    "the public API answered {} with an unknown shape",
-                    call.path
-                ))
-            }),
-            status => Err(self.reclassify(CtError::Api {
-                status,
-                detail: parse_coded_error_message(&String::from_utf8_lossy(&reply.body)),
-            })),
-        }
+        check_status(&reply, &self.base_url)?;
+        serde_json::from_slice(&reply.body).map_err(|_| {
+            CtError::Protocol(format!(
+                "the public API answered {} with an unknown shape",
+                call.path
+            ))
+        })
     }
 
     pub async fn default_workspace(&self) -> CtResult<Uuid> {
@@ -326,7 +337,7 @@ impl CtClient {
             let reply = self
                 .public_send(call, &query, body.as_deref(), idempotency_key.as_deref())
                 .await?;
-            check_status(&reply)?;
+            check_status(&reply, &self.base_url)?;
             if !call.all_pages {
                 return done(reply);
             }
@@ -390,11 +401,7 @@ impl CtClient {
         if reply.status != 401 || !self.store.refresh_enabled() {
             return self.public_accept(&access, reply);
         }
-        let rotated = self
-            .refresh
-            .refresh(&access)
-            .await
-            .map_err(|error| self.record_auth_failure(&access, error))?;
+        let rotated = self.rotate(&access).await?;
         let reply = self
             .public_attempt(&rotated.access_token, call, query, body, idempotency_key)
             .await?;
@@ -403,9 +410,6 @@ impl CtClient {
 
     fn public_accept(&self, access: &str, reply: Reply) -> CtResult<Reply> {
         if reply.status == 401 {
-            // The same wording `review status` gives for a rejected sign-in. A
-            // session that signed in before API access was bound refreshes fine
-            // but keeps getting 401 here, so the only next step is a new sign-in.
             return Err(self.record_auth_failure(
                 access,
                 CtError::Auth(format!(
@@ -460,10 +464,7 @@ impl CtClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(bytes.to_vec());
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| CtError::Transport(format!("public API call: {e}")))?;
+        let response = request.send().await.map_err(|e| transport_error(&e))?;
         read_reply(response, RESPONSE_MAX_BYTES).await
     }
 }
@@ -480,24 +481,40 @@ pub fn operation_summary(op: &Operation) -> String {
         .unwrap_or_else(|| format!("{} {}", op.method, op.path))
 }
 
-fn check_status(reply: &Reply) -> CtResult<()> {
-    match reply.status {
-        200..=299 => Ok(()),
-        300..=399 => Err(CtError::Protocol(format!(
-            "the server answered {} (redirect to {}); redirects are not followed",
-            reply.status,
-            reply.location.as_deref().unwrap_or("an unknown location")
-        ))),
-        status => {
-            let message = parse_coded_error_message(&String::from_utf8_lossy(&reply.body));
-            let detail = match (message, reply.request_id.as_deref()) {
-                (Some(message), Some(id)) => Some(format!("{message} (request {id})")),
-                (Some(message), None) => Some(message),
-                (None, Some(id)) => Some(format!("request {id}")),
-                (None, None) => None,
-            };
-            Err(CtError::Api { status, detail })
-        }
+fn check_redirect(reply: &Reply) -> CtResult<()> {
+    if !(300..=399).contains(&reply.status) {
+        return Ok(());
+    }
+    Err(CtError::Redirect(format!(
+        "the server answered {} (redirect to {}); redirects are not followed. Check --url, or sign in to the proxy in front of the server.",
+        reply.status,
+        reply.location.as_deref().unwrap_or("an unknown location")
+    )))
+}
+
+fn check_status(reply: &Reply, origin: &str) -> CtResult<()> {
+    if (200..=299).contains(&reply.status) {
+        return Ok(());
+    }
+    check_redirect(reply)?;
+    let error = reply_error(reply.status, &reply.headers, &reply.body, origin);
+    Err(match error {
+        CtError::Api {
+            status,
+            detail: Some(detail),
+        } if is_lost_workspace(status, &detail) => CtError::WorkspaceAccess(format!(
+            "The workspace does not exist, or you do not have access to it. Ask a workspace admin to add you, or pick another with --workspace.{}",
+            reference_suffix(&detail)
+        )),
+        other => other,
+    })
+}
+
+fn is_lost_workspace(status: u16, detail: &str) -> bool {
+    match status {
+        403 => is_workspace_access_refusal(detail),
+        404 => detail.contains("[code: workspace_not_found]"),
+        _ => false,
     }
 }
 
@@ -543,14 +560,16 @@ async fn read_reply(response: reqwest::Response, max_bytes: usize) -> CtResult<R
     let request_id = header(reqwest::header::HeaderName::from_static("x-request-id"));
     let etag = header(reqwest::header::ETAG);
     let location = header(reqwest::header::LOCATION);
+    let headers = response.headers().clone();
     let body = read_capped(response, max_bytes)
         .await
         .map_err(|error| match error {
             CappedReadError::TooLarge(_) => CtError::Protocol(error.to_string()),
-            CappedReadError::Transport(_) => CtError::Transport(error.to_string()),
+            CappedReadError::Transport(cause) => transport_error(&cause),
         })?;
     Ok(Reply {
         status,
+        headers,
         request_id,
         etag,
         location,
@@ -810,6 +829,53 @@ mod pagination_tests {
             matches!(&error, CtError::Auth(message) if message.contains("cloudthinker login")),
             "got {error:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_raw_call_keeps_the_way_out() {
+        for (response, expected) in [
+            (
+                ResponseTemplate::new(429).insert_header("Retry-After", "120"),
+                "wait 120 s and try again",
+            ),
+            (
+                ResponseTemplate::new(500).set_body_string("upstream failure"),
+                "server error (HTTP 500); try again in a minute",
+            ),
+            (
+                ResponseTemplate::new(404).set_body_json(json!({
+                    "error": {"code": "workspace_not_found", "message": "gone"}
+                })),
+                "pick another with --workspace",
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/public/v1/workspaces/test/items"))
+                .respond_with(response)
+                .mount(&server)
+                .await;
+            let client = CtClient::new(
+                server.uri(),
+                Arc::new(MockTokenStore::read_only(Some(stored("fixture", "unused")))),
+            )
+            .unwrap();
+            let call = PublicCall {
+                method: Method::Get,
+                path: "/v1/workspaces/test/items".into(),
+                query: Vec::new(),
+                body: BodyInput::default(),
+                idempotency_key: None,
+                if_match: None,
+                all_pages: false,
+            };
+            let error = client.public_call(&call).await.unwrap_err();
+            assert!(error.to_string().contains(expected), "got {error:?}");
+            assert_eq!(
+                matches!(error, CtError::WorkspaceAccess(_)),
+                expected.contains("--workspace")
+            );
+        }
     }
 
     #[tokio::test]

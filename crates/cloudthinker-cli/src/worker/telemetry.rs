@@ -200,7 +200,10 @@ fn poll_error_reason(error: &CtError) -> &'static str {
     match error {
         CtError::Transport(message) if message.contains("failed with HTTP") => "server",
         CtError::Transport(_) | CtError::Timeout(_) => "transport",
-        CtError::Auth(_) | CtError::ObsoleteCredentials { .. } => "auth",
+        CtError::Auth(_)
+        | CtError::ObsoleteCredentials { .. }
+        | CtError::WorkspaceAccess(_)
+        | CtError::WorkerAddress(_) => "auth",
         CtError::Api { status, .. } if *status >= 500 => "server",
         _ => "other",
     }

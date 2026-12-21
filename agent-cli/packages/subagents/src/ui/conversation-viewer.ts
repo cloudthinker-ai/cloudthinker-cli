@@ -1,10 +1,3 @@
-/**
- * conversation-viewer.ts — Live conversation overlay for viewing agent sessions.
- *
- * Displays a scrollable, live-updating view of an agent's conversation.
- * Subscribes to session events for real-time streaming updates.
- */
-
 import { type AgentSession, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { type Component, Input, Markdown, type MarkdownOptions, type MarkdownTheme, matchesKey, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { renderAgentName } from "../agent-color.ts";
@@ -15,58 +8,25 @@ import type { Theme } from "./agent-widget.ts";
 import { type AgentActivity, buildInvocationTags, describeActivity, fgPreservingNestedStyles, formatCost, formatDuration, formatSessionTokens, getPromptModeLabel } from "./agent-widget.ts";
 import { createViewerKeys, type ViewerKeybindings, type ViewerKeys } from "./viewer-keys.ts";
 
-/** Base lines consumed by chrome: top border + header + header sep + footer sep + footer + bottom border. */
 const CHROME_LINES_BASE = 6;
 const MIN_VIEWPORT = 3;
-/** Height ceiling shared by the overlay's `maxHeight` and the viewer's internal viewport cap. */
 export const VIEWPORT_HEIGHT_PCT = 70;
 
-/**
- * Cap on a single tool result or bash output before the viewer elides the rest.
- *
- * The cap is not cosmetic — it bounds render cost. `buildContentLines()` runs on
- * every render *and* on every scroll key (`handleInput` calls it to compute
- * `maxScroll`), so an uncapped 200 KB result costs ~6 ms per keystroke to parse
- * as Markdown, against ~0.5 ms once capped and effectively nothing on a cache
- * hit (best of 5, width 76). 16 KB is roughly a screenful at every terminal size
- * and still ~30x the 500 characters this replaces, which was small enough to cut
- * most real results mid-sentence.
- */
 export const RESULT_MAX_CHARS = 16_000;
 
-/** Cycle order for the viewer's `m` key. */
 const MARKDOWN_MODES: readonly ViewerMarkdownMode[] = ["off", "assistant", "all"];
 
-/** Footer labels — short, because the idle footer is already full at 80 columns. */
 const MARKDOWN_MODE_LABELS: Record<ViewerMarkdownMode, string> = {
   off: "raw",
   assistant: "md",
   all: "md+",
 };
 
-/**
- * Both options keep the renderer from *rewriting* source that only looks like
- * Markdown: without them `3) a / 7) b / 9) c` comes back renumbered `3. 4. 5.`
- * and backslash escapes are normalized away. Neither is a safe edit to make to
- * a tool's output, and both are cheap to switch off.
- */
 const MARKDOWN_OPTIONS: MarkdownOptions = {
   preserveOrderedListMarkers: true,
   preserveBackslashEscapes: true,
 };
 
-/**
- * Pi's own Markdown theme when this process has one, else a theme built from the
- * viewer's `Theme`.
- *
- * Preferring pi's is what buys syntax-highlighted code fences (it carries a
- * `highlightCode`), and it keeps this surface consistent with the notification
- * renderer, which uses the same source. It has to be *probed* rather than
- * try/caught around the call: `getMarkdownTheme()` returns arrow functions that
- * read pi's global theme lazily, so an uninitialized theme throws inside
- * `render()` — long after this returns — and takes the overlay with it. That is
- * the case in tests and any embedded session that never called `initTheme()`.
- */
 function resolveMarkdownTheme(th: Theme): MarkdownTheme {
   try {
     const piTheme = getMarkdownTheme();
@@ -77,12 +37,6 @@ function resolveMarkdownTheme(th: Theme): MarkdownTheme {
   }
 }
 
-/**
- * `Theme` carries only `fg` and `bold`, so the three remaining styles are
- * written as raw SGR. Rendering them as plain text instead would silently drop
- * `*emphasis*`'s markers with nothing in their place, turning a formatting
- * change into a content change.
- */
 function fallbackMarkdownTheme(th: Theme): MarkdownTheme {
   const sgr = (on: number, off: number) => (text: string) => `\x1b[${on}m${text}\x1b[${off}m`;
   return {
@@ -103,15 +57,6 @@ function fallbackMarkdownTheme(th: Theme): MarkdownTheme {
   };
 }
 
-/**
- * Cap `text` at `RESULT_MAX_CHARS`, reporting the elision separately rather than
- * appending it.
- *
- * Separately because the notice is the viewer's chrome, not the tool's output.
- * Appended into the string it becomes content: a cut landing inside a fenced
- * code block — likely, on exactly the large `ctx_execute` results this is for —
- * renders the notice as a line of source inside the fence.
- */
 function capResult(text: string): { text: string; elided: number } {
   if (text.length <= RESULT_MAX_CHARS) return { text, elided: 0 };
   return {
@@ -120,12 +65,6 @@ function capResult(text: string): { text: string; elided: number } {
   };
 }
 
-/**
- * `999` · `1.5k` · `8.4M` — a magnitude cue, not an exact count, past 1000.
- *
- * The bracket is chosen against the *rounded* value, so 999,999 reads `1M`
- * rather than the `1000.0k` a naive `< 1e6` test produces.
- */
 function humanCount(n: number): string {
   if (n < 1_000) return `${n}`;
   const thousands = n < 999_950;
@@ -143,21 +82,11 @@ export class ConversationViewer implements Component {
   private unsubscribe: (() => void) | undefined;
   private lastInnerW = 0;
   private closed = false;
-  /** Two-press confirm guard for the stop key, so a stray key can't kill the agent. */
   private stopArmed = false;
   private keys: ViewerKeys;
-  /** Steering composer — present while the user is typing a message to the agent. */
   private composer: Input | undefined;
-  /** Resolved once: pi's Markdown theme is fixed for the life of the process. */
   private readonly markdownTheme: MarkdownTheme;
-  /** Set by the `m` key. Wins over the setting so `m` works without a persist hook. */
   private markdownModeOverride: ViewerMarkdownMode | undefined;
-  /**
-   * One `Markdown` per message, so its own text/width cache does the work. A
-   * fresh instance per render would re-parse the whole transcript on every
-   * keystroke — the component caches, but only across calls to the same object.
-   * Weak so a compacted-away message doesn't pin its render.
-   */
   private readonly markdownCache = new WeakMap<object, { md: Markdown; text: string; failed?: boolean }>();
 
   private tui: TUI;
@@ -178,28 +107,11 @@ export class ConversationViewer implements Component {
     activity: AgentActivity | undefined,
     theme: Theme,
     done: (result: undefined) => void,
-    /** Abort the agent shown here. Omitted → no stop affordance (e.g. read-only history). */
     onStop?: () => void,
-    /** User keybindings from `ctx.ui.custom()`. Omitted → hardcoded defaults. */
     keybindings?: ViewerKeybindings,
-    /** Send a steering message to the agent. Omitted → no compose affordance. */
     onSteer?: (message: string) => void,
-    /**
-     * Whether the header shows an estimated cost after the token count. Read
-     * once, at construction: the overlay is opened from a menu, so the setting
-     * cannot change while it is on screen.
-     */
     showCost = false,
-    /**
-     * The current `viewerMarkdown` setting. Read live rather than captured,
-     * unlike `showCost`: `m` changes it while the overlay is on screen.
-     * Omitted → `assistant`.
-     */
     viewerMarkdown?: () => ViewerMarkdownMode,
-    /**
-     * Persist a mode chosen with `m`, so the key and `/agents → Settings` mean
-     * the same thing. Omitted → `m` still cycles, viewer-locally.
-     */
     onMarkdownMode?: (mode: ViewerMarkdownMode) => void,
   ) {
     this.tui = tui;
@@ -222,8 +134,6 @@ export class ConversationViewer implements Component {
   }
 
   handleInput(data: string): void {
-    // While composing a steer message, the input owns all keys (Enter sends,
-    // Esc cancels — both wired in openComposer()). Editing keys flow through.
     if (this.composer) {
       this.composer.handleInput(data);
       this.tui.requestRender();
@@ -236,8 +146,6 @@ export class ConversationViewer implements Component {
       return;
     }
 
-    // Enter opens the steering composer (only while the agent can still be
-    // steered) — then type + Enter sends, Esc or an empty submit returns. When
     // not steerable, fall through so the key still disarms a pending stop.
     if (matchesKey(data, "enter") && this.canSteer()) {
       this.stopArmed = false;
@@ -245,8 +153,6 @@ export class ConversationViewer implements Component {
       return;
     }
 
-    // Stop/abort the agent (only while it can still be stopped). Two-press:
-    // first "x" arms, second confirms — any other key disarms.
     if (matchesKey(data, "x")) {
       if (this.isStoppable()) {
         if (this.stopArmed) {
@@ -260,9 +166,6 @@ export class ConversationViewer implements Component {
       return;
     }
 
-    // Cycle raw → assistant-only → everything. The escape hatch that makes
-    // Markdown rendering safe to default on: a result the renderer reshapes
-    // (a diff, an indented log, a `#`-commented script) is one key from verbatim.
     if (matchesKey(data, "m")) {
       this.stopArmed = false;
       const next = MARKDOWN_MODES[(MARKDOWN_MODES.indexOf(this.markdownMode()) + 1) % MARKDOWN_MODES.length];
@@ -299,9 +202,9 @@ export class ConversationViewer implements Component {
   }
 
   render(width: number): string[] {
-    if (width < 6) return []; // too narrow for any meaningful rendering
+    if (width < 6) return [];
     const th = this.theme;
-    const innerW = width - 4; // border + padding
+    const innerW = width - 4;
     this.lastInnerW = innerW;
     const lines: string[] = [];
 
@@ -315,7 +218,6 @@ export class ConversationViewer implements Component {
     const hrBot = th.fg("border", `╰${"─".repeat(width - 2)}╯`);
     const hrMid = row(th.fg("dim", "─".repeat(innerW)));
 
-    // Header
     lines.push(hrTop);
     const modeLabel = getPromptModeLabel(this.record.type);
     const modeTag = modeLabel ? ` ${th.fg("dim", `(${modeLabel})`)}` : "";
@@ -331,9 +233,6 @@ export class ConversationViewer implements Component {
     const headerParts: string[] = [duration];
     const toolUses = this.activity?.toolUses ?? this.record.toolUses;
     if (toolUses > 0) headerParts.unshift(`${toolUses} tool${toolUses === 1 ? "" : "s"}`);
-    // Spend from the record, context from the live session: the record is the
-    // only total that survives the agent finishing and the only one carrying a
-    // nested child's spend.
     const tokens = getLifetimeTotal(this.record.lifetimeUsage);
     if (tokens > 0) {
       const percent = getSessionContextPercent(this.activity?.session);
@@ -349,7 +248,6 @@ export class ConversationViewer implements Component {
     if (invocationLine) lines.push(row(invocationLine));
     lines.push(hrMid);
 
-    // Content area — rebuild every render (live data, no cache needed)
     const contentLines = this.buildContentLines(innerW);
     const viewportHeight = this.viewportHeight();
     const maxScroll = Math.max(0, contentLines.length - viewportHeight);
@@ -365,33 +263,23 @@ export class ConversationViewer implements Component {
       lines.push(row(visible[i] ?? ""));
     }
 
-    // Footer
     lines.push(hrMid);
     if (this.composer) {
-      // Composer row: the Input renders its own `> ` prompt and cursor.
       lines.push(row(this.composer.render(innerW)[0] ?? ""));
       const composeHint = th.fg("dim", "Enter send · Esc cancel");
       const composeLeft = th.fg("accent", "✎ steer");
       const composeGap = Math.max(1, innerW - visibleWidth(composeLeft) - visibleWidth(composeHint));
       lines.push(row(composeLeft + " ".repeat(composeGap) + composeHint));
     } else {
-      // Actions on the left, navigation on the right. The scroll hint keeps its
-      // full key list so the less-obvious bindings stay discoverable; it leads
-      // the right group so "Esc close" is the only part that truncates first.
       const sep = th.fg("dim", " · ");
       const actions: string[] = [];
       if (this.canSteer()) actions.push(th.fg("dim", "Enter steer"));
       if (this.isStoppable()) {
         actions.push(this.stopArmed ? th.fg("error", "x again to STOP") : th.fg("dim", "x stop"));
       }
-      // Abbreviated (`raw`/`md`/`md+`) because the idle footer is already full
-      // at 80 columns with steer + stop present, and this group has no
-      // degradation step below "drop the line-count readout".
       actions.push(th.fg("dim", `m ${MARKDOWN_MODE_LABELS[this.markdownMode()]}`));
       const footerRight = th.fg("dim", "↑↓ scroll · PgUp/PgDn or Shift+↑↓ · Esc close");
 
-      // Prepend the line-count/scroll-% readout only when there's spare width —
-      // it's the first thing dropped so it never crowds out the hints.
       const scrollPct = contentLines.length <= viewportHeight
         ? "100%"
         : `${Math.round(((visibleStart + viewportHeight) / contentLines.length) * 100)}%`;
@@ -409,23 +297,19 @@ export class ConversationViewer implements Component {
     return lines;
   }
 
-  /** Stoppable only when a stop handler exists and the agent is still active. */
   private isStoppable(): boolean {
     return !!this.onStop && (this.record.status === "running" || this.record.status === "queued");
   }
 
-  /** The mode in force: an `m` press, else the setting, else the default. */
   private markdownMode(): ViewerMarkdownMode {
     return this.markdownModeOverride ?? this.viewerMarkdown?.() ?? "assistant";
   }
 
-  /** Wrap `text` literally — the pre-Markdown path, and the fallback from it. */
   private rawLines(text: string, width: number, dim: boolean): string[] {
     const lines = wrapTextWithAnsi(text, width);
     return dim ? lines.map(l => this.theme.fg("dim", l)) : lines;
   }
 
-  /** Render `text` as Markdown, reusing this message's component instance. */
   private markdownLines(msg: AgentSession["messages"][number], text: string, width: number, dim: boolean): string[] {
     let entry = this.markdownCache.get(msg);
     if (!entry) {
@@ -435,10 +319,6 @@ export class ConversationViewer implements Component {
           0,
           0,
           this.markdownTheme,
-          // Keeps result prose visually receded, the way the raw path's
-          // per-line `fg("dim", …)` did. Fenced code is the exception and is
-          // left alone deliberately: pi's theme highlights it with its own
-          // colors, which this would otherwise flatten.
           dim ? { color: (t: string) => this.theme.fg("dim", t) } : undefined,
           MARKDOWN_OPTIONS,
         ),
@@ -446,9 +326,6 @@ export class ConversationViewer implements Component {
       };
       this.markdownCache.set(msg, entry);
     } else if (entry.text !== text) {
-      // Streaming: the message object is stable, its text grows. A failed
-      // prefix remains unsafe after append-only deltas, so retry only when the
-      // content was replaced or truncated.
       const shouldRetry = !text.startsWith(entry.text);
       entry.md.setText(text);
       entry.text = text;
@@ -459,23 +336,15 @@ export class ConversationViewer implements Component {
     try {
       return entry.md.render(width);
     } catch {
-      // The parser is recursive and this is arbitrary tool output: ~54 nested
-      // blockquotes overflow the stack, and no amount of fuzzing proves that is
-      // the only such input. `render()` is on the TUI's critical path, so a
-      // throw here takes the overlay down for content the literal path shows
-      // fine — degrade to that instead, and remember, since the throw would
-      // otherwise repeat on every render and every scroll key.
       entry.failed = true;
       return this.rawLines(text, width, dim);
     }
   }
 
-  /** Steerable only when a steer handler exists and the agent is still active. */
   private canSteer(): boolean {
     return !!this.onSteer && (this.record.status === "running" || this.record.status === "queued");
   }
 
-  /** Open the inline steering composer and route subsequent input to it. */
   private openComposer(): void {
     const input = new Input();
     input.focused = true;
@@ -503,24 +372,17 @@ export class ConversationViewer implements Component {
     }
   }
 
-  // ---- Private ----
 
   private viewportHeight(): number {
-    // Cap mirrors the overlay's maxHeight — otherwise the viewer would render
-    // more lines than the overlay shows and clip the footer.
     const maxRows = Math.floor((this.tui.terminal.rows * VIEWPORT_HEIGHT_PCT) / 100);
     return Math.max(MIN_VIEWPORT, maxRows - this.chromeLines());
   }
 
   private chromeLines(): number {
-    // The composer adds one row above the footer hint while it's open.
     return CHROME_LINES_BASE + (this.invocationLine() ? 1 : 0) + (this.composer ? 1 : 0);
   }
 
   private invocationLine(): string | undefined {
-    // Canonical id here, short label everywhere else: this overlay is opened to
-    // inspect one agent and has the width for it, and two providers can serve
-    // models whose short names read alike.
     const { modelName, modelId, tags } = buildInvocationTags(this.record.invocation);
     const model = modelId ?? modelName;
     const parts = model ? [model, ...tags] : tags;
@@ -587,8 +449,6 @@ export class ConversationViewer implements Component {
         if (needsSeparator) lines.push(th.fg("dim", "───"));
         lines.push(truncateToWidth(th.fg("muted", `  $ ${bash.command}`), width));
         if (bash.output?.trim()) {
-          // Same cap as a tool result, never Markdown: command output is the one
-          // thing here that is definitionally not authored as Markdown.
           const { text, elided } = capResult(bash.output.trim());
           lines.push(...this.rawLines(text, width, true));
           if (elided) lines.push(truncateToWidth(th.fg("dim", truncationNote(elided)), width));
@@ -599,7 +459,6 @@ export class ConversationViewer implements Component {
       needsSeparator = true;
     }
 
-    // Streaming indicator for running agents
     if (this.record.status === "running" && this.activity) {
       const act = describeActivity(this.activity.activeTools, this.activity.responseText);
       lines.push("");

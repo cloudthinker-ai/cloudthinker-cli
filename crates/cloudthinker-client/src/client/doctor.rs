@@ -400,7 +400,11 @@ async fn collect(
         Ok(identity) => identity,
         Err(error) => {
             let mut row = error_check("identity", &error);
-            if row.cause == Some(Cause::Auth) && !matches!(error, CtError::Api { status: 403, .. })
+            if row.cause == Some(Cause::Auth)
+                && !matches!(
+                    error,
+                    CtError::Api { status: 403, .. } | CtError::WorkspaceAccess(_)
+                )
             {
                 let login = login_command(&origin);
                 row.fix = Some(Fix::Guide {
@@ -748,6 +752,7 @@ fn classify_error(error: &CtError) -> Cause {
         CtError::Usage(_) | CtError::Api { status: 422, .. } => Cause::Usage,
         CtError::Auth(_)
         | CtError::ObsoleteCredentials { .. }
+        | CtError::WorkspaceAccess(_)
         | CtError::Api {
             status: 401 | 403, ..
         } => Cause::Auth,
@@ -758,9 +763,13 @@ fn classify_error(error: &CtError) -> Cause {
 
 fn error_check(id: &'static str, error: &CtError) -> ServerCheck {
     let (summary, action) = match error {
+        CtError::WorkspaceAccess(_) => (
+            "This account has no access to the selected workspace.",
+            "Ask a workspace admin to add you, or pick another with --workspace.",
+        ),
         CtError::Api { status: 403, .. } => (
-            "The account lacks permission for this check; this does not establish expired credentials.",
-            "Ask a workspace admin for access, or inspect the selected workspace.",
+            "The server refused this check; this does not establish expired credentials.",
+            "If your role is too low, ask a workspace admin to change it.",
         ),
         CtError::Auth(_) | CtError::Api { status: 401, .. } => (
             "The selected credential was not accepted for this check.",
@@ -782,13 +791,23 @@ fn error_check(id: &'static str, error: &CtError) -> ServerCheck {
             "An API request failed or timed out; no response details are exposed.",
             "Check the CloudThinker origin, network, and trusted certificates; then run doctor again.",
         ),
-        CtError::Protocol(_) => (
+        CtError::Protocol(_) | CtError::Redirect(_) => (
             "The API returned an unreadable response.",
             "Check that the URL points to CloudThinker and that the CLI and server support this check.",
         ),
         CtError::Api { status: 402, .. } => (
             "Your organization is out of credits.",
             "Add credits or turn on Pay-As-You-Go in Billing, then run doctor again.",
+        ),
+        CtError::Api { status: 429, .. } => (
+            "CloudThinker is rate-limiting this account.",
+            "Wait a minute, then run doctor again.",
+        ),
+        CtError::Api {
+            status: 500..=599, ..
+        } => (
+            "CloudThinker had a server error; your login and workspace are not the cause.",
+            "Wait a minute, then run doctor again.",
         ),
         CtError::Api { .. } => (
             "The API did not allow this check to complete.",
@@ -798,6 +817,13 @@ fn error_check(id: &'static str, error: &CtError) -> ServerCheck {
             "This check could not complete.",
             "Check the selected workspace and deployment, then run doctor again.",
         ),
+    };
+    let summary = match error {
+        CtError::Api {
+            status: 403,
+            detail: Some(reason),
+        } => format!("{summary} Server's reason: {reason}"),
+        _ => summary.to_owned(),
     };
     let row = check(id, Status::Fail, summary)
         .fix(step(action))

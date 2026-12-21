@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Point cargo at zig for the gnu targets so the release links against glibc 2.17
-# (RHEL/CentOS 7 era) instead of the runner's glibc. Run before `dist build`;
-# writes the toolchain variables to $GITHUB_ENV.
 set -euo pipefail
 
 GLIBC="${GLIBC:-2.17}"

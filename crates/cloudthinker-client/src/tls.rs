@@ -104,9 +104,6 @@ pub fn install_crypto_provider() {
 
 pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
     install_crypto_provider();
-    // A firewall that drops SYNs must fail in seconds, not after the request
-    // timeout. Proxies come from HTTPS_PROXY / HTTP_PROXY / NO_PROXY (reqwest's
-    // default); happy-eyeballs stays on in the default connector.
     let builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
     if let Some(tls) = preconfigured_tls() {
         builder.tls_backend_preconfigured(tls)

@@ -20,8 +20,10 @@ const ROTATE_PATH: &str = "/api/v1/executor-workers/credential/rotate";
 const STATUS_PATH: &str = "/api/v1/executor-workers/credential";
 const MAX_REPLY_BYTES: usize = 64 * 1024;
 const UNAUTHORIZED_CODE: &str = "EXECUTOR_WORKER_UNAUTHORIZED";
-const UNAUTHORIZED_FALLBACK: &str = "This Worker's credential expired or was revoked. Enroll it again with the command from the Workers page.";
+const UNAUTHORIZED_FALLBACK: &str = "This Worker's credential expired or was revoked. Enroll it again with the command from Settings > Sandboxes.";
 const LEASE_REFUSED: &str = "EXECUTOR_WORKER_UNAUTHORIZED: this run's lease is no longer valid";
+const REGISTRATION_INVALID_CODE: &str = "EXECUTOR_REGISTRATION_INVALID";
+const REGISTRATION_INVALID_LINE: &str = "This registration reference is wrong, expired or was already used. Get a new command in Settings > Sandboxes, or ask a workspace admin for one, then run `cloudthinker worker start --register <reference> --workdir <folder>`.";
 const OUTDATED_CODE: &str = "EXECUTOR_WORKER_OUTDATED";
 const OUTPOSTS_DISABLED_CODE: &str = "EXECUTOR_OUTPOSTS_DISABLED";
 const OUTPOSTS_DISABLED_FALLBACK: &str = "Workers are turned off.";
@@ -775,7 +777,17 @@ async fn rejected(status: u16, body: Option<&str>, wait: Option<Duration>) -> Ct
     if status == 401
         && let Some(message) = body.and_then(unauthorized)
     {
-        return CtError::Auth(message);
+        return if body.is_some_and(is_address_refusal) {
+            CtError::WorkerAddress(message)
+        } else {
+            CtError::Auth(message)
+        };
+    }
+    if let Some(line) = body.and_then(registration_invalid) {
+        return CtError::Api {
+            status,
+            detail: Some(line),
+        };
     }
     if status == 403
         && let Some(message) = body.and_then(quota_exceeded)
@@ -906,6 +918,27 @@ fn unauthorized(body: &str) -> Option<String> {
     })
 }
 
+fn is_address_refusal(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|value| {
+        value.pointer("/error/context/reason") == Some(&serde_json::json!("ip_not_allowed"))
+    })
+}
+
+fn registration_invalid(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let code = value.pointer("/error/code")?.as_str()?;
+    (code == REGISTRATION_INVALID_CODE).then(|| {
+        match value
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+        {
+            Some(id) => format!("{REGISTRATION_INVALID_LINE} (request {id})"),
+            None => REGISTRATION_INVALID_LINE.into(),
+        }
+    })
+}
+
 fn rejection(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     let code = value
@@ -1029,11 +1062,20 @@ mod tests {
             let error = register_error(status, "{}").await;
             assert!(matches!(error, CtError::Auth(_)), "got {error:?}");
         }
+        let error = register_error(
+            401,
+            r#"{"error":{"code":"EXECUTOR_WORKER_UNAUTHORIZED"},"request_id":"req-3"}"#,
+        )
+        .await;
+        assert!(
+            matches!(&error, CtError::Auth(text) if text.ends_with("from Settings > Sandboxes.")),
+            "got {error:?}"
+        );
     }
 
     #[tokio::test]
     async fn an_unauthorized_worker_gets_the_server_message_once() {
-        let message = "This Worker's credential expired or was revoked. Enroll it again with the command from the Workers page.";
+        let message = "This Worker's credential expired or was revoked. Enroll it again with the command from Settings > Sandboxes.";
         let error = register_error(
             401,
             &format!(

@@ -56,6 +56,6 @@ There is no automatic retry of a failed apply. A dropped response can leave the 
 Export and preview again before deciding whether another apply is needed.
 
 Exit 0 means a valid preview or a confirmed apply. Exit 2 means local input or document validation failed.
-Exit 3 means login or permission is missing. Exit 1 covers output, transport, conflict, or protocol failure.
+Exit 3 means login or workspace access is missing. Exit 7 means a permission is missing. Exit 1 covers output, transport, conflict, or protocol failure.
 An output error after apply does not undo the server's change.
 For a conflict, preview current state again. For a forbidden response, ask a workspace admin for access.

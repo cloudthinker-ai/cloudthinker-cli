@@ -1,5 +1,3 @@
-//! `cloudthinker login` — browser PKCE login over a loopback callback.
-
 use std::future::Future;
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
@@ -16,7 +14,6 @@ use crate::engine::login_menu::{self, Method};
 use crate::engine::login_mode::{self, LoginEnvironment, LoginFlow};
 use crate::engine::output;
 
-/// Consent code TTL — mirrors the server's one-time-code lifetime.
 const LOGIN_WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Default)]
@@ -180,8 +177,6 @@ async fn log_in(base_url: &str, options: LoginOptions) -> ExitCode {
         Err(err) => return report_login(&err, base_url),
     };
 
-    // Always print the URL so a headless environment (or a failed browser open)
-    // still has a path forward.
     let offer_copy = copy_offered();
     output::progress(&format!(
         "Open this URL to authorize CloudThinker:\n  {url}{}",
@@ -210,7 +205,6 @@ async fn log_in(base_url: &str, options: LoginOptions) -> ExitCode {
     finish_login(store.as_ref(), &token)
 }
 
-/// Login failures print one plain line; the exit code stays `exit::code_for`.
 fn report_login(err: &CtError, base_url: &str) -> ExitCode {
     let login = cloudthinker_client::login_command(base_url);
     match err {
@@ -521,11 +515,6 @@ fn remembered_line(saved: Option<&str>) -> String {
     }
 }
 
-/// Persist the freshly exchanged token and report the outcome.
-///
-/// Extracted from `run` so the save -> report ORDERING invariant (a failing
-/// `store.save` must never report a successful login) is unit-testable
-/// without a browser/loopback/network round-trip.
 fn finish_login(store: &dyn TokenStore, token: &StoredToken) -> ExitCode {
     if let Err(err) = store.save(token) {
         return report_login(&err, "cloudthinker login");
@@ -557,9 +546,6 @@ mod tests {
 
     use super::*;
 
-    /// Records every save call so tests can assert the save actually happened
-    /// (not just the exit code). `save_fails` simulates an unwritable
-    /// credentials file (e.g. disk full, no writable config dir).
     #[derive(Default)]
     struct FakeStore {
         saved: Mutex<Vec<StoredToken>>,
@@ -616,9 +602,6 @@ mod tests {
         assert_eq!(store.saved.lock().expect("mock lock").len(), 1);
     }
 
-    // I7: the highest-value ordering invariant — a failing `store.save` must
-    // NEVER report login success. A step-ordering bug (reporting success
-    // before `save` returns `Ok`) would pass every other existing test.
     #[test]
     fn finish_login_never_reports_success_when_store_save_fails() {
         let code = finish_login(&FakeStore::failing(), &a_token());

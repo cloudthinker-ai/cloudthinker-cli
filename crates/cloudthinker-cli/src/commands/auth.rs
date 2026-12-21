@@ -1,5 +1,3 @@
-//! `cloudthinker auth token|status|switch` output.
-
 use cloudthinker_client::{CtError, WorkspaceSelector, login_command, persistent_store};
 
 use crate::commands::{build_client, env_token_is_set};

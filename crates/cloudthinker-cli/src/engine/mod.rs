@@ -1,5 +1,3 @@
-//! Engine: exit-code mapping, login guidance, output rendering, and the generic watch loop.
-
 pub mod confirm;
 pub mod crash;
 pub mod exit;
@@ -9,6 +7,7 @@ pub mod login_menu;
 pub mod login_mode;
 pub mod output;
 pub mod piped_input;
+pub mod platform;
 pub mod private_fs;
 #[cfg(unix)]
 pub mod remote;

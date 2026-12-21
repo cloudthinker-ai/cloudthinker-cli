@@ -1,10 +1,3 @@
-//! PKCE challenge generation + the loopback consent callback server.
-//!
-//! Login flow: generate a verifier/challenge/state, bind a loopback server on an
-//! ephemeral port, send the browser to the consent page, and wait for the
-//! consent page to redirect back to `http://127.0.0.1:<port>/callback` with the
-//! one-time `code`. The verifier is then exchanged for a token.
-
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -29,13 +22,9 @@ fn b64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// A PKCE challenge triple bound to one login attempt.
 pub struct PkceChallenge {
-    /// Kept secret on the client; proves possession at token exchange.
     pub verifier: String,
-    /// `base64url(sha256(verifier))` — travels to the consent page.
     pub challenge: String,
-    /// CSRF guard echoed back on the callback.
     pub state: String,
 }
 
@@ -57,7 +46,6 @@ impl PkceChallenge {
     }
 }
 
-/// Build the consent-page URL `{base}/auth/cli?challenge=&port=&state=`.
 pub fn consent_url(base_url: &str, challenge: &str, port: u16, state: &str) -> CtResult<String> {
     consent_url_with_scopes(base_url, challenge, port, state, &[])
 }
@@ -91,7 +79,6 @@ pub fn consent_url_with_scopes(
     Ok(url.to_string())
 }
 
-/// One-shot loopback server that receives the consent callback.
 pub struct Loopback {
     listener: std::net::TcpListener,
     addr: SocketAddr,
@@ -99,9 +86,6 @@ pub struct Loopback {
 }
 
 impl Loopback {
-    /// Bind `127.0.0.1:0`. Asserts the OS handed back an unprivileged port —
-    /// the consent page refuses to redirect to ports below 1024, so a privileged
-    /// port would be a dead end (invariant: bind loopback, unprivileged port).
     pub fn bind(state: String) -> CtResult<Self> {
         let listener = std::net::TcpListener::bind((IpAddr::from(LOOPBACK_HOST), 0))
             .map_err(|e| CtError::Login(format!("loopback bind: {e}")))?;
@@ -125,16 +109,10 @@ impl Loopback {
         self.addr.port()
     }
 
-    /// The bound IP — always loopback (asserted by CA-CLI-17).
     pub fn local_ip(&self) -> IpAddr {
         self.addr.ip()
     }
 
-    /// Serve `/callback` until one carries our `state`, returning the one-time code.
-    ///
-    /// A callback whose `state` does not match the one we generated gets a 400
-    /// and is ignored, so a forged request can neither inject a code nor end the
-    /// login; the wait ends on the real callback or the timeout.
     pub async fn wait_for_code(self, timeout: Duration) -> CtResult<String> {
         let (tx, rx) = oneshot::channel::<CallbackOutcome>();
         let shared = Arc::new(Shared {
@@ -188,11 +166,6 @@ struct Shared {
     tx: Mutex<Option<oneshot::Sender<CallbackOutcome>>>,
 }
 
-/// Branded loopback page shown in the browser once consent returns. Self-
-/// contained (inline CSS, no network) so it renders even offline; `{title}`,
-/// `{body}` and the outcome flag are the only per-outcome parts. `is_error`
-/// drives both the glyph and the accent, so presentation follows the semantic
-/// outcome rather than the reverse.
 fn close_page(title: &str, body: &str, is_error: bool) -> String {
     let accent = if is_error { "#dc2626" } else { "#0d9488" };
     let glyph = if is_error { "&times;" } else { "&check;" };
@@ -248,8 +221,6 @@ async fn callback(
     [(axum::http::HeaderName, &'static str); 1],
     Html<String>,
 ) {
-    // `Connection: close` avoids a parked keep-alive socket hanging the NEXT
-    // login (codex tiny_http gotcha, server.rs:509).
     let close = [(axum::http::header::CONNECTION, "close")];
     let Some(outcome) = classify(&shared.expected_state, &params) else {
         return (StatusCode::BAD_REQUEST, close, Html(mismatch_html()));
@@ -296,8 +267,6 @@ mod tests {
     use super::*;
 
     async fn hit_callback(port: u16, query: &str) {
-        // The listener is already bound, so the connection queues even before
-        // axum accepts. A tiny delay lets the spawned server start serving.
         tokio::time::sleep(Duration::from_millis(50)).await;
         let _ = reqwest::get(format!("http://127.0.0.1:{port}/callback?{query}")).await;
     }
@@ -316,11 +285,10 @@ mod tests {
         let denied = close_html(&CallbackOutcome::Denied);
         let mismatch = mismatch_html();
         assert!(ok.contains("You&rsquo;re all set"));
-        assert!(ok.contains("#0d9488")); // success accent, not the error red
+        assert!(ok.contains("#0d9488"));
         assert!(denied.contains("Sign-in denied"));
         assert!(denied.contains("#dc2626"));
         assert!(mismatch.contains("couldn&rsquo;t complete"));
-        // Every page is a complete, self-contained document (renders offline).
         for html in [&ok, &denied, &mismatch] {
             assert!(html.starts_with("<!doctype html>"));
             assert!(html.contains("</html>"));
@@ -336,8 +304,6 @@ mod tests {
         assert!(url.contains("state=st8"));
     }
 
-    // CA-CLI-17: the loopback server binds 127.0.0.1 on an unprivileged port,
-    // never a routable interface.
     #[test]
     fn ca_cli_17_loopback_binds_loopback_only() {
         let loopback = Loopback::bind("state".into()).unwrap();
@@ -357,7 +323,6 @@ mod tests {
         assert_eq!(result.unwrap(), "abc123");
     }
 
-    // CA-CLI-2: a denied consent redirects with error=access_denied.
     #[tokio::test]
     async fn ca_cli_2_access_denied_maps_to_login_denied() {
         let loopback = Loopback::bind("state-deny".into()).unwrap();
@@ -372,9 +337,6 @@ mod tests {
         );
     }
 
-    // CA-CLI-3: a callback whose state does not match gets a 400 and yields no
-    // code, and it does not end the login: a forged code or a stateless denial
-    // is ignored until the real callback arrives.
     #[tokio::test]
     async fn ca_cli_3_state_mismatch_is_ignored_until_the_real_callback() {
         let loopback = Loopback::bind("state-real".into()).unwrap();
@@ -415,7 +377,6 @@ mod tests {
         }
     }
 
-    // CA-CLI-5: no callback within the wait window times out.
     #[tokio::test]
     async fn ca_cli_5_login_wait_times_out() {
         let loopback = Loopback::bind("state-timeout".into()).unwrap();

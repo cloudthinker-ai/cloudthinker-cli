@@ -43,7 +43,10 @@ pub async fn run_import(
             if options.mode == PolicyImportMode::Apply
                 && matches!(
                     &error,
-                    CtError::Transport(_) | CtError::Protocol(_) | CtError::Timeout(_)
+                    CtError::Transport(_)
+                        | CtError::Redirect(_)
+                        | CtError::Protocol(_)
+                        | CtError::Timeout(_)
                 )
             {
                 output::progress(
@@ -105,6 +108,6 @@ fn read_policy(path: &Path) -> Result<String, CtError> {
     if bytes.len() > POLICY_DOCUMENT_MAX_BYTES {
         return Err(oversized());
     }
-    String::from_utf8(bytes)
-        .map_err(|_| CtError::Usage(format!("Policy input must be UTF-8: {path_label}")))
+    cloudthinker_client::text_file::decode_text(bytes)
+        .map_err(|error| CtError::Usage(format!("Could not read {path_label}: {error}")))
 }

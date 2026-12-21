@@ -74,7 +74,7 @@ impl WorkdirIdentity {
         let process_lock = create_lock(&dir, "worker.lock")?;
         process_lock
             .try_lock_exclusive()
-            .map_err(|_| CtError::Usage("a worker already serves this outpost directory".into()))?;
+            .map_err(|_| CtError::Usage(already_served(&path, "")))?;
         let output_baseline = std::sync::Arc::new(super::files::output_baseline(&root));
         Ok(Self {
             installation_id,
@@ -216,6 +216,13 @@ fn identity_key(path: &Path) -> String {
     )
 }
 
+fn already_served(served: &Path, source: &str) -> String {
+    format!(
+        "a worker already serves {}{source}. Press Ctrl-C in its terminal, or stop its service with `cloudthinker worker service stop --outpost <name> --workdir <folder>`, then start again.",
+        served.display()
+    )
+}
+
 fn served_directory_lock(
     state_root: &Path,
     served: &Path,
@@ -232,15 +239,12 @@ fn served_directory_lock(
         let mut holder = String::new();
         let _ = lock.read_to_string(&mut holder);
         let holder = holder.trim();
-        let message = if holder.is_empty() {
-            format!("a worker already serves {}", served.display())
+        let source = if holder.is_empty() {
+            String::new()
         } else {
-            format!(
-                "a worker already serves {} from state {holder}",
-                served.display()
-            )
+            format!(" from state {holder}")
         };
-        return Err(CtError::Usage(message));
+        return Err(CtError::Usage(already_served(served, &source)));
     }
     lock.set_len(0)
         .and_then(|()| lock.write_all(state.as_os_str().as_encoded_bytes()))

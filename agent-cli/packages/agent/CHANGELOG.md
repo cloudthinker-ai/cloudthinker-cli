@@ -1,3 +1,9 @@
+## [0.13.15]
+
+- Run natively on Windows: ship the `.exe` bundle with its native terminal helper, use PowerShell for shell commands when Git Bash is missing, and skip the Unix-only remote attach signals (APT-6105).
+- Internal cleanup: shared error, settings and skill helpers; no behaviour change.
+- On Windows, the agent signs in with your saved login when Git for Windows is installed, uses PowerShell when only the WSL `bash.exe` launcher is present, reads and edits UTF-16 files, such as logs written by Windows PowerShell 5.1, in their own encoding, and finds files by folder pattern, such as `src/**/*.cs`, with `fd` 10.5.1 and newer (APT-6105).
+
 ## [0.13.10]
 
 - `cloudthinker agent` no longer prints a warning about the tool search extension on every run.

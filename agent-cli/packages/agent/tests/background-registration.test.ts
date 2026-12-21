@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { completionRows, registerBackgroundCommands } from "../src/background/index.ts";
+import { completionRows, isWslLauncher, registerBackgroundCommands } from "../src/background/index.ts";
 import { queuedLines } from "../src/queue-ui.ts";
 import { tasksPane } from "../src/tasks-pane.ts";
 import { BackgroundCommandManager } from "../src/background/manager.ts";
@@ -315,4 +315,12 @@ test("a recorded background completion message resumes as one row per command", 
 	const lines = render({ content }, {}, plainTheme)!.render(80);
 	assert.deepEqual(lines, ["", " make build · finished in 2s", " sleep 30 · stopped by the user after 5s"]);
 	assert.equal(render({ content: [{ type: "text", text: "unrelated" }] }, {}, plainTheme), undefined);
+});
+
+test("the WSL launcher is not Git Bash, so a Windows host without Git for Windows uses PowerShell", () => {
+	assert.equal(isWslLauncher("C:\\Windows\\System32\\bash.exe"), true);
+	assert.equal(isWslLauncher("c:/windows/sysnative/bash.exe"), true);
+	assert.equal(isWslLauncher("C:\\Users\\dev\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe"), true);
+	assert.equal(isWslLauncher("C:\\Program Files\\Git\\bin\\bash.exe"), false);
+	assert.equal(isWslLauncher("C:\\msys64\\usr\\bin\\bash.exe"), false);
 });

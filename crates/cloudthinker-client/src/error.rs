@@ -1,94 +1,66 @@
-//! Typed errors for every wire + auth operation.
-//!
-//! The binary crate maps these onto stable exit codes (`engine/exit.rs`); keep
-//! the variants coarse enough that the mapping stays a small table.
-
 use std::time::Duration;
 
 use cloudthinker_api::Error as ApiError;
 
 use crate::net_error::{self, NetFailure};
 
-/// Result alias used throughout the client crate.
 pub type CtResult<T> = Result<T, CtError>;
 
-/// Everything that can go wrong talking to the CloudThinker API.
 #[derive(Debug, thiserror::Error)]
 pub enum CtError {
-    /// Authentication is missing, expired, or refresh failed — the user must
-    /// run `cloudthinker login`.
     #[error("not authenticated: {0}")]
     Auth(String),
 
-    /// Persisted credentials predate workspace-keyed storage or cannot be
-    /// read. They are never migrated or used; a new login replaces them.
     #[error(
         "stored credentials are unreadable or use an obsolete format; run `{}`",
         crate::login_command(.origin)
     )]
     ObsoleteCredentials { origin: String },
 
-    /// A structured API error carrying the HTTP status and safe backend
-    /// message. The exit-code mapping keys off `status`.
     #[error("{}", api_line(*status, detail.as_deref()))]
     Api { status: u16, detail: Option<String> },
 
-    /// A network / transport failure (DNS, firewall, proxy, TLS, timeout),
-    /// already worded as one line saying what happened and what to do. The
-    /// watch loop tolerates a bounded run of these before giving up.
+    #[error("{0}")]
+    WorkspaceAccess(String),
+
+    #[error("{0}")]
+    WorkerAddress(String),
+
     #[error("{0}")]
     Transport(String),
 
-    /// The user gave an argument the client rejected before any request
-    /// (e.g. an empty prompt) — maps to the usage exit code.
     #[error("{0}")]
     Usage(String),
 
-    /// A client-imposed deadline (login wait or `chat --timeout`) elapsed.
     #[error("timed out: {0}")]
     Timeout(String),
 
-    /// The user denied the consent screen during login.
     #[error("login was denied in the browser")]
     LoginDenied,
 
-    /// A local token-store failure (credentials file unusable).
     #[error("token store error: {0}")]
     Store(String),
 
-    /// Login PKCE / loopback plumbing failure.
     #[error("login failed: {0}")]
     Login(String),
 
-    /// Local credentials were cleared, but one or more server sessions could
-    /// not be revoked.
     #[error("logout incomplete: {0}")]
     Logout(String),
 
-    /// The released `cloudthinker-agent` bundle could not be resolved,
-    /// downloaded, verified, or installed. Distinct from `Transport` so a bad
-    /// digest or a tampered archive never reads as a flaky network.
     #[error("agent install failed: {0}")]
     AgentInstall(String),
 
-    /// A pinned probe tool could not be downloaded, verified, or unpacked.
-    /// Kept distinct from `AgentInstall` because the source is a third-party
-    /// release host, not the CloudThinker release channel, so the message must
-    /// name the tool, not the agent.
     #[error("tool install failed: {0}")]
     ToolInstall(String),
 
-    /// A response body that failed to parse into either the documented success
-    /// or error shape — the server sent something we don't understand rather
-    /// than the user giving bad input. Kept distinct from `Api` so scripts
-    /// don't treat "server sent garbage" as "bad user input".
+    #[error("{0}")]
+    Redirect(String),
+
     #[error("malformed response: {0}")]
     Protocol(String),
 }
 
 impl CtError {
-    /// True when the watch loop should count this toward its transient-error
-    /// budget and keep polling, rather than aborting immediately.
     pub fn is_transport(&self) -> bool {
         matches!(self, CtError::Transport(_))
     }
@@ -102,7 +74,6 @@ impl CtError {
     }
 }
 
-/// Statuses whose `detail` is already the full user line.
 fn api_line(status: u16, detail: Option<&str>) -> String {
     match (status, detail) {
         (402 | 403 | 407 | 429 | 500..=599, Some(line)) => line.to_owned(),
@@ -128,14 +99,16 @@ fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// Fold a non-success response into the user line for its status, ending with
-/// the server's request id when it sent one so a report can name the request.
 fn status_error(
     status: u16,
     headers: &reqwest::header::HeaderMap,
     body: Option<&serde_json::Value>,
 ) -> CtError {
-    let error = match status_line(status, headers, body.and_then(error_message)) {
+    let message = body.and_then(|value| {
+        let message = error_message(value)?;
+        Some(with_next_step(status, value, message))
+    });
+    let error = match status_line(status, headers, message) {
         CtError::Api { status, detail } => CtError::Api {
             status,
             detail: with_error_code(detail, body.and_then(error_code)),
@@ -157,6 +130,58 @@ fn status_error(
         },
         other => other,
     }
+}
+
+fn with_next_step(status: u16, body: &serde_json::Value, message: String) -> String {
+    if error_code(body) == Some("EXECUTOR_ASSIGNMENTS_ACTIVE") {
+        return match attached_work(body) {
+            Some(work) => format!("{message} {work}"),
+            None => message,
+        };
+    }
+    let is_final = body
+        .pointer("/error/retryable")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false);
+    if status < 500 || is_final || message.to_lowercase().contains("try again") {
+        return message;
+    }
+    let stop = if message.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{message}{stop} Try again in a minute.")
+}
+
+fn attached_work(body: &serde_json::Value) -> Option<String> {
+    const SHOWN: usize = 5;
+    let status = body.pointer("/error/context/removal_status")?;
+    let total = status.get("blocker_count")?.as_u64()?;
+    let named: Vec<String> = status
+        .get("blockers")?
+        .as_array()?
+        .iter()
+        .filter_map(|blocker| {
+            let title = blocker.get("title")?.as_str()?;
+            let state = blocker.get("state").and_then(serde_json::Value::as_str);
+            Some(match state {
+                Some(state) => format!("\"{title}\" ({state})"),
+                None => format!("\"{title}\""),
+            })
+        })
+        .take(SHOWN)
+        .collect();
+    let rest = total.saturating_sub(named.len() as u64);
+    let list = match (named.is_empty(), rest) {
+        (true, 0) => return None,
+        (true, rest) => format!("{rest} you cannot see"),
+        (false, 0) => named.join(", "),
+        (false, rest) => format!("{}, and {rest} more", named.join(", ")),
+    };
+    Some(format!(
+        "Still attached: {list}. Stop your own runs in their conversations, and ask a workspace admin to stop the others."
+    ))
 }
 
 fn status_line(
@@ -191,6 +216,10 @@ fn status_line(
                 headers,
             ))),
         },
+        403 => CtError::Api {
+            status,
+            detail: Some(detail.unwrap_or_else(|| FORBIDDEN_FALLBACK.into())),
+        },
         501..=599 if detail.is_some() => CtError::Api { status, detail },
         500..=599 => CtError::Api {
             status,
@@ -200,7 +229,6 @@ fn status_line(
     }
 }
 
-/// Seconds a 429 asks us to wait, only when short enough to wait out here.
 pub(crate) fn short_rate_limit_wait(error: &ApiError<()>) -> Option<Duration> {
     let headers = match error {
         ApiError::UnexpectedResponse(response) if response.status().as_u16() == 429 => {
@@ -231,18 +259,9 @@ pub fn is_retryable_status(status: u16) -> bool {
     matches!(status, 408 | 429 | 500..=599)
 }
 
-/// Parse safe human text from a current or legacy API error body.
-///
-/// Current responses use `error.message`. Legacy `detail` may be a string or a
-/// validation array; validation messages are flattened to one line.
 pub(crate) fn parse_error_message(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     error_message(&value)
-}
-
-pub(crate) fn parse_coded_error_message(body: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    with_error_code(error_message(&value), error_code(&value))
 }
 
 fn error_code(value: &serde_json::Value) -> Option<&str> {
@@ -256,6 +275,33 @@ fn error_code(value: &serde_json::Value) -> Option<&str> {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
         })
+}
+
+const WORKSPACE_ACCESS_CODES: [&str; 1] = ["auth_refresh_workspace_access_denied"];
+
+const WORKSPACE_ACCESS_REASONS: [&str; 2] =
+    ["Unauthorized workspace access", "No access to workspace"];
+
+pub(crate) const FORBIDDEN_FALLBACK: &str = "The server refused this request (403).";
+
+pub(crate) fn is_workspace_access_refusal(detail: &str) -> bool {
+    match detail
+        .split_once("[code: ")
+        .and_then(|(_, rest)| rest.split_once(']'))
+    {
+        Some((code, _)) if code != "forbidden" => WORKSPACE_ACCESS_CODES.contains(&code),
+        _ => WORKSPACE_ACCESS_REASONS
+            .iter()
+            .any(|reason| detail.starts_with(reason)),
+    }
+}
+
+pub(crate) fn reference_suffix(detail: &str) -> &str {
+    [" [code: ", " (request id:"]
+        .iter()
+        .filter_map(|marker| detail.find(marker))
+        .min()
+        .map_or("", |start| &detail[start..])
 }
 
 fn with_error_code(message: Option<String>, code: Option<&str>) -> Option<String> {
@@ -294,12 +340,24 @@ fn error_message(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// Convert a generated-client error into a `CtError`.
-///
-/// Generic HTTP failures stay `UnexpectedResponse` so their status remains
-/// available while old servers may still return detail-only bodies. Reading
-/// that response body makes this conversion async. `origin` names the server
-/// when the error itself carries no URL.
+fn refusal(status: u16, headers: &reqwest::header::HeaderMap, body: &[u8], host: &str) -> CtError {
+    let is_page = net_error::is_web_page(headers) || net_error::body_is_web_page(body);
+    if status != 407 && status < 500 && is_page {
+        return CtError::Transport(NetFailure::web_page(host).to_string());
+    }
+    let envelope = serde_json::from_slice(body).ok();
+    status_error(status, headers, envelope.as_ref())
+}
+
+pub(crate) fn reply_error(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    body: &[u8],
+    origin: &str,
+) -> CtError {
+    refusal(status, headers, body, &host_of(None, origin))
+}
+
 pub(crate) async fn to_ct_error_at<E>(err: ApiError<E>, origin: &str) -> CtError {
     match err {
         ApiError::ErrorResponse(rv) => status_error(rv.status().as_u16(), rv.headers(), None),
@@ -308,12 +366,7 @@ pub(crate) async fn to_ct_error_at<E>(err: ApiError<E>, origin: &str) -> CtError
             let host = host_of(Some(resp.url()), origin);
             let headers = resp.headers().clone();
             let body = resp.bytes().await.unwrap_or_default();
-            let is_page = net_error::is_web_page(&headers) || net_error::body_is_web_page(&body);
-            if status != 407 && status < 500 && is_page {
-                return CtError::Transport(NetFailure::web_page(&host).to_string());
-            }
-            let envelope = serde_json::from_slice(&body).ok();
-            status_error(status, &headers, envelope.as_ref())
+            refusal(status, &headers, &body, &host)
         }
         ApiError::InvalidResponsePayload(body, parse_err) => {
             if net_error::body_is_web_page(&body) {
@@ -334,7 +387,6 @@ pub(crate) async fn to_ct_error(err: ApiError<()>) -> CtError {
     to_ct_error_at(err, "").await
 }
 
-/// Word a failed request as one line saying what happened and what to do.
 pub(crate) fn transport_error(error: &reqwest::Error) -> CtError {
     CtError::Transport(NetFailure::classify(error).to_string())
 }

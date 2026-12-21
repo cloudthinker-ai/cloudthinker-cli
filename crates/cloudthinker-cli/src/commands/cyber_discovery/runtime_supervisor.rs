@@ -9,7 +9,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use uuid::Uuid;
 
 use super::Fail;
-use crate::engine::output;
+use crate::engine::{output, platform};
 
 const PROCESS_OUTPUT_LIMIT: usize = 16 * 1024;
 #[cfg(unix)]
@@ -60,7 +60,7 @@ pub(super) async fn invoke_python(
     run_guard: Option<(&CtClient, Uuid)>,
     spawn_failure: &str,
 ) -> Result<RuntimeOutput, Fail> {
-    let mut command = tokio::process::Command::new("python3");
+    let mut command = tokio::process::Command::from(platform::python_command());
     command
         .args(args)
         .env_clear()
@@ -151,7 +151,10 @@ pub(super) async fn stop_runtime_process(child: &mut tokio::process::Child) {
         }
     }
     #[cfg(not(unix))]
-    let _ = child.start_kill();
+    {
+        platform::kill_process_tree(child.id()).await;
+        let _ = child.start_kill();
+    }
     if !matches!(
         tokio::time::timeout(WAIT_AFTER_KILL, child.wait()).await,
         Ok(Ok(_))

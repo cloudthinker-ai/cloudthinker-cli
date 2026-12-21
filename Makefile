@@ -1,10 +1,3 @@
-# CloudThinker CLI — codegen + verification.
-#
-# `make gen`   regenerates the committed OpenAPI snapshot and the generated
-#              `cloudthinker-api` crate from the live backend app. Idempotent:
-#              a second run produces no diff.
-# `make check` runs the same gates CI does: fmt --check, clippy -D warnings
-#              (workspace lints active), and the full test suite.
 
 CLI_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BACKEND_DIR := $(abspath $(CLI_DIR)/../backend)
@@ -12,7 +5,6 @@ API_CRATE := $(CLI_DIR)/crates/cloudthinker-api
 SNAPSHOT := $(CLI_DIR)/openapi/cloudthinker-cli.json
 BUILD := $(CLI_DIR)/.gen
 
-# Nightly rustfmt: progenitor emits unstable fmt options that stable rustfmt panics on.
 NIGHTLY_RUSTFMT := $(shell rustup which rustfmt --toolchain nightly)
 
 .PHONY: gen check fmt clippy test clean-gen release-sync check-release changelog discovery-runtime-check
@@ -44,9 +36,6 @@ gen:
 
 check: fmt clippy discovery-runtime-check test
 
-# The generated `cloudthinker-api` crate is formatted by progenitor's nightly
-# rustfmt (which stable `cargo fmt` disagrees with), so the fmt gate covers only
-# the hand-written crates.
 fmt:
 	cd $(CLI_DIR) && cargo fmt --check -p cloudthinker-client -p cloudthinker-cli -p cloudthinker-spec
 
@@ -70,17 +59,11 @@ changelog:
 clean-gen:
 	rm -rf $(BUILD)
 
-# Publish this cli/ tree to the public GitHub repo
-# (cloudthinker-ai/cloudthinker-cli), whose workflow releases on the same repo.
-# One-directional mirror; the monorepo is the source of truth. Needs a gh
-# account with push access. See scripts/release-sync.sh.
 release-sync: discovery-runtime-check
 	bash $(CLI_DIR)/scripts/release-sync.sh
 
 discovery-runtime-check:
 	python3 $(CLI_DIR)/scripts/build_discovery_runtime.py --check
 
-# Prove the latest public release is complete and downloadable without a token.
-# TAG=vX.Y.Z checks that tag instead of latest. See scripts/check-release.sh.
 check-release:
 	bash $(CLI_DIR)/scripts/check-release.sh

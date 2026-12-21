@@ -28,7 +28,6 @@ pub fn log_path() -> Option<PathBuf> {
     config_dir().ok().map(|dir| dir.join(LOG_FILE))
 }
 
-/// Start logging to the CLI state folder; with `verbose`, also echo each line to stderr.
 pub fn init(verbose: bool) {
     if let Some(path) = log_path() {
         LOGGER
@@ -115,7 +114,6 @@ fn rotate(path: &Path) -> std::io::Result<()> {
     fs::rename(path, numbered(path, 1))
 }
 
-/// The last `max_chars` characters of the log, starting at a line boundary.
 pub fn tail(max_chars: usize) -> String {
     let Some(path) = log_path() else {
         return String::new();

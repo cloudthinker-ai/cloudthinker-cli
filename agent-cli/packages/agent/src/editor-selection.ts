@@ -2,10 +2,6 @@ import { Editor, getKeybindings, isKeyRelease, visibleWidth, type TuiMouseEvent,
 
 import { decodePrintableKey } from "../node_modules/@earendil-works/pi-tui/dist/keys.js";
 
-// Fullscreen mouse selection inside the prompt box: drag, double-click a word, or
-// triple-click the whole prompt, then Backspace or Delete removes it and typing
-// replaces it. pi leaves editor drags to the screen-level copy selection, which
-// cannot edit, so the editor captures its own text rows and still copies on release.
 
 interface Position {
 	line: number;
@@ -69,7 +65,6 @@ function snapshot(editor: EditorLike): string {
 	return editor.state.lines.join("\n");
 }
 
-/** The live selection, dropped once the text changed under it or it is empty. */
 export function activeSelection(editor: EditorLike): Selection | undefined {
 	const selection = selections.get(editor);
 	if (!selection) return undefined;
@@ -114,7 +109,6 @@ function paddingOf(editor: EditorLike, width: number): number {
 	return Math.min(editor.paddingX, Math.max(0, Math.floor((width - 1) / 2)));
 }
 
-/** The grapheme under a mouse cell; rows past the text clamp to its first or last visible row. */
 function cellAt(editor: EditorLike, event: TuiMouseEvent): Cell | undefined {
 	const rows = editor.renderedVisibleLineCount;
 	if (rows < 1) return undefined;
@@ -165,7 +159,6 @@ function dragTo(editor: EditorLike, anchor: Cell, cell: Cell): void {
 	select(editor, start, { line: anchor.line, col: anchor.end }, start);
 }
 
-/** Paint visible columns [from, to) in reverse video, re-opening it after any inner style reset. */
 export function paintColumns(line: string, from: number, to: number): string {
 	let out = "";
 	let column = 0;
@@ -219,7 +212,6 @@ function paintSelection(editor: EditorLike, rendered: string[], width: number): 
 		const to = Math.min(visual.logicalLine === end.line ? end.col : text.length, segmentEnd);
 		if (from > segmentEnd) continue;
 		const lastSegment = visualLines[index + 1]?.logicalLine !== visual.logicalLine;
-		// A selected line break shows as one painted cell after the line's text.
 		const lineBreak = lastSegment && visual.logicalLine < end.line ? 1 : 0;
 		const left = visibleWidth(text.slice(visual.startCol, from));
 		const right = (to > from ? visibleWidth(text.slice(visual.startCol, to)) : left) + lineBreak;

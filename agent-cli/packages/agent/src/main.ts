@@ -13,6 +13,7 @@ import cloudthinker from "@cloudthinker/cloud/src/index.ts";
 import { markStartup } from "@cloudthinker/cloud/src/timing.ts";
 
 import { registerBackgroundCommands } from "./background/index.ts";
+import { registerUtf16Files } from "./utf16.ts";
 import { registerMentionPicker } from "./mention-picker.ts";
 import bundledBtw from "./btw.ts";
 import { applyGuard } from "./guard.ts";
@@ -82,6 +83,7 @@ await main([...themes, ...tuiMode, ...modelScopeArgs(argv), ...argv], {
 		{ name: "identity", factory: (pi) => { registerIdentity(pi); } },
 		{ name: "cloudthinker", factory: (pi) => cloudthinker(pi, { localReview, changelogPath }) },
 		{ name: "background", factory: (pi) => { registerBackgroundCommands(pi); } },
+		{ name: "utf16-files", factory: (pi) => { registerUtf16Files(pi); } },
 		{ name: "verbosity", factory: (pi) => { registerVerbosity(pi); } },
 		{ name: "rewind", factory: (pi) => { registerRewind(pi); } },
 		{ name: "scroll-pill", factory: (pi) => { registerScrollPill(pi); } },

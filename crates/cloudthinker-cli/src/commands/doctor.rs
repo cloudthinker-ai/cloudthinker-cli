@@ -19,15 +19,15 @@ const AGENT_DIR_ENV_VAR: &str = "CLOUDTHINKER_CODING_AGENT_DIR";
 
 #[derive(Debug, Args)]
 pub struct ReportArgs {
-    /// Show the report CloudThinker support needs (your last crash and these checks), then send it after you say y.
+    #[doc = " Show the report CloudThinker support needs (your last crash and these checks), then send it after you say y."]
     #[arg(long, conflicts_with = "json")]
     report: bool,
 
-    /// Add a note for support to the report.
+    #[doc = " Add a note for support to the report."]
     #[arg(long, requires = "report", value_name = "TEXT")]
     message: Option<String>,
 
-    /// Save the report to this file instead of sending it, for a machine that cannot reach CloudThinker.
+    #[doc = " Save the report to this file instead of sending it, for a machine that cannot reach CloudThinker."]
     #[arg(long, requires = "report", value_name = "FILE")]
     out: Option<PathBuf>,
 }

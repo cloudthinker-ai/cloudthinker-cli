@@ -3,7 +3,9 @@ use std::process::Command;
 
 use cloudthinker_client::auth::worker_store::{WORKER_TOKEN_ENV, WorkerStore};
 use cloudthinker_client::doctor::{Area, Check, Fix, Report, Status};
-use cloudthinker_client::worker_api::{ProbeFailure, WorkerClient, probe_origin};
+use cloudthinker_client::worker_api::{
+    ProbeFailure, WorkerClient, outposts_disabled_message, probe_origin,
+};
 use cloudthinker_client::{CtError, UpdateCache, display_origin, origin_of, update_cache_path};
 use serde::Serialize;
 use uuid::Uuid;
@@ -325,20 +327,33 @@ async fn credential_check(base_url: &str, credential: &StoredCredential, reachab
             );
             if days < EXPIRY_WARN_DAYS {
                 row("credential", Status::Warn, detail).fix(Fix::Step(
-                    "Start the worker to renew it, or ask an admin for a new registration reference.".into()))
+                    "Start the worker to renew it, or ask a workspace admin for a new registration reference.".into()))
             } else {
                 pass("credential", detail)
             }
         }
-        Err(CtError::Auth(_)) => row(
+        Err(CtError::Auth(reason)) => row(
             "credential",
             Status::Fail,
-            "The server rejected the credential: it is expired or revoked.",
+            format!("The server rejected the credential: {reason}"),
         )
         .fix(Fix::Step(
             "Ask a workspace admin for a new registration reference, then run `cloudthinker worker start --register <reference> --workdir <folder>`.".into())),
-        Err(error) => row("credential", Status::Fail, error.to_string())
-            .fix(Fix::Step("Run the check again when the network is stable.".into())),
+        Err(CtError::WorkerAddress(reason)) => row(
+            "credential",
+            Status::Fail,
+            format!("The server refused this machine's address: {reason}"),
+        )
+        .fix(Fix::Step(
+            "Ask a workspace admin to add this machine's address to the self-hosted sandbox's IP allowlist, then run the check again.".into())),
+        Err(error) => match outposts_disabled_message(&error) {
+            Some(message) => row("credential", Status::Fail, message.to_owned())
+                .fix(Fix::Step("Run the check again after they are turned on.".into())),
+            None => row("credential", Status::Fail, error.to_string()).fix(Fix::Step(
+                "Run the check again in a minute. If it still fails, check this machine's network."
+                    .into(),
+            )),
+        },
     }
 }
 

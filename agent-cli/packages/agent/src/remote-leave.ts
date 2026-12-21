@@ -44,7 +44,7 @@ export function leaveTitle(host: string = hostname()): string {
 
 export function detachFromHost(env: RemoteEnv = process.env, kill: SignalHost = signalProcess): string | undefined {
 	const pid = Number(env.CLOUDTHINKER_REMOTE_HOST_PID);
-	if (!Number.isSafeInteger(pid) || pid <= 1) return NO_HOST_NOTICE;
+	if (process.platform === "win32" || !Number.isSafeInteger(pid) || pid <= 1) return NO_HOST_NOTICE;
 	try {
 		kill(pid, REMOTE_DETACH_SIGNAL);
 	} catch {

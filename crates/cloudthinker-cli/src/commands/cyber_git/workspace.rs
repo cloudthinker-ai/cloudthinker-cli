@@ -643,7 +643,7 @@ struct InferredLocation {
 
 fn infer_from_cwd() -> Option<InferredLocation> {
     let cwd = std::env::current_dir().ok()?;
-    let canonical = fs::canonicalize(&cwd).unwrap_or(cwd);
+    let canonical = dunce::canonicalize(&cwd).unwrap_or(cwd);
     let is_root = |dir: &Path| dir.join("repository.git").join("HEAD").is_file();
     let found = |root: &Path, worker: Option<&str>, in_main: bool| InferredLocation {
         root: root.to_path_buf(),

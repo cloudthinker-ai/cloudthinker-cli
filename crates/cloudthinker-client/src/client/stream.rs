@@ -30,7 +30,7 @@ enum WireStreamEvent {
     Text {
         content: Option<String>,
     },
-    FsS {
+    FsE {
         name: Option<String>,
     },
     Interrupt {},
@@ -82,7 +82,7 @@ pub fn parse_sse_frame(line: &str) -> Option<(Option<String>, ChatStreamEvent)> 
             }
             ChatStreamEvent::Text { content }
         }
-        WireStreamEvent::FsS { name } => ChatStreamEvent::ToolStart {
+        WireStreamEvent::FsE { name } => ChatStreamEvent::ToolStart {
             name: name.unwrap_or_else(|| "tool".into()),
         },
         WireStreamEvent::Interrupt {} => ChatStreamEvent::Interrupt,
@@ -97,6 +97,40 @@ pub fn parse_sse_frame(line: &str) -> Option<(Option<String>, ChatStreamEvent)> 
 
 pub fn parse_sse_data_line(line: &str) -> Option<ChatStreamEvent> {
     parse_sse_frame(line).map(|(_, event)| event)
+}
+
+fn deliver_sse_line(
+    line: &str,
+    pending_sse_id: &mut Option<String>,
+    seen_event_id: &mut Option<String>,
+    on_event: &mut impl FnMut(ChatStreamEvent),
+) -> Option<StreamOutcome> {
+    let (frame_id, event) = parse_sse_frame(line)?;
+    let sse_id = pending_sse_id.take();
+    let id = frame_id.or(sse_id);
+    if let Some((incoming, seen)) = id.as_deref().zip(seen_event_id.as_deref())
+        && (incoming == seen
+            || stream_position(incoming)
+                .zip(stream_position(seen))
+                .is_some_and(|(incoming, seen)| incoming <= seen))
+    {
+        return None;
+    }
+    let outcome = match event {
+        ChatStreamEvent::Complete => Some(StreamOutcome::Completed),
+        ChatStreamEvent::Interrupt => Some(StreamOutcome::Interrupted),
+        _ => None,
+    };
+    on_event(event);
+    if id.is_some() {
+        *seen_event_id = id;
+    }
+    outcome
+}
+
+fn stream_position(id: &str) -> Option<(u64, u64)> {
+    let (timestamp, sequence) = id.split_once('-')?;
+    Some((timestamp.parse().ok()?, sequence.parse().ok()?))
 }
 
 impl CtClient {
@@ -114,11 +148,7 @@ impl CtClient {
             .open_stream_attempt(&access, conversation_id, last_event_id)
             .await?;
         let resp = if resp.status().as_u16() == 401 && self.store.refresh_enabled() {
-            let rotated = self
-                .refresh
-                .refresh(&access)
-                .await
-                .map_err(|error| self.record_auth_failure(&access, error))?;
+            let rotated = self.rotate(&access).await?;
             let retry = self
                 .open_stream_attempt(&rotated.access_token, conversation_id, last_event_id)
                 .await?;
@@ -193,38 +223,23 @@ impl CtClient {
                     pending_sse_id = Some(id.to_string());
                     continue;
                 }
-                if let Some((frame_id, event)) = parse_sse_frame(&line) {
-                    let is_complete = matches!(event, ChatStreamEvent::Complete);
-                    let is_interrupt = matches!(event, ChatStreamEvent::Interrupt);
-                    on_event(event);
-                    if let Some(id) = frame_id.or_else(|| pending_sse_id.take()) {
-                        seen_event_id = Some(id);
-                    }
-                    if is_complete {
-                        return Ok((StreamOutcome::Completed, seen_event_id));
-                    }
-                    if is_interrupt {
-                        return Ok((StreamOutcome::Interrupted, seen_event_id));
-                    }
+                if let Some(outcome) = deliver_sse_line(
+                    &line,
+                    &mut pending_sse_id,
+                    &mut seen_event_id,
+                    &mut on_event,
+                ) {
+                    return Ok((outcome, seen_event_id));
                 }
             }
         }
-        if !buffer.is_empty() {
-            let line = String::from_utf8_lossy(&buffer);
-            if let Some((frame_id, event)) = parse_sse_frame(&line) {
-                let is_complete = matches!(event, ChatStreamEvent::Complete);
-                let is_interrupt = matches!(event, ChatStreamEvent::Interrupt);
-                on_event(event);
-                if let Some(id) = frame_id.or_else(|| pending_sse_id.take()) {
-                    seen_event_id = Some(id);
-                }
-                if is_complete {
-                    return Ok((StreamOutcome::Completed, seen_event_id));
-                }
-                if is_interrupt {
-                    return Ok((StreamOutcome::Interrupted, seen_event_id));
-                }
-            }
+        if let Some(outcome) = deliver_sse_line(
+            &String::from_utf8_lossy(&buffer),
+            &mut pending_sse_id,
+            &mut seen_event_id,
+            &mut on_event,
+        ) {
+            return Ok((outcome, seen_event_id));
         }
         Ok((StreamOutcome::Disconnected, seen_event_id))
     }
@@ -293,7 +308,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_sse_data_line(r#"data: {"type":"fs_s","name":"execute_command"}"#),
+            parse_sse_data_line(r#"data: {"type":"fs_e","name":"execute_command"}"#),
             Some(ChatStreamEvent::ToolStart {
                 name: "execute_command".into()
             })
@@ -357,5 +372,128 @@ mod tests {
                 ChatStreamEvent::Complete
             ]
         );
+    }
+
+    const REPLAY: &str = include_str!("../../tests/fixtures/chat-replay.sse");
+    const START_CURSOR: &str = "1699999999999-0";
+
+    async fn replay(
+        client: &CtClient,
+        server: &MockServer,
+        conversation_id: Uuid,
+        cursor: &str,
+        body: String,
+        events: &mut Vec<ChatStreamEvent>,
+    ) -> (StreamOutcome, String) {
+        let endpoint = format!("/api/v1/autonomous-agents/chat/{conversation_id}/reconnect-stream");
+        let response = Mock::given(method("GET"))
+            .and(path(endpoint))
+            .and(header("Last-Event-ID", cursor))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+            .expect(1)
+            .mount_as_scoped(server)
+            .await;
+
+        let (outcome, cursor) = client
+            .stream_conversation_events(conversation_id, Some(cursor), |event| events.push(event))
+            .await
+            .unwrap();
+        drop(response);
+        (outcome, cursor.unwrap())
+    }
+
+    #[tokio::test]
+    async fn reconnect_replays_chat_without_redelivering_events() {
+        let server = MockServer::start().await;
+        let client = CtClient::new(
+            server.uri(),
+            std::sync::Arc::new(EnvTokenStore::with_token("replay-test-token")),
+        )
+        .unwrap();
+        let conversation_id = Uuid::new_v4();
+        let frames: Vec<_> = REPLAY.split_inclusive("\n\n").collect();
+        let tool_started = ChatStreamEvent::ToolStart {
+            name: "computer_cli_read".into(),
+        };
+        let interrupt = ChatStreamEvent::Interrupt;
+        let answer = ChatStreamEvent::Text {
+            content: "Replay finished.".into(),
+        };
+        let complete = ChatStreamEvent::Complete;
+        let delivered = [
+            None,
+            None,
+            Some(tool_started),
+            Some(interrupt),
+            None,
+            None,
+            Some(answer),
+            Some(complete),
+        ];
+        assert_eq!(frames.len(), delivered.len());
+
+        for (start, end, starting_cursor, terminal) in [
+            (0, 4, START_CURSOR, StreamOutcome::Interrupted),
+            (4, 8, "1700000000000-3", StreamOutcome::Completed),
+        ] {
+            for split in start..end {
+                let mut events = Vec::new();
+                let interrupted_bytes = frames[start..split].concat()
+                    + frames[split].trim_end().strip_suffix('}').unwrap();
+                let (outcome, cursor) = replay(
+                    &client,
+                    &server,
+                    conversation_id,
+                    starting_cursor,
+                    interrupted_bytes,
+                    &mut events,
+                )
+                .await;
+                assert_eq!(outcome, StreamOutcome::Disconnected, "split {split}");
+                let expected_prefix: Vec<_> =
+                    delivered[start..split].iter().flatten().cloned().collect();
+                assert_eq!(events, expected_prefix, "split {split}");
+                let last_delivery = (start..split).rfind(|&index| delivered[index].is_some());
+                let expected_cursor = last_delivery.map_or_else(
+                    || starting_cursor.to_owned(),
+                    |index| format!("1700000000000-{index}"),
+                );
+                assert_eq!(cursor, expected_cursor, "split {split}");
+
+                let resume = start.saturating_sub(1);
+                let duplicated_bytes: String = frames[resume..end]
+                    .iter()
+                    .flat_map(|frame| [*frame, *frame])
+                    .collect();
+                let (outcome, final_cursor) = replay(
+                    &client,
+                    &server,
+                    conversation_id,
+                    &cursor,
+                    duplicated_bytes,
+                    &mut events,
+                )
+                .await;
+                assert_eq!(outcome, terminal, "split {split}");
+                assert_eq!(final_cursor, format!("1700000000000-{}", end - 1));
+                let expected: Vec<_> = delivered[start..end].iter().flatten().cloned().collect();
+                assert_eq!(events, expected, "split {split}");
+
+                if terminal == StreamOutcome::Completed {
+                    let (outcome, cursor) = replay(
+                        &client,
+                        &server,
+                        conversation_id,
+                        &final_cursor,
+                        REPLAY.to_owned(),
+                        &mut events,
+                    )
+                    .await;
+                    assert_eq!(outcome, StreamOutcome::Disconnected);
+                    assert_eq!(cursor, final_cursor);
+                    assert_eq!(events, expected, "completed replay after split {split}");
+                }
+            }
+        }
     }
 }

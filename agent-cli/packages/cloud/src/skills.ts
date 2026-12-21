@@ -27,6 +27,7 @@ export interface SkillRefresh {
 export class SkillZipError extends Error {}
 
 const SKILL_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+const STAGE_NAME = /^\.skill-stage-(\d+)-([a-zA-Z0-9-]+)$/;
 const MAX_STAGE_AGE_MS = 24 * 60 * 60 * 1000;
 
 function isInside(root: string, candidate: string): boolean {
@@ -136,7 +137,7 @@ async function recoverAbandonedStages(root: string, indexPath: string): Promise<
 		return recovered;
 	}
 	for (const entry of entries) {
-		const match = /^\.skill-stage-(\d+)-([a-zA-Z0-9-]+)$/.exec(entry.name);
+		const match = STAGE_NAME.exec(entry.name);
 		if (!entry.isDirectory() || !match) continue;
 		const ownerPid = Number(match[1]);
 		const stage = join(root, entry.name);
@@ -319,12 +320,7 @@ export async function hasSkillIndex(
 	workspaceId: string,
 	agentDir?: string,
 ): Promise<boolean> {
-	try {
-		await access(skillsIndexPath(workspaceId, agentDir));
-		return true;
-	} catch {
-		return false;
-	}
+	return exists(skillsIndexPath(workspaceId, agentDir));
 }
 
 export async function discoverSkillPaths(

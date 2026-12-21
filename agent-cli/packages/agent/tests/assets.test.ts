@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,15 @@ test("CA-AD-6 real pi assets validate, and a missing theme or unexpected entry f
 		rmSync(join(root, "docs"), { recursive: true });
 		mkdirSync(join(root, "unexpected-empty"));
 		assert.throws(() => validateAssets(root), /Unexpected bundle directory/);
+		rmSync(join(root, "unexpected-empty"), { recursive: true });
+		const windows = "x86_64-pc-windows-msvc";
+		assert.throws(() => validateAssets(root, windows), /Missing bundle asset: cloudthinker-agent.exe/);
+		renameSync(join(root, "cloudthinker-agent"), join(root, "cloudthinker-agent.exe"));
+		assert.throws(() => validateAssets(root, windows), /Missing bundle asset: native\/win32/);
+		mkdirSync(join(root, "native/win32/prebuilds/win32-x64"), { recursive: true });
+		writeFileSync(join(root, "native/win32/prebuilds/win32-x64/win32-platform.node"), "fixture");
+		validateAssets(root, windows);
+		assert.throws(() => validateAssets(root), /Missing bundle asset: cloudthinker-agent$/m);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

@@ -1,8 +1,67 @@
 diff --git a/dist/core/resolve-config-value.js b/dist/core/resolve-config-value.js
-index 9075eb6efe1072526a922e9a83ce20e7c9d2ebbe..559a8649407f92ea432b680d2cfd5f7929bdec4f 100644
+index 9075eb6efe1072526a922e9a83ce20e7c9d2ebbe..101462e492e827a5e3604b8bf405f0fed66ffaa1 100644
 --- a/dist/core/resolve-config-value.js
 +++ b/dist/core/resolve-config-value.js
-@@ -183,7 +183,9 @@ function executeCommand(commandConfig) {
+@@ -2,8 +2,7 @@
+  * Resolve configuration values that may be shell commands, environment variables, or literals.
+  * Used by auth-storage.ts and model-registry.ts.
+  */
+-import { execSync, spawnSync } from "child_process";
+-import { getShellConfig } from "../utils/shell.js";
++import { execSync } from "child_process";
+ // Cache for shell command results (persists for process lifetime)
+ const commandResultCache = new Map();
+ const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+@@ -127,35 +126,6 @@ export function resolveConfigValue(config, env) {
+     }
+     return resolveTemplate(reference.parts, env);
+ }
+-function executeWithConfiguredShell(command) {
+-    try {
+-        const { shell, args, commandTransport } = getShellConfig();
+-        const commandFromStdin = commandTransport === "stdin";
+-        const result = spawnSync(shell, commandFromStdin ? args : [...args, command], {
+-            encoding: "utf-8",
+-            input: commandFromStdin ? command : undefined,
+-            timeout: 10000,
+-            stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "ignore"],
+-            shell: false,
+-            windowsHide: true,
+-        });
+-        if (result.error) {
+-            const error = result.error;
+-            if (error.code === "ENOENT") {
+-                return { executed: false, value: undefined };
+-            }
+-            return { executed: true, value: undefined };
+-        }
+-        if (result.status !== 0) {
+-            return { executed: true, value: undefined };
+-        }
+-        const value = (result.stdout ?? "").trim();
+-        return { executed: true, value: value || undefined };
+-    }
+-    catch {
+-        return { executed: false, value: undefined };
+-    }
+-}
+ function executeWithDefaultShell(command) {
+     try {
+         const output = execSync(command, {
+@@ -171,19 +141,16 @@ function executeWithDefaultShell(command) {
+ }
+ function executeCommandUncached(commandConfig) {
+     const command = commandConfig.slice(1);
+-    return process.platform === "win32"
+-        ? (() => {
+-            const configuredResult = executeWithConfiguredShell(command);
+-            return configuredResult.executed ? configuredResult.value : executeWithDefaultShell(command);
+-        })()
+-        : executeWithDefaultShell(command);
++    return executeWithDefaultShell(command);
+ }
+ function executeCommand(commandConfig) {
+     if (commandResultCache.has(commandConfig)) {
          return commandResultCache.get(commandConfig);
      }
      const result = executeCommandUncached(commandConfig);
@@ -13,6 +72,133 @@ index 9075eb6efe1072526a922e9a83ce20e7c9d2ebbe..559a8649407f92ea432b680d2cfd5f79
      return result;
  }
  /**
+diff --git a/dist/core/session-manager.d.ts b/dist/core/session-manager.d.ts
+index 3f6104e19f4bdf82e5513af1cb6d84bf9f8b9d07..2866ddf8a618d8a631c1173013feaaccbe1b649b 100644
+--- a/dist/core/session-manager.d.ts
++++ b/dist/core/session-manager.d.ts
+@@ -245,6 +245,7 @@ export declare class SessionManager {
+     usesDefaultSessionDir(): boolean;
+     getSessionId(): string;
+     getSessionFile(): string | undefined;
++    saveSession(): void;
+     /**
+      * A new session file is created only once the session contains a user or assistant message.
+      * Setup entries alone (model, thinking level, system prompt) stay in memory so opening and
+diff --git a/dist/core/session-manager.js b/dist/core/session-manager.js
+index 62b469b5dc3fcea2aa8f52218cbdfe892d9abed4..b2ae689a75fdb9df294663ef3457a0b05a32c2dc 100644
+--- a/dist/core/session-manager.js
++++ b/dist/core/session-manager.js
+@@ -1,14 +1,21 @@
+ import { getCurrentSystemMessage, uuidv7, } from "@earendil-works/pi-ai";
+ import { randomUUID } from "crypto";
+-import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync, } from "fs";
++import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync, } from "fs";
+ import { readdir, stat } from "fs/promises";
+-import { basename, join, resolve } from "path";
++import { basename, dirname, join, resolve } from "path";
+ import { createInterface } from "readline";
+ import { StringDecoder } from "string_decoder";
+ import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.js";
+ import { normalizePath, resolvePath } from "../utils/paths.js";
+ import { createBranchSummaryMessage, createCompactionSummaryMessage, createCustomMessage, } from "./messages.js";
+ export const CURRENT_SESSION_VERSION = 3;
++const SESSION_RECOVERY_DIR = ".cloudthinker-recovery";
++function sessionFilename(timestamp, id) {
++    return `${timestamp.replace(/[:.]/g, "-")}_${id}.jsonl`;
++}
++function recoveryPath(dir, id) {
++    return join(dir, SESSION_RECOVERY_DIR, `${id}.jsonl`);
++}
+ function createSessionId() {
+     return uuidv7();
+ }
+@@ -709,8 +716,7 @@ export class SessionManager {
+         this.leafId = null;
+         this.flushed = false;
+         if (this.persist) {
+-            const fileTimestamp = timestamp.replace(/[:.]/g, "-");
+-            this.sessionFile = join(this.getSessionDir(), `${fileTimestamp}_${this.sessionId}.jsonl`);
++            this.sessionFile = join(this.getSessionDir(), sessionFilename(timestamp, this.sessionId));
+         }
+         return this.sessionFile;
+     }
+@@ -791,6 +797,23 @@ export class SessionManager {
+     _hasConversation() {
+         return this.fileEntries.some((e) => e.type === "message" && (e.message.role === "user" || e.message.role === "assistant"));
+     }
++    saveSession() {
++        if (!this.persist || !this.sessionFile || (this.flushed && existsSync(this.sessionFile)))
++            return;
++        assertValidSessionId(this.sessionId);
++        // A session with no messages can reopen by ID without showing up in history.
++        const file = recoveryPath(this.getSessionDir(), this.sessionId);
++        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
++        const staging = `${file}.${randomUUID()}.tmp`;
++        try {
++            const entries = this.fileEntries.map((entry) => JSON.stringify(entry)).join("\n");
++            writeFileSync(staging, entries + "\n", { mode: 0o600, flag: "wx" });
++            renameSync(staging, file);
++        }
++        finally {
++            rmSync(staging, { force: true });
++        }
++    }
+     _persist(entry) {
+         if (!this.persist || !this.sessionFile)
+             return;
+@@ -807,6 +830,13 @@ export class SessionManager {
+                 closeSync(fd);
+             }
+             this.flushed = true;
++            try {
++                assertValidSessionId(this.sessionId);
++                rmSync(recoveryPath(this.getSessionDir(), this.sessionId), { force: true });
++            }
++            catch {
++                // The saved transcript wins exact ID lookup even if cleanup fails.
++            }
+         }
+         else {
+             appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
+@@ -1343,8 +1373,24 @@ export class SessionManager {
+         }
+         const cwd = cwdOverride ?? (header ? getSessionHeaderCwd(header) : undefined) ?? process.cwd();
+         // If no sessionDir provided, derive from file's parent directory
+-        const dir = sessionDir ? normalizePath(sessionDir) : resolve(resolvedPath, "..");
+-        return new SessionManager(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
++        const recovered = basename(dirname(resolvedPath)) === SESSION_RECOVERY_DIR;
++        const dir = sessionDir ? normalizePath(sessionDir) : resolve(resolvedPath, recovered ? "../.." : "..");
++        const manager = new SessionManager(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
++        if (recovered) {
++            const sessionHeader = manager.getHeader();
++            if (!sessionHeader)
++                throw new Error("The saved session could not be reopened.");
++            assertValidSessionId(sessionHeader.id);
++            if (recoveryPath(dir, sessionHeader.id) !== resolvedPath)
++                throw new Error("The saved session could not be reopened.");
++            const timestamp = new Date(sessionHeader.timestamp).toISOString();
++            const sessionFile = join(dir, sessionFilename(timestamp, sessionHeader.id));
++            if (existsSync(sessionFile))
++                return SessionManager.open(sessionFile, dir, cwdOverride);
++            manager.sessionFile = sessionFile;
++            manager.flushed = false;
++        }
++        return manager;
+     }
+     /**
+      * Continue the most recent session, or create new if none.
+@@ -1434,6 +1480,11 @@ export class SessionManager {
+                     continue;
+                 return path;
+             }
++            assertValidSessionId(id);
++            const recovered = recoveryPath(dir, id);
++            const header = readSessionHeaderForDiscovery(recovered);
++            if (header?.id === id && (!filterCwd || sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd)))
++                return recovered;
+         }
+         catch {
+             // Exact session discovery is best-effort, matching list().
 diff --git a/dist/core/settings-manager.d.ts b/dist/core/settings-manager.d.ts
 index b7b868430e1f263740d10af1bd97e4c97eef6155..4fb3850beabfd763f7fdb0b44cc7fe1d23703629 100644
 --- a/dist/core/settings-manager.d.ts
@@ -97,6 +283,42 @@ index e52c9d779bdb50667083810d946e11da6c7e29ba..3298542c3b53dfd021ac4062bce76872
  }
  function resolveSpawnContext(command, cwd, spawnHook, exposeSessionEnvironment, ctx) {
      const env = { ...getShellEnv() };
+diff --git a/dist/core/tools/find.js b/dist/core/tools/find.js
+index a3bab76c952c2a03d6534aba80a72f7743a52b94..fc322515ecc1089a93b607a64213c7ec1ceeb8fa 100644
+--- a/dist/core/tools/find.js
++++ b/dist/core/tools/find.js
+@@ -1,5 +1,5 @@
+ import { createInterface } from "node:readline";
+-import { spawn } from "child_process";
++import { spawn, spawnSync } from "child_process";
+ import path from "path";
+ import { Type } from "typebox";
+ import { ensureTool } from "../../utils/tools-manager.js";
+@@ -31,6 +31,13 @@ const defaultFindOperations = {
+     // This is a placeholder. Actual fd execution happens in execute() when no custom glob is provided.
+     glob: () => [],
+ };
++function fdMatchesNativeSeparators(fdPath) {
++    const version = /(\d+)\.(\d+)\.(\d+)/.exec(spawnSync(fdPath, ["--version"], { encoding: "utf-8", windowsHide: true }).stdout ?? "");
++    if (!version)
++        return false;
++    const [major, minor, patch] = version.slice(1).map(Number);
++    return major < 10 || (major === 10 && (minor < 5 || (minor === 5 && patch < 1)));
++}
+ export function createFindToolDefinition(cwd, options) {
+     const customOps = options?.operations;
+     return {
+@@ -153,8 +160,8 @@ export function createFindToolDefinition(cwd, options) {
+                             if (!pattern.startsWith("/") && !pattern.startsWith("**/") && pattern !== "**") {
+                                 effectivePattern = `**/${pattern}`;
+                             }
+-                            // fd matches full paths using native separators on Windows.
+-                            if (process.platform === "win32")
++                            // fd matches full paths using native separators on Windows before 10.5.1, and "/" since.
++                            if (process.platform === "win32" && fdMatchesNativeSeparators(fdPath))
+                                 effectivePattern = effectivePattern.replaceAll("/", String.raw `[/\\]`);
+                         }
+                         args.push("--", effectivePattern, searchPath);
 diff --git a/dist/modes/interactive/components/settings-selector.d.ts b/dist/modes/interactive/components/settings-selector.d.ts
 index eda723e59fb286a71ec2e05480118a290fbbf05a..518f783503b4b9b30676ce35d820946aa6132b5c 100644
 --- a/dist/modes/interactive/components/settings-selector.d.ts
@@ -146,10 +368,12 @@ index 9b6fa8613f5c22f9065fbf9789d32bc4ff97cc6c..2d3f732b40f4e21c81ceeb2f0a635bab
                      callbacks.onEnableInstallTelemetryChange(newValue === "true");
                      break;
 diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
-index 3a9ad2517397f38048fcebbea0ecb8c830c9ef02..ddba65c966e8670c26e204ef3088ed67e0972fc2 100644
+index 3a9ad2517397f38048fcebbea0ecb8c830c9ef02..3a2e2176fb68970a50d3e219417ff6e2b0b0cc61 100644
 --- a/dist/modes/interactive/interactive-mode.js
 +++ b/dist/modes/interactive/interactive-mode.js
-@@ -174,9 +174,11 @@ export function formatResumeCommand(sessionManager) {
+@@ -172,13 +172,15 @@ export function formatResumeCommand(sessionManager) {
+     if (!sessionManager.isPersisted())
+         return undefined;
      const sessionFile = sessionManager.getSessionFile();
 -    if (!sessionFile || !fs.existsSync(sessionFile))
 +    if (!sessionFile)
@@ -164,6 +388,8 @@ index 3a9ad2517397f38048fcebbea0ecb8c830c9ef02..ddba65c966e8670c26e204ef3088ed67
 +        && fs.existsSync(sessionFile);
 +    args.push("--session", quoteIfNeeded(explicitPath ? sessionFile : sessionManager.getSessionId()));
      return args.join(" ");
+ }
+ function hasDefaultModelProvider(providerId) {
 @@ -3444,10 +3446,6 @@ export class InteractiveMode {
          await this.ui.terminal.drainInput(1000);
          this.stop();
@@ -209,128 +435,3 @@ index beea0e8287b6c403ba7b1855c3f0dd6161afdd72..dd1dc125d7dcc2486c49e25f14ca7c27
          }
          if (mode === "text") {
              const state = session.state;
-diff --git a/dist/core/session-manager.d.ts b/dist/core/session-manager.d.ts
---- a/dist/core/session-manager.d.ts
-+++ b/dist/core/session-manager.d.ts
-@@ -245,6 +245,7 @@
-     usesDefaultSessionDir(): boolean;
-     getSessionId(): string;
-     getSessionFile(): string | undefined;
-+    saveSession(): void;
-     /**
-      * A new session file is created only once the session contains a user or assistant message.
-      * Setup entries alone (model, thinking level, system prompt) stay in memory so opening and
-diff --git a/dist/core/session-manager.js b/dist/core/session-manager.js
---- a/dist/core/session-manager.js
-+++ b/dist/core/session-manager.js
-@@ -1,14 +1,21 @@
- import { getCurrentSystemMessage, uuidv7, } from "@earendil-works/pi-ai";
- import { randomUUID } from "crypto";
--import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync, } from "fs";
-+import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync, } from "fs";
- import { readdir, stat } from "fs/promises";
--import { basename, join, resolve } from "path";
-+import { basename, dirname, join, resolve } from "path";
- import { createInterface } from "readline";
- import { StringDecoder } from "string_decoder";
- import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.js";
- import { normalizePath, resolvePath } from "../utils/paths.js";
- import { createBranchSummaryMessage, createCompactionSummaryMessage, createCustomMessage, } from "./messages.js";
- export const CURRENT_SESSION_VERSION = 3;
-+const SESSION_RECOVERY_DIR = ".cloudthinker-recovery";
-+function sessionFilename(timestamp, id) {
-+    return `${timestamp.replace(/[:.]/g, "-")}_${id}.jsonl`;
-+}
-+function recoveryPath(dir, id) {
-+    return join(dir, SESSION_RECOVERY_DIR, `${id}.jsonl`);
-+}
- function createSessionId() {
-     return uuidv7();
- }
-@@ -709,8 +716,7 @@
-         this.leafId = null;
-         this.flushed = false;
-         if (this.persist) {
--            const fileTimestamp = timestamp.replace(/[:.]/g, "-");
--            this.sessionFile = join(this.getSessionDir(), `${fileTimestamp}_${this.sessionId}.jsonl`);
-+            this.sessionFile = join(this.getSessionDir(), sessionFilename(timestamp, this.sessionId));
-         }
-         return this.sessionFile;
-     }
-@@ -791,6 +797,23 @@
-     _hasConversation() {
-         return this.fileEntries.some((e) => e.type === "message" && (e.message.role === "user" || e.message.role === "assistant"));
-     }
-+    saveSession() {
-+        if (!this.persist || !this.sessionFile || (this.flushed && existsSync(this.sessionFile)))
-+            return;
-+        assertValidSessionId(this.sessionId);
-+        // A session with no messages can reopen by ID without showing up in history.
-+        const file = recoveryPath(this.getSessionDir(), this.sessionId);
-+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-+        const staging = `${file}.${randomUUID()}.tmp`;
-+        try {
-+            const entries = this.fileEntries.map((entry) => JSON.stringify(entry)).join("\n");
-+            writeFileSync(staging, entries + "\n", { mode: 0o600, flag: "wx" });
-+            renameSync(staging, file);
-+        }
-+        finally {
-+            rmSync(staging, { force: true });
-+        }
-+    }
-     _persist(entry) {
-         if (!this.persist || !this.sessionFile)
-             return;
-@@ -807,6 +830,13 @@
-                 closeSync(fd);
-             }
-             this.flushed = true;
-+            try {
-+                assertValidSessionId(this.sessionId);
-+                rmSync(recoveryPath(this.getSessionDir(), this.sessionId), { force: true });
-+            }
-+            catch {
-+                // The saved transcript wins exact ID lookup even if cleanup fails.
-+            }
-         }
-         else {
-             appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
-@@ -1343,8 +1373,24 @@
-         }
-         const cwd = cwdOverride ?? (header ? getSessionHeaderCwd(header) : undefined) ?? process.cwd();
-         // If no sessionDir provided, derive from file's parent directory
--        const dir = sessionDir ? normalizePath(sessionDir) : resolve(resolvedPath, "..");
--        return new SessionManager(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
-+        const recovered = basename(dirname(resolvedPath)) === SESSION_RECOVERY_DIR;
-+        const dir = sessionDir ? normalizePath(sessionDir) : resolve(resolvedPath, recovered ? "../.." : "..");
-+        const manager = new SessionManager(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
-+        if (recovered) {
-+            const sessionHeader = manager.getHeader();
-+            if (!sessionHeader)
-+                throw new Error("The saved session could not be reopened.");
-+            assertValidSessionId(sessionHeader.id);
-+            if (recoveryPath(dir, sessionHeader.id) !== resolvedPath)
-+                throw new Error("The saved session could not be reopened.");
-+            const timestamp = new Date(sessionHeader.timestamp).toISOString();
-+            const sessionFile = join(dir, sessionFilename(timestamp, sessionHeader.id));
-+            if (existsSync(sessionFile))
-+                return SessionManager.open(sessionFile, dir, cwdOverride);
-+            manager.sessionFile = sessionFile;
-+            manager.flushed = false;
-+        }
-+        return manager;
-     }
-     /**
-      * Continue the most recent session, or create new if none.
-@@ -1434,6 +1480,11 @@
-                     continue;
-                 return path;
-             }
-+            assertValidSessionId(id);
-+            const recovered = recoveryPath(dir, id);
-+            const header = readSessionHeaderForDiscovery(recovered);
-+            if (header?.id === id && (!filterCwd || sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd)))
-+                return recovered;
-         }
-         catch {
-             // Exact session discovery is best-effort, matching list().

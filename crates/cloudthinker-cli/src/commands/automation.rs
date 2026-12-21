@@ -622,7 +622,7 @@ pub async fn run_export(
         let mut used_names: HashSet<String> = HashSet::from(["readme.md".to_string()]);
         let mut targets = Vec::with_capacity(manifest.automations.len());
         for item in &manifest.automations {
-            let base = slugify_automation_title(&item.title);
+            let base = export_file_stem(&item.title);
             let mut candidate = format!("{base}.md");
             let mut n = 2usize;
             while !used_names.insert(candidate.clone()) {
@@ -660,7 +660,7 @@ pub async fn run_export(
             }
         }
         println!(
-            "Exported {} automation(s) as Markdown to {}/.",
+            "Exported {} automation(s) as Markdown to {}.",
             targets.len(),
             dir.display()
         );
@@ -1001,6 +1001,20 @@ fn write_text_atomically(path: &Path, content: &str) -> Result<(), CtError> {
     write_validated_atomically(path, content, "automations.yaml", |written| {
         AutomationManifest::parse_yaml(written).map(|_| ())
     })
+}
+
+fn export_file_stem(title: &str) -> String {
+    let slug = slugify_automation_title(title);
+    let reserved = matches!(slug.as_str(), "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|prefix| {
+            slug.strip_prefix(prefix)
+                .is_some_and(|digit| matches!(digit.as_bytes(), [b'1'..=b'9']))
+        });
+    if reserved {
+        format!("automation-{slug}")
+    } else {
+        slug
+    }
 }
 
 fn write_markdown_atomically(path: &Path, content: &str) -> Result<(), CtError> {

@@ -6,6 +6,7 @@ import {
 	createBashToolDefinition,
 	createLocalBashOperations,
 	getAgentDir,
+	getShellConfig,
 	SettingsManager,
 	type ExtensionAPI,
 	type ExtensionContext,
@@ -47,6 +48,21 @@ interface BackgroundParams {
 	timeoutSeconds?: number;
 	afterByte?: number;
 	maxBytes?: number;
+}
+
+const WSL_LAUNCHER = /\\(?:windows\\(?:system32|sysnative)|microsoft\\windowsapps)\\bash\.exe$/i;
+
+export function isWslLauncher(path: string): boolean {
+	return WSL_LAUNCHER.test(path.replace(/\//g, "\\"));
+}
+
+function hasBash(shellPath: string | undefined): boolean {
+	try {
+		const { shell } = getShellConfig(shellPath);
+		return shellPath !== undefined || !isWslLauncher(shell);
+	} catch {
+		return false;
+	}
 }
 
 export function registerBackgroundCommands(pi: ExtensionAPI): void {
@@ -227,6 +243,11 @@ export function registerBackgroundCommands(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		if (process.platform === "win32" && !hasBash(shellSettings(ctx).shellPath)) {
+			const active = pi.getActiveTools().filter((name) => name !== TOOL_NAME).map((name) => name === "bash" ? "powershell" : name);
+			pi.setActiveTools(active);
+			return;
+		}
 		const manager = await getManager(ctx);
 		renderStatus(ctx, manager);
 		if (ctx.hasUI && ctx.mode === "tui") {

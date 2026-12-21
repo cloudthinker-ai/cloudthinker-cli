@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{CtClient, login_command};
-use crate::error::{CtError, CtResult};
+use crate::error::{CtError, CtResult, reply_error, transport_error};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -148,21 +148,17 @@ impl CtClient {
         body: Option<Vec<u8>>,
     ) -> CtResult<(u16, String)> {
         let access = self.access_token().await?;
-        let (status, text) = self
+        let (status, headers, text) = self
             .vault_attempt(&access, method.clone(), path, query, body.as_deref())
             .await?;
         if status != 401 || !self.store.refresh_enabled() {
-            return self.vault_accept(&access, status, text);
+            return self.vault_accept(&access, status, &headers, text);
         }
-        let rotated = self
-            .refresh
-            .refresh(&access)
-            .await
-            .map_err(|error| self.record_auth_failure(&access, error))?;
-        let (status, text) = self
+        let rotated = self.rotate(&access).await?;
+        let (status, headers, text) = self
             .vault_attempt(&rotated.access_token, method, path, query, body.as_deref())
             .await?;
-        self.vault_accept(&rotated.access_token, status, text)
+        self.vault_accept(&rotated.access_token, status, &headers, text)
     }
 
     async fn vault_attempt(
@@ -172,7 +168,7 @@ impl CtClient {
         path: &str,
         query: &[(&str, &str)],
         body: Option<&[u8]>,
-    ) -> CtResult<(u16, String)> {
+    ) -> CtResult<(u16, reqwest::header::HeaderMap, String)> {
         let mut bearer = reqwest::header::HeaderValue::from_str(&format!("Bearer {access}"))
             .map_err(|e| CtError::Auth(format!("invalid token header: {e}")))?;
         bearer.set_sensitive(true);
@@ -187,19 +183,20 @@ impl CtClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(bytes.to_vec());
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| CtError::Transport(format!("Vault request failed: {e}")))?;
+        let resp = req.send().await.map_err(|e| transport_error(&e))?;
         let status = resp.status().as_u16();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| CtError::Transport(format!("Failed reading Vault response: {e}")))?;
-        Ok((status, text))
+        let headers = resp.headers().clone();
+        let text = resp.text().await.map_err(|e| transport_error(&e))?;
+        Ok((status, headers, text))
     }
 
-    fn vault_accept(&self, access: &str, status: u16, text: String) -> CtResult<(u16, String)> {
+    fn vault_accept(
+        &self,
+        access: &str,
+        status: u16,
+        headers: &reqwest::header::HeaderMap,
+        text: String,
+    ) -> CtResult<(u16, String)> {
         if status == 401 {
             return Err(self.record_auth_failure(
                 access,
@@ -210,21 +207,18 @@ impl CtClient {
             ));
         }
         self.accept_credential(access);
-        if status == 403 {
-            let msg = parse_error_message(&text)
-                .unwrap_or_else(|| "permission denied for this Vault operation".into());
-            return Err(CtError::Auth(msg));
-        }
         if status == 400 || status == 404 || status == 409 || status == 422 {
             let msg = parse_error_message(&text)
                 .unwrap_or_else(|| format!("Vault rejected the request (HTTP {status})"));
             return Err(CtError::Usage(msg));
         }
         if status >= 400 {
-            return Err(CtError::Api {
+            return Err(self.reclassify(reply_error(
                 status,
-                detail: parse_error_message(&text),
-            });
+                headers,
+                text.as_bytes(),
+                &self.base_url,
+            )));
         }
         Ok((status, text))
     }
@@ -362,6 +356,9 @@ impl CtClient {
 }
 
 fn parse_error_message(body: &str) -> Option<String> {
+    if let Some(message) = crate::error::parse_error_message(body) {
+        return Some(message);
+    }
     let envelope: ErrorEnvelope = serde_json::from_str(body).ok()?;
     envelope
         .detail
@@ -488,6 +485,59 @@ mod tests {
             .await
             .expect("delete");
         assert_eq!(deleted.key, "OPENROUTER_API_KEY");
+    }
+
+    async fn delete_error(response: ResponseTemplate) -> CtError {
+        let server = MockServer::start().await;
+        mock_whoami(&server).await;
+        Mock::given(method("DELETE"))
+            .and(path(format!(
+                "/api/v1/workspaces/{WS}/credentials/STRIPE_API_KEY"
+            )))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        let store = Arc::new(MockTokenStore::new(Some(stored("tok", "ref"))));
+        CtClient::new(server.uri(), store)
+            .expect("client")
+            .delete_vault_key(VaultScope::Shared, "STRIPE_API_KEY")
+            .await
+            .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn a_permission_403_keeps_the_server_reason_and_is_not_a_login_problem() {
+        let error = delete_error(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "error": {
+                "code": "insufficient_permissions",
+                "message": "You don't have permission to do that. Ask a workspace admin."
+            },
+            "request_id": "req-1"
+        })))
+        .await;
+
+        assert!(
+            matches!(&error, CtError::Api { status: 403, detail: Some(detail) }
+                if detail == "You don't have permission to do that. Ask a workspace admin. [code: insufficient_permissions]"),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workspace_access_403_names_the_workspace() {
+        let error = delete_error(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "detail": "No access to workspace"
+        })))
+        .await;
+
+        assert!(matches!(error, CtError::WorkspaceAccess(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_codeless_403_says_the_server_refused_it() {
+        let error = delete_error(ResponseTemplate::new(403)).await;
+
+        assert_eq!(error.to_string(), "The server refused this request (403).");
     }
 
     #[test]

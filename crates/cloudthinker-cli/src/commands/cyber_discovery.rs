@@ -20,7 +20,7 @@ use crate::engine::private_fs::{
     create_private_dir, open_nofollow, open_private_file,
     write_private_file_atomic as write_private_file,
 };
-use crate::engine::{exit, exit::ExitCode, output};
+use crate::engine::{exit, exit::ExitCode, output, platform};
 
 mod runtime_supervisor;
 
@@ -301,7 +301,7 @@ impl AttemptInputs {
         let repo_path = match config.resolved_values().get("repo_path") {
             Some(configured) => {
                 let path = cwd.join(configured);
-                let canonical = path.canonicalize().map_err(|error| {
+                let canonical = dunce::canonicalize(&path).map_err(|error| {
                     Fail::Usage(format!(
                         "configured Cyber repo_path cannot be read at {}: {error}",
                         path.display()
@@ -320,7 +320,7 @@ impl AttemptInputs {
                 .get("repo_path")
                 .map(|path| cwd.join(path))
                 .filter(|path| path.is_dir())
-                .and_then(|path| path.canonicalize().ok()),
+                .and_then(|path| dunce::canonicalize(path).ok()),
         };
         let context = config
             .context_items()
@@ -588,7 +588,7 @@ fn child_path(mut directories: Vec<PathBuf>) -> Result<OsString, String> {
 
 fn child_environment(path: OsString) -> BTreeMap<OsString, OsString> {
     let mut environment = BTreeMap::from([(OsString::from("PATH"), path)]);
-    for name in ["HOME", "LANG", "TMPDIR"] {
+    for name in platform::passthrough_env_names() {
         if let Some(value) = std::env::var_os(name) {
             environment.insert(OsString::from(name), value);
         }
@@ -631,11 +631,7 @@ fn state_root() -> Result<PathBuf, String> {
     let root = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .map(|path| path.join(".local/state"))
-        })
+        .or_else(|| platform::home_dir().map(|path| path.join(".local/state")))
         .ok_or_else(|| "could not resolve the local CloudThinker state directory".to_string())?;
     let root = root.join("cloudthinker").join("cyber").join("runs");
     create_private_dir(&root)?;

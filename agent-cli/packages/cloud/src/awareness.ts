@@ -8,10 +8,6 @@ export const IDENTITY_UNKNOWN = "unknown (identity call failed)";
 
 export const LOCAL_TOOLS: string[] = ["bash", "read", "write", "edit", "grep", "find", "ls", "powershell"];
 
-// Strip OSC/CSI/other ANSI escape sequences, then zero-width and bidi format
-// characters, then any remaining C0/C1 control character (including line breaks)
-// becomes a space, so untrusted text cannot rewrite the terminal, hide behind
-// invisible characters, or draw a fake badge line.
 const TERMINAL_ESCAPE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][\s\S]*?\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
 const INVISIBLE_FORMAT = /[\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const CONTROL_CHAR = /[\u0000-\u001f\u007f-\u009f]/g;

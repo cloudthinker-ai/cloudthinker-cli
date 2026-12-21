@@ -1,8 +1,3 @@
-//! Repo-scoped `.cloudthinker.yaml` / `.cloudthinker.yml` discovery and validation.
-//!
-//! Lets engineers set folder-level defaults (`workspace`, `agent`, `format`, `url`)
-//! without mutating global auth or affecting other terminals.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -34,10 +29,6 @@ pub struct LoadedProjectConfig {
 }
 
 impl ProjectConfig {
-    /// Discover `.cloudthinker.yaml` (or `.cloudthinker.yml`) walking up from `start_dir`.
-    /// Stops after checking the repository root (a directory containing `.git`) and never
-    /// climbs into `$HOME` from a descendant directory so project overrides never leak
-    /// from unrelated parent folders.
     pub fn discover_from(start_dir: &Path) -> CtResult<Option<LoadedProjectConfig>> {
         let start_canon =
             std::fs::canonicalize(start_dir).unwrap_or_else(|_| start_dir.to_path_buf());
@@ -91,7 +82,7 @@ impl ProjectConfig {
                 path.display()
             )));
         }
-        let raw = std::fs::read_to_string(path).map_err(|err| {
+        let raw = crate::text_file::read_text_file(path).map_err(|err| {
             CtError::Usage(format!(
                 "Could not read project config {}: {err}",
                 path.display()

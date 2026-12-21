@@ -1,43 +1,4 @@
 #!/usr/bin/env python3
-"""Patch the 3.0 gaps `@apiture/openapi-down-convert` leaves behind.
-
-Run AFTER the 3.1→3.0 down-convert, on the pruned doc. Three progenitor
-blockers (arch plan §Codegen spike) plus one determinism fix:
-
-1. `anyOf`/`oneOf` carrying a `{"type": "null"}` member — Pydantic v2's nullable
-   idiom. Collapse to the single non-null subschema + `nullable: true`; a bare
-   two-member `[X, null]` becomes X with nullable set. Left alone, progenitor
-   emits an untagged enum for a value that is really "X or absent".
-2. Numeric `exclusiveMinimum`/`exclusiveMaximum` (3.1 number form) → 3.0 boolean
-   form (`minimum` + `exclusiveMinimum: true`). The down-converter misses some.
-3. Duplicate `operationId`s → de-duplicate by suffixing. The live app dedupes
-   via `custom_generate_unique_id`, so this is a no-op safety net (asserts none
-   were actually renamed unless the spec regresses).
-4. `info.title` → pinned constant. FastAPI takes it from `PROJECT_NAME`, which
-   differs per environment (CI exports `cloudthinker-ci`), so an unpinned title
-   makes the snapshot a function of the dumping env and `validate:cli-spec-drift`
-   reports drift on every run. The CLI's spec identity is fixed, not deploy-local.
-5. Remove the device-token endpoint's generic 422 response. Progenitor 0.14
-   supports one typed error body per operation; retaining the meaningful 400
-   device-poll response gives the client typed RFC 8628 errors, while malformed
-   local input is rejected before the request is sent.
-6. Remove a 422 response when its JSON schema is identical to the default error
-   response. Keeping both makes progenitor count two error variants and abort.
-7. Remove generic ApiErrorResponse defaults and ranges. Progenitor discards the
-   HTTP status when a typed error body fails to decode, so undeclared generic
-   errors must stay UnexpectedResponse during detail-only response migration.
-8. Add the old Cyber status words to the status enums. During the status
-   vocabulary expand step an older backend still answers with them, so the CLI
-   must parse both spellings until the contract step removes them.
-9. Make each renamed count optional and add its old name beside it, so the CLI
-   reads the new count and falls back to the old one from an older backend.
-10. Drop `nullable` from an optional header parameter. Progenitor already
-   wraps it in `Option`, and a nullable one becomes `Option<Option<T>>`, which
-   its header code cannot render.
-11. Make each newly added response field optional, so the CLI still reads the
-   answer from an older stable backend that does not send the field yet.
-"""
-
 from __future__ import annotations
 
 import json
@@ -86,16 +47,12 @@ def _fix_nullable(node: object) -> object:
         ):
             non_null = [{"type": "number"}]
         if len(non_null) == 1:
-            # Single real subschema: merge it up and mark nullable. Sibling
-            # keys (title, description, default) on `node` win over the member.
             merged = dict(non_null[0])
             merged["nullable"] = True
             for key, value in node.items():
                 if key != combinator:
                     merged.setdefault(key, value)
             return merged
-        # Multiple real subschemas stay a union; just drop the null member and
-        # flag nullable at the union level.
         node[combinator] = non_null
         node["nullable"] = True
     return node
@@ -136,8 +93,6 @@ def _dedupe_operation_ids(spec: dict) -> None:
                 renamed.append(op_id)
             seen.add(op_id)
     if renamed:
-        # The live app's custom_generate_unique_id already guarantees uniqueness;
-        # a rename here means the spec regressed and codegen fn names shifted.
         print(f"fixup_spec: WARNING deduped operationIds: {renamed}", file=sys.stderr)
 
 

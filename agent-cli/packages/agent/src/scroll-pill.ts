@@ -28,10 +28,6 @@ export function noteTranscriptUpdate(): void {
 	updates += 1;
 }
 
-export function transcriptUpdates(): number {
-	return updates;
-}
-
 export function pillLabel(unseen: number, shortcut: string): string {
 	const what = unseen > 0 ? `${unseen} new` : JUMP_LABEL;
 	return ` ↓ ${what}${shortcut ? ` · ${shortcut}` : ""} `;

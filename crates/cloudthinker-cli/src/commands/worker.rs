@@ -24,6 +24,16 @@ use worker_credentials::resolve_credential;
 
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(not(unix))]
+fn unsupported_platform() -> CtError {
+    let text = if cfg!(windows) {
+        "the worker is not available on Windows; run it in WSL2 or on a Linux host"
+    } else {
+        "worker requires Linux or macOS"
+    };
+    CtError::Usage(text.into())
+}
+
 #[derive(Debug, Args)]
 pub struct WorkerArgs {
     #[command(subcommand)]
@@ -32,66 +42,66 @@ pub struct WorkerArgs {
 
 #[derive(Debug, Subcommand)]
 enum WorkerCommand {
-    /// Create, list, or archive the environments this workspace can run work on.
+    #[doc = " Create, list, or archive the self-hosted sandboxes this workspace can run work on."]
     Outpost {
         #[command(subcommand)]
         command: OutpostCommand,
     },
-    /// Serve one folder on this machine as an environment worker until interrupted.
+    #[doc = " Serve one folder on this machine as a self-hosted sandbox worker until interrupted."]
     Start(StartArgs),
-    /// Keep a worker running under systemd --user or launchd.
+    #[doc = " Keep a worker running under systemd --user or launchd."]
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
     },
-    /// Check that this machine can run a worker and print one fix for each problem.
+    #[doc = " Check that this machine can run a worker and print one fix for each problem."]
     Doctor(DoctorArgs),
-    /// List or clean up the git worktrees this machine made for conversations.
+    #[doc = " List or clean up the git worktrees this machine made for conversations."]
     Worktrees {
         #[command(subcommand)]
         command: WorktreesCommand,
     },
-    /// Show one environment's availability as the workspace sees it.
+    #[doc = " Show one self-hosted sandbox's availability as the workspace sees it."]
     Status {
-        /// Environment UUID or exact name.
+        #[doc = " Self-hosted sandbox UUID or exact name."]
         #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
         outpost: String,
 
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Supervise one background command for a running worker.
+    #[doc = " Supervise one background command for a running worker."]
     #[command(hide = true)]
     BgShim(BgShimArgs),
-    /// Run one command inside the Landlock sandbox of a running worker.
+    #[doc = " Run one command inside the Landlock sandbox of a running worker."]
     #[command(hide = true)]
     SandboxExec(SandboxExecArgs),
-    /// Run the session-network HTTP egress proxy that enforces the host allowlist.
+    #[doc = " Run the session-network HTTP egress proxy that enforces the host allowlist."]
     #[command(hide = true)]
     EgressProxy(EgressProxyArgs),
 }
 
 #[derive(Debug, Subcommand)]
 enum WorktreesCommand {
-    /// List worktrees with their branch, last use, and whether they hold uncommitted changes.
+    #[doc = " List worktrees with their branch, last use, and whether they hold uncommitted changes."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Only this environment's worktrees: UUID or exact name.
+        #[doc = " Only this self-hosted sandbox's worktrees: UUID or exact name."]
         #[arg(long)]
         outpost: Option<String>,
 
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Remove worktrees unused for 14 days that have no uncommitted changes.
+    #[doc = " Remove worktrees unused for 14 days that have no uncommitted changes."]
     Prune {
-        /// Only this environment's worktrees: UUID or exact name.
+        #[doc = " Only this self-hosted sandbox's worktrees: UUID or exact name."]
         #[arg(long)]
         outpost: Option<String>,
 
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -99,32 +109,32 @@ enum WorktreesCommand {
 
 #[derive(Debug, Subcommand)]
 enum OutpostCommand {
-    /// Register a new environment and store its worker credential on this machine.
+    #[doc = " Register a new self-hosted sandbox and store its worker credential on this machine."]
     Create {
-        /// Display name, unique within the scope.
+        #[doc = " Display name, unique within the scope."]
         name: String,
 
-        /// Let the whole workspace run work on it instead of you alone.
+        #[doc = " Let the whole workspace run work on it instead of you alone."]
         #[arg(long)]
         shared: bool,
 
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// List the environments this workspace can run work on.
+    #[doc = " List the self-hosted sandboxes this workspace can run work on."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Retire an environment so no further work is routed to it.
+    #[doc = " Retire a self-hosted sandbox so no further work is routed to it."]
     Archive {
-        /// Environment UUID or exact name.
+        #[doc = " Self-hosted sandbox UUID or exact name."]
         outpost: String,
 
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -132,15 +142,15 @@ enum OutpostCommand {
 
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
-    /// Environment UUID or exact name; defaults to the only environment set up on this machine.
+    #[doc = " Self-hosted sandbox UUID or exact name; defaults to the only self-hosted sandbox set up on this machine."]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     outpost: Option<String>,
 
-    /// The folder you serve or plan to serve.
+    #[doc = " The folder you serve or plan to serve."]
     #[arg(long, default_value = ".")]
     workdir: PathBuf,
 
-    /// Print JSON on stdout instead of text.
+    #[doc = " Print JSON on stdout instead of text."]
     #[arg(long)]
     json: bool,
 }
@@ -168,55 +178,55 @@ enum LogFormat {
 
 #[derive(Debug, Args)]
 pub struct StartArgs {
-    /// Environment UUID or exact name; omit it only with `--register`.
+    #[doc = " Self-hosted sandbox UUID or exact name; omit it only with `--register`."]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     outpost: Option<String>,
 
-    /// The one folder file tools are confined to; shell commands run here.
+    #[doc = " The one folder file tools are confined to; shell commands run here."]
     #[arg(long)]
     workdir: PathBuf,
 
-    /// How many assignments this worker serves at once.
+    #[doc = " How many assignments this worker serves at once."]
     #[arg(long,default_value_t=4,value_parser=clap::value_parser!(u16).range(1..=32))]
     concurrency: u16,
 
-    /// One-time registration reference from the install command.
+    #[doc = " One-time registration reference from the install command."]
     #[arg(long, allow_hyphen_values = true)]
     register: Option<String>,
 
-    /// Short display name for the served folder. Defaults to `<folder> · <hostname>`.
+    #[doc = " Short display name for the served folder. Defaults to `<folder> · <hostname>`."]
     #[arg(long)]
     label: Option<String>,
 
-    /// Pass this variable's value from the worker's own environment to shell commands. Give the name only, not NAME=VALUE; repeat for more.
+    #[doc = " Pass this variable's value from the worker's own environment to shell commands. Give the name only, not NAME=VALUE; repeat for more."]
     #[arg(long = "env", value_name = "NAME")]
     env: Vec<String>,
 
-    /// Pass this shell's whole environment to shell commands.
+    #[doc = " Pass this shell's whole environment to shell commands."]
     #[arg(long)]
     inherit_env: bool,
 
-    /// Serve a replaced folder at --workdir as a new folder for this environment.
+    #[doc = " Serve a replaced folder at --workdir as a new folder for this self-hosted sandbox."]
     #[arg(long)]
     reset_folder: bool,
 
-    /// Print worker logs on stderr as plain text or as one JSON object per line.
+    #[doc = " Print worker logs on stderr as plain text or as one JSON object per line."]
     #[arg(long, value_enum, default_value_t = LogFormat::Text)]
     log_format: LogFormat,
 
-    /// Also print each file and shell step, for debugging.
+    #[doc = " Also print each file and shell step, for debugging."]
     #[arg(short, long)]
     verbose: bool,
 
-    /// Serve /healthz and /metrics on this address, for example 127.0.0.1:9464.
+    #[doc = " Serve /healthz and /metrics on this address, for example 127.0.0.1:9464."]
     #[arg(long)]
     health_addr: Option<SocketAddr>,
 
-    /// Read the worker credential from this machine's worker store, as an installed service does.
+    #[doc = " Read the worker credential from this machine's worker store, as an installed service does."]
     #[arg(long, hide = true)]
     stored_credential: bool,
 
-    /// Run the worker as a background service that keeps running after you close this terminal.
+    #[doc = " Run the worker as a background service that keeps running after you close this terminal."]
     #[arg(
         long,
         conflicts_with_all = ["env", "inherit_env", "reset_folder", "log_format", "verbose", "health_addr", "stored_credential"]
@@ -226,22 +236,22 @@ pub struct StartArgs {
 
 #[derive(Debug, Args)]
 pub struct BgShimArgs {
-    /// The task's private state directory, holding its command file.
+    #[doc = " The task's private state directory, holding its command file."]
     #[arg(long)]
     pub task_dir: PathBuf,
-    /// Stop the command after this many seconds.
+    #[doc = " Stop the command after this many seconds."]
     #[arg(long)]
     pub timeout_secs: u64,
-    /// Run the command inside the Landlock sandbox.
+    #[doc = " Run the command inside the Landlock sandbox."]
     #[arg(long)]
     pub sandbox: bool,
-    /// Let the sandboxed command read and run files beneath this path; repeat for more.
+    #[doc = " Let the sandboxed command read and run files beneath this path; repeat for more."]
     #[arg(long, value_name = "PATH", requires = "sandbox")]
     pub read: Vec<PathBuf>,
-    /// Let the sandboxed command read and write files beneath this path; repeat for more.
+    #[doc = " Let the sandboxed command read and write files beneath this path; repeat for more."]
     #[arg(long, value_name = "PATH", requires = "sandbox")]
     pub write: Vec<PathBuf>,
-    /// Run the command inside this session container instead of on this machine.
+    #[doc = " Run the command inside this session container instead of on this machine."]
     #[arg(
         long,
         value_name = "NAME",
@@ -249,29 +259,29 @@ pub struct BgShimArgs {
         requires_all = ["container_runtime", "container_cwd"]
     )]
     pub container: Option<String>,
-    /// The Docker program that reaches the session container.
+    #[doc = " The Docker program that reaches the session container."]
     #[arg(long, value_name = "PATH", requires = "container")]
     pub container_runtime: Option<PathBuf>,
-    /// The folder inside the session container where the command starts.
+    #[doc = " The folder inside the session container where the command starts."]
     #[arg(long, value_name = "PATH", requires = "container")]
     pub container_cwd: Option<PathBuf>,
-    /// Pass this environment variable into the session container; repeat for more.
+    #[doc = " Pass this environment variable into the session container; repeat for more."]
     #[arg(long = "container-env", value_name = "KEY", requires = "container")]
     pub container_env: Vec<String>,
 }
 
 #[derive(Debug, Args)]
 pub struct SandboxExecArgs {
-    /// Only check that this machine fully enforces the sandbox, then exit.
+    #[doc = " Only check that this machine fully enforces the sandbox, then exit."]
     #[arg(long, conflicts_with_all = ["read", "write", "command"])]
     pub probe: bool,
-    /// Let the command read and run files beneath this path; repeat for more.
+    #[doc = " Let the command read and run files beneath this path; repeat for more."]
     #[arg(long, value_name = "PATH")]
     pub read: Vec<PathBuf>,
-    /// Let the command read and write files beneath this path; repeat for more.
+    #[doc = " Let the command read and write files beneath this path; repeat for more."]
     #[arg(long, value_name = "PATH")]
     pub write: Vec<PathBuf>,
-    /// The program to run and its arguments, after `--`.
+    #[doc = " The program to run and its arguments, after `--`."]
     #[arg(last = true, required_unless_present = "probe")]
     pub command: Vec<std::ffi::OsString>,
 }
@@ -300,7 +310,7 @@ async fn doctor(base_url: &str, args: DoctorArgs) -> ExitCode {
 
 #[cfg(not(unix))]
 async fn doctor(_base_url: &str, _args: DoctorArgs) -> ExitCode {
-    exit::report(&CtError::Usage("worker requires Linux or macOS".into()))
+    exit::report(&unsupported_platform())
 }
 
 async fn execute(base_url: &str, workspace: Option<&str>, args: WorkerArgs) -> CtResult<()> {
@@ -380,12 +390,15 @@ async fn execute(base_url: &str, workspace: Option<&str>, args: WorkerArgs) -> C
             let status = statuses
                 .iter()
                 .find(|status| status.choice.target_id == target_id)
-                .ok_or_else(|| CtError::Usage("outpost not found".into()))?;
+                .ok_or_else(|| CtError::Usage(OUTPOST_NOT_FOUND.into()))?;
             output::emit_worker(status, &output::outpost_status_text(status), json)
                 .map_err(CtError::Store)
         }
     }
 }
+
+const OUTPOST_NOT_FOUND: &str =
+    "outpost not found. List self-hosted sandboxes with `cloudthinker worker outpost ls`.";
 
 fn resolve<'a>(
     choices: &'a [api::ExecutorChoicePublic],
@@ -400,9 +413,10 @@ fn resolve<'a>(
         .collect();
     match matches.as_slice() {
         [choice] => Ok(choice),
-        [] => Err(CtError::Usage("outpost not found".into())),
+        [] => Err(CtError::Usage(OUTPOST_NOT_FOUND.into())),
         _ => Err(CtError::Usage(
-            "environment name is ambiguous; use its id".into(),
+            "self-hosted sandbox name is ambiguous; use its id. List ids with `cloudthinker worker outpost ls --json`."
+                .into(),
         )),
     }
 }
@@ -694,7 +708,7 @@ async fn start(base_url: &str, workspace: Option<&str>, mut args: StartArgs) -> 
 
 #[cfg(not(unix))]
 async fn start(_base_url: &str, _workspace: Option<&str>, _args: StartArgs) -> CtResult<()> {
-    Err(CtError::Usage("worker requires Linux or macOS".into()))
+    Err(unsupported_platform())
 }
 
 #[cfg(unix)]
@@ -824,7 +838,7 @@ fn idle_text(last_used: u64) -> String {
 
 #[cfg(not(unix))]
 fn worktrees(_base_url: &str, _command: WorktreesCommand) -> CtResult<()> {
-    Err(CtError::Usage("worker requires Linux or macOS".into()))
+    Err(unsupported_platform())
 }
 
 #[cfg(unix)]
@@ -834,7 +848,7 @@ async fn bg_shim(args: BgShimArgs) -> CtResult<()> {
 
 #[cfg(not(unix))]
 async fn bg_shim(_args: BgShimArgs) -> CtResult<()> {
-    Err(CtError::Usage("worker requires Linux or macOS".into()))
+    Err(unsupported_platform())
 }
 
 #[cfg(unix)]
@@ -864,13 +878,13 @@ fn sandbox_exec(_args: SandboxExecArgs) -> CtResult<()> {
 
 #[derive(Debug, Args)]
 pub struct EgressProxyArgs {
-    /// Address and port to listen on.
+    #[doc = " Address and port to listen on."]
     #[arg(long)]
     pub listen: std::net::SocketAddr,
-    /// File with one allowed host pattern per line.
+    #[doc = " File with one allowed host pattern per line."]
     #[arg(long)]
     pub allowlist_file: PathBuf,
-    /// Destination port to allow; repeat for more (default 80 and 443).
+    #[doc = " Destination port to allow; repeat for more (default 80 and 443)."]
     #[arg(long = "allow-port")]
     pub allow_port: Vec<u16>,
 }
@@ -884,7 +898,7 @@ async fn egress_proxy(args: EgressProxyArgs) -> CtResult<()> {
 
 #[cfg(not(unix))]
 async fn egress_proxy(_args: EgressProxyArgs) -> CtResult<()> {
-    Err(CtError::Usage("worker requires Linux or macOS".into()))
+    Err(unsupported_platform())
 }
 
 #[cfg(test)]
@@ -942,12 +956,12 @@ mod tests {
 
         let ambiguous = resolve(&choices, "build").unwrap_err();
         assert!(
-            matches!(&ambiguous, CtError::Usage(message) if message.contains("ambiguous")),
+            matches!(&ambiguous, CtError::Usage(message) if message.contains("ambiguous") && message.contains("`cloudthinker worker outpost ls --json`")),
             "got {ambiguous:?}"
         );
         let missing = resolve(&choices, "release").unwrap_err();
         assert!(
-            matches!(&missing, CtError::Usage(message) if message == "outpost not found"),
+            matches!(&missing, CtError::Usage(message) if message == OUTPOST_NOT_FOUND),
             "got {missing:?}"
         );
     }

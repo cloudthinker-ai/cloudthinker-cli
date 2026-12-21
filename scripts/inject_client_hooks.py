@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Append the hand-written `ClientHooks` impl to the generated `cloudthinker-api` lib.rs.
-
-The orphan rule keeps the impl inside the generated crate, and `make gen`
-deletes that crate first, so the hook source lives in `client_hooks.rs` and
-this step re-appends it. The hook sends the CLI version and
-command headers, and reports each call with its route template, read from the
-committed snapshot into `ROUTES`. Idempotent.
-"""
-
 from __future__ import annotations
 
 import json

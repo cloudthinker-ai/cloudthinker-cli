@@ -1,3 +1,8 @@
+## [0.13.15]
+
+- On Windows, accept the CLI's drive-letter path, open links with the system URL handler, and tell the model to use PowerShell when it is the shell (APT-6105).
+- Internal cleanup: shared settings and skill helpers and dead exports; no behaviour change.
+
 ## [0.13.10]
 
 - Terminal agents can now check a Connection's saved status without running a live Test, and run Test by UUID, short ID, alias, name, unique prefix, batch list, or failed-only filter.

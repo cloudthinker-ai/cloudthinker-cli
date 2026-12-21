@@ -5,13 +5,16 @@ import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export const CLOUD_DEFAULT_KEY = "cloudDefault";
 
+export function mergedSettings(
+	settings: Pick<SettingsManager, "getGlobalSettings" | "getProjectSettings">,
+): Record<string, unknown> {
+	return { ...settings.getGlobalSettings(), ...settings.getProjectSettings() } as Record<string, unknown>;
+}
+
 export function cloudDefaultEnabled(cwd: string, projectTrusted = true): boolean {
 	try {
 		const settings = SettingsManager.create(cwd, getAgentDir(), { projectTrusted });
-		const merged = {
-			...settings.getGlobalSettings(),
-			...settings.getProjectSettings(),
-		} as Record<string, unknown>;
+		const merged = mergedSettings(settings);
 		return merged[CLOUD_DEFAULT_KEY] !== false;
 	} catch {
 		return true;
@@ -31,7 +34,7 @@ export function resolveCloudEnabled(
 const INTRO_FILE = "intro-version";
 
 export function isMissingFile(error: unknown): boolean {
-	return error instanceof Error && "code" in error && error.code === "ENOENT";
+	return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "ENOENT";
 }
 
 export function introDue(version: string, everyLaunch: boolean): boolean {

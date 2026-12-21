@@ -1,9 +1,3 @@
-//! Rendering: one JSON path, plus human helpers that respect stdout purity.
-//!
-//! Invariant (CA-CLI-10): in human mode `chat -p` writes ONLY the answer to
-//! stdout so the result is pipeable. Progress, status, warnings, and errors all
-//! go to stderr. `--json` writes exactly one envelope to stdout.
-
 use std::io::{self, IsTerminal, Write};
 
 use crate::engine::local_review::LocalReviewResult;
@@ -55,11 +49,6 @@ pub use worker_console::{
     worker_header_lines,
 };
 
-/// Write one line to `out`, treating a broken pipe (the reader hung up, e.g.
-/// piping into `head`) as success per Unix convention rather than an error
-/// for the caller to report. Any other write failure surfaces so the
-/// automation contract holds: a script can trust that a non-zero exit means
-/// the output didn't make it out.
 fn write_line(out: &mut impl Write, line: &str) -> Result<(), String> {
     match writeln!(out, "{line}") {
         Ok(()) => Ok(()),
@@ -68,7 +57,6 @@ fn write_line(out: &mut impl Write, line: &str) -> Result<(), String> {
     }
 }
 
-/// The `--json` envelope, using the API's field names verbatim.
 #[derive(Debug, Serialize)]
 pub struct ChatEnvelope<'a> {
     pub run_id: Uuid,
@@ -94,7 +82,6 @@ impl<'a> ChatEnvelope<'a> {
     }
 }
 
-/// The immediate `chat -p --no-wait --json` response.
 #[derive(Debug, Serialize)]
 pub struct ChatSubmittedEnvelope {
     pub run_id: Uuid,
@@ -114,35 +101,26 @@ impl From<&SubmittedRun> for ChatSubmittedEnvelope {
     }
 }
 
-/// The single JSON output path (no per-command `--json` branches beyond this).
-/// Shares `write_line`'s broken-pipe tolerance with human-mode output, so
-/// `cloudthinker ... --json | head` exits 0 the same way human mode does.
 pub fn emit_json<T: Serialize>(value: &T) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     emit_json_to(&mut out, value)
 }
 
-/// Writer-generic core of [`emit_json`], extracted for testing.
 fn emit_json_to<T: Serialize>(out: &mut impl Write, value: &T) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     write_line(out, &text)
 }
 
-/// Write the bare answer to stdout (`chat -p` human mode). Nothing else.
 pub fn print_answer(answer: &str) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(&mut out, &terminal_lines(answer))
 }
 
-/// Write the raw access token to stdout, verbatim and alone. It is a secret a
-/// caller pipes into a bearer header, so it is never labeled, colored, or
-/// sanitized, and it never reaches stderr or a log.
 pub fn print_access_token(token: &str) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(&mut out, token)
 }
 
-/// Write the identifiers needed to observe an asynchronously submitted run.
 pub fn print_submitted(run: &SubmittedRun) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(
@@ -157,7 +135,6 @@ pub fn print_submitted(run: &SubmittedRun) -> Result<(), String> {
     )
 }
 
-/// Human table for `chat ls`. An empty result produces empty stdout.
 pub fn print_run_list(runs: &[RunListItem]) -> Result<(), String> {
     let spec = crate::engine::render::TableSpec {
         name: "runs",
@@ -290,7 +267,6 @@ pub fn print_recommendation_list(recommendations: &[RecommendationView]) -> Resu
     crate::engine::render::render_list(&spec, &recommendations, false)
 }
 
-/// Stable machine-readable continuation hint for every terminal run.
 pub fn continuation_hint(conversation_id: Option<Uuid>, web_url: Option<&str>) {
     let conversation_id = conversation_id.map_or_else(|| "-".to_string(), |id| id.to_string());
     let web_url = web_url.map_or_else(|| "-".to_string(), terminal_text);
@@ -367,7 +343,6 @@ pub fn shell_word(value: &str) -> String {
     }
 }
 
-/// Strip terminal control and Unicode bidi-control characters from server text.
 pub fn terminal_text(value: &str) -> String {
     value
         .chars()
@@ -390,7 +365,6 @@ fn terminal_safe(character: char) -> bool {
         )
 }
 
-/// Write one human-mode result line to stdout (`update`'s outcome message).
 pub fn print_update_result(message: &str) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(&mut out, message)
@@ -418,14 +392,13 @@ pub fn print_lines(lines: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// What a failed run's `failure_kind` means for the user, and what to do next.
 pub fn failure_reason(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "quota_exceeded" => {
-            "Your organization is out of credits. Add credits or turn on Pay-As-You-Go in Billing, then try again."
+            "This workspace is out of credits. An organization owner can add credits in Billing, then try again."
         }
         "license_refused" => {
-            "This install's license does not allow this run. Ask an admin to update the license on the License page."
+            "This install's license does not allow this run. Ask an install administrator to update the license on the License page."
         }
         "stream_already_active" => {
             "Another run is still working in this conversation. Wait for it to finish, then try again."
@@ -434,7 +407,7 @@ pub fn failure_reason(kind: &str) -> Option<&'static str> {
             "The conversation is too long for the AI model. Start a new chat instead of continuing this one."
         }
         "authentication" => {
-            "The AI model provider refused the sign-in. Ask a workspace admin to check the AI model settings."
+            "The AI model provider refused the key for this run. If your organization uses its own model key, an organization owner can check it under Organization settings > BYOK. Otherwise, contact CloudThinker support, or your install administrator on a self-hosted install."
         }
         "run_deadline" => {
             "The run reached its time limit. Open it in the browser to see where it stopped."
@@ -451,14 +424,32 @@ pub fn failure_reason(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// Human summary for `chat status` (goes to stdout — it is the command's output).
+pub fn run_failure_message(view: &RunView) -> String {
+    let kind = view.failure_kind.as_deref();
+    if matches!(kind, Some("quota_exceeded" | "license_refused"))
+        && let Some(msg) = view.message.as_deref().map(str::trim)
+        && !msg.is_empty()
+        && msg != "the run failed"
+        && Some(msg) != kind
+    {
+        return terminal_text(msg);
+    }
+    match kind.and_then(failure_reason) {
+        Some(reason) => reason.to_owned(),
+        None => {
+            let detail = view.message.as_deref().unwrap_or("the run failed");
+            let suffix = kind.map(|k| format!(" ({k})")).unwrap_or_default();
+            format!("{}{suffix}", terminal_text(detail))
+        }
+    }
+}
+
 pub fn print_status_summary(view: &RunView) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(&mut out, &format!("run:    {}", view.run_id))?;
     write_line(&mut out, &format!("status: {}", status_label(view.status)))?;
-    if let Some(kind) = &view.failure_kind {
-        let reason = failure_reason(kind).map_or_else(|| terminal_text(kind), str::to_owned);
-        write_line(&mut out, &format!("reason: {reason}"))?;
+    if view.failure_kind.is_some() || (view.status == RunStatus::Failed && view.message.is_some()) {
+        write_line(&mut out, &format!("reason: {}", run_failure_message(view)))?;
     }
     if let Some(url) = &view.web_url
         && view.status == RunStatus::RequiredApproval
@@ -473,7 +464,6 @@ pub fn print_status_summary(view: &RunView) -> Result<(), String> {
     Ok(())
 }
 
-/// The `review` `--json` envelope, using the API's field names verbatim.
 #[derive(Debug, Serialize)]
 pub struct ReviewEnvelope<'a> {
     pub mr_iid: i64,
@@ -508,8 +498,6 @@ impl<'a> ReviewEnvelope<'a> {
     }
 }
 
-/// Human summary for `review status`/`review watch` (goes to stdout — it is
-/// the command's output).
 pub fn print_review_status_summary(view: &ReviewView) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(
@@ -600,7 +588,6 @@ fn write_review_attempts(
     Ok(())
 }
 
-/// Human one-liner for `cyber run launch` (stdout).
 pub fn print_cyber_run(run: &CyberRun) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(
@@ -721,8 +708,6 @@ pub fn print_cyber_export(export: &CyberExport) -> Result<(), String> {
     )
 }
 
-/// Human to-do list for `cyber probe plan` (stdout): the checks the backend wants
-/// run on this machine.
 pub fn print_work_plan(plan: &WorkPlan) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     for line in work_plan_lines(plan) {
@@ -761,7 +746,6 @@ fn work_plan_lines(plan: &WorkPlan) -> Vec<String> {
     lines
 }
 
-/// Human coverage summary for `cyber probe coverage` / `cyber probe exec` (stdout).
 pub fn print_coverage_report(report: &CoverageReport) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     let coverage = &report.coverage;
@@ -814,8 +798,6 @@ pub fn print_coverage_report(report: &CoverageReport) -> Result<(), String> {
     Ok(())
 }
 
-/// Human attack-surface overview for `cyber probe surface` (stdout): the
-/// distribution an agent authors themes against, as a readable JSON block.
 pub fn print_surface(surface: &Surface) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(
@@ -826,8 +808,6 @@ pub fn print_surface(surface: &Surface) -> Result<(), String> {
     write_line(&mut out, &terminal_lines(&body))
 }
 
-/// Human lane assignment for `cyber probe partition` (stdout): one row per
-/// theme lane a scout owns, plus any advisory over-cap notes.
 pub fn print_partition(partition: &Partition) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(
@@ -873,7 +853,6 @@ fn coverage_status_label(status: CoverageStatus) -> &'static str {
     }
 }
 
-/// The `--json` envelope for `cyber session`: the run binding plus the entries.
 #[derive(Debug, Serialize)]
 pub struct CyberSessionEnvelope<'a> {
     pub run_id: Uuid,
@@ -882,10 +861,6 @@ pub struct CyberSessionEnvelope<'a> {
     pub truncated: bool,
 }
 
-/// Human transcript for `cyber run session` (stdout). Walks the active branch from
-/// the newest entry back through `parent_id`, so a pi `/tree` jump does not
-/// replay a dead branch. Only `message` entries render; everything else is
-/// session bookkeeping the terminal does not need to re-read.
 pub fn print_cyber_session(run: &CyberRun, entries: &[CyberSessionEntry]) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(&mut out, &format!("run:     {}", run.run_id))?;
@@ -975,7 +950,6 @@ fn truncate(value: &str, max: usize) -> String {
     out
 }
 
-/// Human summary of the target and profile bound to this session.
 pub fn print_run_brief(brief: &CyberRunBrief) -> Result<(), String> {
     print_lines(&run_brief_lines(brief))
 }
@@ -1024,7 +998,6 @@ fn run_brief_lines(brief: &CyberRunBrief) -> Vec<String> {
     lines
 }
 
-/// Human receipt for `cyber run evidence` (stdout).
 pub fn print_evidence_receipt(receipt: &EvidenceReceipt) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     write_line(
@@ -1053,7 +1026,6 @@ pub fn print_evidence_receipt(receipt: &EvidenceReceipt) -> Result<(), String> {
     Ok(())
 }
 
-/// Human outcome for `cyber run settle` (stdout).
 pub fn print_settle_result(result: &SettleResult) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     if result.settled {
@@ -1082,8 +1054,6 @@ fn cyber_host_label(host: CyberExecutionHost) -> &'static str {
     }
 }
 
-/// Human findings list for `review findings` (stdout), worst-severity first —
-/// `view.findings` is already sorted that way (CA-RV-2).
 pub fn print_review_findings(view: &ReviewView) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     if view.findings.is_empty() {
@@ -1175,7 +1145,6 @@ fn review_verdict_label(verdict: ReviewVerdict) -> &'static str {
     }
 }
 
-/// Progress note to stderr (skipped in `--json` mode by the caller).
 pub fn progress(message: &str) {
     eprintln!("{}", terminal_lines(message));
 }
@@ -1265,7 +1234,6 @@ pub fn done(message: &str) {
     labeled_eprintln("✓", AnsiColors::Green, message);
 }
 
-/// One labeled stderr line; color is suppressed off-TTY and under NO_COLOR.
 fn labeled_eprintln(label: &str, color: AnsiColors, message: &str) {
     let message = terminal_lines(message);
     if stderr_supports_color() {
@@ -1275,7 +1243,6 @@ fn labeled_eprintln(label: &str, color: AnsiColors, message: &str) {
     }
 }
 
-/// A one-line error to stderr.
 pub fn eprintln_error(message: &str) {
     labeled_eprintln("error:", AnsiColors::Red, message);
 }
@@ -1298,7 +1265,6 @@ pub fn worker_debug(message: &str) {
     }
 }
 
-/// A one-line warning to stderr.
 pub fn warn(message: &str) {
     labeled_eprintln("warning:", AnsiColors::Yellow, message);
 }
@@ -1334,9 +1300,6 @@ pub fn emit_worker<T: Serialize>(value: &T, human: &str, json: bool) -> Result<(
     }
 }
 
-/// Human lines for `worker outpost` and `worker status`. Every outpost name is
-/// workspace-supplied, so each one reaches the terminal through
-/// [`terminal_text`].
 pub fn outpost_created_line(name: &str, target_id: Uuid) -> String {
     format!(
         "Created outpost {}; start it with cloudthinker worker start --outpost {target_id} --workdir <directory>",
@@ -1558,7 +1521,6 @@ fn cloud_write_lines(value: &cloudthinker_client::cloud_types::AgentCliWritePubl
 mod tests {
     use super::*;
 
-    /// A `Write` double that always fails with the configured error kind.
     struct FailingWriter(io::ErrorKind);
 
     impl Write for FailingWriter {
@@ -1571,9 +1533,6 @@ mod tests {
         }
     }
 
-    // [ISSUE-4]: a broken pipe (the reader hung up, e.g. `| head`) is the
-    // normal Unix shutdown path for a pipeline, not a failure the CLI should
-    // report or exit non-zero for.
     #[test]
     fn chat_and_review_envelopes_keep_their_json_bytes() {
         let run_id = Uuid::parse_str("a1111111-1111-4111-8111-111111111111").unwrap();
@@ -1654,16 +1613,12 @@ mod tests {
         assert_eq!(write_line(&mut out, "hello"), Ok(()));
     }
 
-    // Any other write failure must surface so a script relying on the exit
-    // code can tell the output didn't make it out.
     #[test]
     fn write_line_surfaces_other_errors() {
         let mut out = FailingWriter(io::ErrorKind::PermissionDenied);
         assert!(write_line(&mut out, "hello").is_err());
     }
 
-    // `--json` and human output must agree on broken-pipe tolerance,
-    // otherwise `chat -p --json | head` exits non-zero for a successful run.
     #[test]
     fn emit_json_treats_broken_pipe_as_success() {
         let mut out = FailingWriter(io::ErrorKind::BrokenPipe);

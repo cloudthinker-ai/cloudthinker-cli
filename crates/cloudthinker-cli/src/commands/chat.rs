@@ -1,5 +1,3 @@
-//! Headless chat submit, continuation, status, and run-list commands.
-
 use std::future::Future;
 use std::io::Write;
 use std::pin::Pin;
@@ -17,6 +15,8 @@ use crate::engine::output::{self, ChatEnvelope, ChatSubmittedEnvelope};
 use crate::engine::watch::{Poll, WatchConfig, watch};
 
 use super::build_client;
+
+const WRONG_WORKSPACE_HINT: &str = "It may belong to another workspace. Check the active one with `cloudthinker whoami`, then switch with `cloudthinker workspace use <workspace>`.";
 
 pub async fn run_trace(
     base_url: &str,
@@ -73,7 +73,6 @@ pub struct PromptOptions<'a> {
     pub timeout_secs: u64,
 }
 
-/// Submit a prompt, watch to a terminal state, print the result.
 pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
     if let Err(error) = CtClient::validate_prompt(options.prompt) {
         return exit::report(&error);
@@ -101,6 +100,7 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
         Ok(submitted) => submitted,
         Err(CtError::Api { status: 404, .. }) if options.continue_id.is_some() => {
             output::eprintln_error("conversation or run not found");
+            output::progress(WRONG_WORKSPACE_HINT);
             return ExitCode::JobFailed;
         }
         Err(err) => return exit::report(&err),
@@ -405,9 +405,12 @@ async fn watch_run(
                 }
                 let approval = match client.get_run_approval(run_id).await {
                     Ok(approval) => approval,
-                    Err(CtError::Api {
-                        status: 403 | 404, ..
-                    }) => {
+                    Err(
+                        CtError::Api {
+                            status: 403 | 404, ..
+                        }
+                        | CtError::WorkspaceAccess(_),
+                    ) => {
                         return Ok(Poll::Terminal((view, None)));
                     }
                     Err(error) => return Err(error),
@@ -449,7 +452,17 @@ async fn watch_run(
         {
             Ok(()) => true,
             Err(CtError::Api { status: 409, .. }) => false,
-            Err(CtError::Api { status: 403, .. }) => {
+            Err(CtError::WorkspaceAccess(line)) => {
+                output::progress(&line);
+                return Ok(view);
+            }
+            Err(CtError::Api {
+                status: 403,
+                detail,
+            }) => {
+                if let Some(line) = detail {
+                    output::progress(&line);
+                }
                 output::progress("Ask someone with approval access to open the run.");
                 return Ok(view);
             }
@@ -469,8 +482,6 @@ async fn watch_run(
 
 async fn ask_run_decision(pending: RunPendingApproval) -> Option<(String, RunApprovalDecision)> {
     let (send, receive) = tokio::sync::oneshot::channel();
-    // An input read can outlive the wait. Keep it off Tokio's blocking pool so
-    // a timeout or Ctrl-C can exit without waiting for another line of input.
     std::thread::Builder::new()
         .spawn(move || {
             let choice = output::prompt_run_approval(&pending);
@@ -495,7 +506,6 @@ fn waiting_line(status: Option<RunStatus>, elapsed: Duration) -> String {
     }
 }
 
-/// Show a single run's current status.
 pub async fn run_status(
     base_url: &str,
     workspace: Option<&str>,
@@ -539,19 +549,17 @@ pub async fn run_status(
             if view.status.is_terminal() {
                 output::continuation_hint(view.conversation_id, view.web_url.as_deref());
             }
-            // `chat status` is a read: a successful fetch exits 0 regardless of
-            // the run's own status (CA-CLI-16).
             ExitCode::Ok
         }
         Err(CtError::Api { status: 404, .. }) => {
             output::eprintln_error(&format!("run not found: {run_id}"));
+            output::progress(WRONG_WORKSPACE_HINT);
             ExitCode::JobFailed
         }
         Err(err) => exit::report(&err),
     }
 }
 
-/// List recent headless runs, optionally within one conversation.
 pub async fn run_list(
     base_url: &str,
     workspace: Option<&str>,
@@ -581,7 +589,6 @@ pub async fn run_list(
     }
 }
 
-/// Render a terminal run and pick its exit code.
 fn finish_with_options(view: &RunView, json: bool, suppress_answer_stdout: bool) -> ExitCode {
     finish_with_mode(view, json, suppress_answer_stdout, false)
 }
@@ -621,16 +628,7 @@ fn finish_with_mode(
         }
         RunStatus::Failed => {
             if !json {
-                let kind = view.failure_kind.as_deref();
-                let line = match kind.and_then(output::failure_reason) {
-                    Some(reason) => reason.to_owned(),
-                    None => {
-                        let detail = view.message.as_deref().unwrap_or("the run failed");
-                        let suffix = kind.map(|k| format!(" ({k})")).unwrap_or_default();
-                        format!("{detail}{suffix}")
-                    }
-                };
-                output::eprintln_error(&line);
+                output::eprintln_error(&output::run_failure_message(view));
             }
             ExitCode::JobFailed
         }
@@ -651,7 +649,6 @@ fn finish_with_mode(
             }
             ExitCode::JobFailed
         }
-        // Non-terminal states never reach `finish` (watch only yields terminal).
         RunStatus::Pending | RunStatus::Running => ExitCode::JobFailed,
     }
 }

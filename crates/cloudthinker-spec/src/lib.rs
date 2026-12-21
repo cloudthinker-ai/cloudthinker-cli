@@ -23,8 +23,6 @@ pub fn parse(bytes: &[u8]) -> Result<OperationTable, SpecError> {
     build_table(&spec).map_err(SpecError::Invalid)
 }
 
-// --- spec subset ------------------------------------------------------------
-
 #[derive(Deserialize)]
 struct Spec {
     #[serde(default)]
@@ -88,7 +86,6 @@ struct RawOperation {
     responses: BTreeMap<String, RawResponse>,
     #[serde(rename = "x-permission")]
     permission: Option<String>,
-    /// What servers before the workspace-role change call `x-permission`.
     #[serde(rename = "x-scope")]
     legacy_scope: Option<String>,
     #[serde(rename = "x-confirm", default)]
@@ -187,8 +184,6 @@ impl fmt::Display for Scalar {
     }
 }
 
-// --- the table --------------------------------------------------------------
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OperationTable {
     pub base_path: String,
@@ -272,8 +267,6 @@ pub struct Body {
     pub required: bool,
 }
 
-// --- problems ---------------------------------------------------------------
-
 #[derive(Debug)]
 pub struct Issue {
     pub at: String,
@@ -355,8 +348,6 @@ impl fmt::Display for Issue {
         }
     }
 }
-
-// --- building ---------------------------------------------------------------
 
 fn build_table(spec: &Spec) -> Result<OperationTable, Vec<Issue>> {
     let mut issues = Vec::new();
@@ -759,8 +750,6 @@ fn is_cursor_page(spec: &Spec, schema: &Schema, depth: u8) -> bool {
         Err(_) => false,
     }
 }
-
-// --- calling ----------------------------------------------------------------
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PathError {
@@ -1279,7 +1268,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/reviews/items/unknown/route"),
             ),
         ];
-        // Also test deserialized OperationTable where OnceLock starts empty.
         let serialized = serde_json::to_vec(&table).unwrap_or_default();
         let roundtrip: Option<OperationTable> = serde_json::from_slice(&serialized).ok();
         assert!(roundtrip.is_some());

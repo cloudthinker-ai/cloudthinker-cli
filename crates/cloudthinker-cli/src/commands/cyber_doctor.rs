@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use cloudthinker_client::doctor::{Area, Cause, Check, Fix, Report, Status};
 use cloudthinker_client::{install_tool, installed_tool_binary, tools_bin_root};
@@ -330,7 +330,7 @@ fn resolve_tool(
 }
 
 fn discovery_python_ready() -> bool {
-    Command::new("python3")
+    crate::engine::platform::python_command()
         .args([
             "-I",
             "-c",

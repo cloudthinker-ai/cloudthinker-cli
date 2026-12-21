@@ -1,26 +1,3 @@
-//! Cyber's local setup facts inside the shared CLI project config.
-//!
-//! The file is `.cloudthinker/config.toml` (project) or `~/.cloudthinker/config.toml`
-//! (user), and Cyber owns the `[cyber]` and `[cyber.auth]` tables inside it. The
-//! `cyber config` surface and `CyberConfigSnapshot` speak leaf keys (`app`,
-//! `auth.primary`); the `cyber.` prefix is added on write and stripped on read,
-//! so the file can carry other features' tables beside Cyber's.
-//!
-//! `[cyber.auth]` maps a test identity's role to the environment variable that
-//! holds its auth header (`primary = "CYBER_PRIMARY_AUTH"`), so an authorization
-//! test drives several identities from one line each. Every value under `auth.`
-//! is an env-var name, never a secret; the header's shape stays in the env. A
-//! project file comes from the repository, so its identities must name a
-//! `CYBER_<ROLE>_AUTH` variable; only the user file may name any variable.
-//!
-//! This is intentionally a small line-oriented TOML editor. Preserving the
-//! original lines keeps comments and unrelated keys intact without introducing a
-//! second configuration parser.
-//!
-//! A fact resolves by precedence: an explicit config value wins over an
-//! auto-derived default (see `effective_values`), so the file stays one line in
-//! the common case yet every derived value stays overridable.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -432,7 +409,7 @@ fn project_path() -> PathBuf {
 }
 
 fn user_path() -> PathBuf {
-    config_path(std::env::var_os("HOME").map(PathBuf::from))
+    config_path(crate::engine::platform::home_dir())
 }
 
 fn trusted_project_values(values: BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -522,7 +499,7 @@ fn valid_env_name(value: &str) -> bool {
 }
 
 fn read_values(path: &Path) -> BTreeMap<String, String> {
-    let Ok(content) = fs::read_to_string(path) else {
+    let Ok(content) = cloudthinker_client::text_file::read_text_file(path) else {
         return BTreeMap::new();
     };
     let mut section = None;
@@ -825,7 +802,6 @@ mod tests {
     fn an_identity_value_must_be_an_env_var_name() {
         assert!(is_auth_key("auth.primary"));
         assert!(!is_auth_key("app"));
-        // The value the guard checks is the env-var name, never the secret.
         assert!(!valid_env_name("Bearer eyJ..."));
         assert!(valid_env_name("CYBER_PRIMARY_AUTH"));
     }

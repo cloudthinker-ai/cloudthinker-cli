@@ -87,10 +87,6 @@ function matchPromptsDetailed(prompts: readonly SearchablePrompt[], query: strin
 		.map((prompt) => prompt.text);
 }
 
-export function matchPrompts(prompts: readonly string[], query: string): string[] {
-	return matchPromptsDetailed(searchable(prompts), query);
-}
-
 export class PromptSearch implements Component {
 	private readonly prompts: readonly string[];
 	private readonly searchable: SearchablePrompt[];

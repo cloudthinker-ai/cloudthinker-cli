@@ -1,19 +1,10 @@
-//! What to do when a command finds no usable login.
-//!
-//! Pure so the decision is table-testable: only the caller touches the network,
-//! the terminal, or the browser.
-
 use cloudthinker_client::{CredentialProvenance, CredentialSource, CtError};
 
-/// Printed before the browser opens, so the user knows why it did.
 pub const OPENING_LOGIN: &str = "You are not logged in. Opening the CloudThinker login now.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hint {
-    /// A non-interactive shell cannot answer a browser consent screen.
     LogInFirst,
-    /// `CLOUDTHINKER_TOKEN` outranks the stored credentials, so a login would
-    /// not be read even after it succeeded.
     ReplaceEnvToken,
     RenewStoredLogin,
 }
@@ -36,11 +27,8 @@ impl Hint {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Plan {
-    /// Not an authentication failure: report it as-is.
     Report,
-    /// Authentication failed, but this process cannot fix it here.
     Tell(Hint),
-    /// Run the login flow, then retry.
     LogIn,
 }
 
@@ -52,9 +40,6 @@ pub fn needs_login(error: &CtError) -> bool {
     }
 }
 
-/// What the terminal shows before the plan acts: the error the user must be
-/// able to read, then the line that says what happens next. `Report` prints
-/// nothing here because `exit::report` owns that error.
 pub fn explain(error: &CtError, plan: Plan, login: &str) -> Option<(String, String)> {
     match plan {
         Plan::Report => None,

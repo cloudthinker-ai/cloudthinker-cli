@@ -61,7 +61,7 @@ impl WorkerStore {
             if candidate.name == selector {
                 if matched.is_some() {
                     return Err(CtError::Usage(
-                        "outpost name is ambiguous; use its id".into(),
+                        "self-hosted sandbox name is ambiguous; use its id. List ids with `cloudthinker worker outpost ls --json`.".into(),
                     ));
                 }
                 matched = Some(candidate);
@@ -151,7 +151,9 @@ pub fn private_directory(path: &Path) -> CtResult<Dir> {
     #[cfg(not(unix))]
     {
         let _ = path;
-        Err(CtError::Usage("worker requires Linux or macOS".into()))
+        Err(CtError::Usage(
+            "the worker is not available on Windows; run it in WSL2 or on a Linux host".into(),
+        ))
     }
 }
 

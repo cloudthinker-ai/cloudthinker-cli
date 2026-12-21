@@ -7,6 +7,7 @@ import socketserver
 import ssl
 import sys
 import threading
+import uuid
 from functools import partial
 from pathlib import Path
 
@@ -27,10 +28,145 @@ WHOAMI = json.dumps(
 
 HEALTH = b'{"status":"ok"}'
 
+RELEASE_DOWNLOADS = "/cloudthinker-ai/cloudthinker-cli/releases/download/"
+AGENT_API = "/api/v1/agent-cli"
+AGENT_SESSION_ID = "00000000-0000-4000-8000-000000000003"
+AGENT_REPLIES: dict[str, object] = {
+    f"{AGENT_API}/models": {
+        "models": [
+            {
+                "id": "pro",
+                "name": "Pro",
+                "reasoning": False,
+                "contextWindow": 200000,
+                "maxTokens": 8192,
+                "input": ["text"],
+            }
+        ]
+    },
+    f"{AGENT_API}/connections": {"xml": "<connections/>", "prefixes": []},
+    f"{AGENT_API}/sessions": {
+        "conversation_id": AGENT_SESSION_ID,
+        "workspace_id": "00000000-0000-4000-8000-000000000002",
+        "web_url": f"http://127.0.0.1/chat/{AGENT_SESSION_ID}",
+        "auto_mode": {"enabled": True, "can_edit": True},
+    },
+    f"{AGENT_API}/sessions/{AGENT_SESSION_ID}/entries": {"entries": [], "last_seq": 0},
+    f"{AGENT_API}/sessions/{AGENT_SESSION_ID}/credits": {
+        "credits_used": 0,
+        "tokens_consumed": 0,
+    },
+    f"{AGENT_API}/executions": {
+        "status": "completed",
+        "return_code": 0,
+        "stdout": "",
+        "stderr": "",
+    },
+    "/api/v1/custom-skills/": [],
+}
+
+
+def last_text(body: dict) -> str:
+    content = body["messages"][-1]["content"]
+    if isinstance(content, str):
+        return content
+    texts = []
+    for block in content:
+        inner = block.get("content", block.get("text", ""))
+        texts.append(
+            inner
+            if isinstance(inner, str)
+            else " ".join(part.get("text", "") for part in inner)
+        )
+    return "\n".join(texts)
+
+
+def agent_turn(body: dict) -> dict:
+    """Script one run: a shell command, then a CRLF edit, then the answer."""
+    seen = last_text(body)
+    tools = {tool["name"] for tool in body.get("tools", [])}
+    shell = "powershell" if "powershell" in tools else "bash"
+    if "smoke-find" in seen:
+        return {"type": "tool_use", "name": "find", "input": {"pattern": "src/**/*.cs"}}
+    if "App.cs" in seen:
+        return {"type": "text", "text": "smoke-search-ok"}
+    if "Successfully replaced" in seen:
+        return {"type": "text", "text": f"smoke-agent-ok shell={shell}"}
+    if "smoke-shell-42" in seen:
+        return {
+            "type": "tool_use",
+            "name": "edit",
+            "input": {
+                "path": "note.txt",
+                "edits": [{"oldText": "state=old", "newText": "state=new"}],
+            },
+        }
+    if "smoke-start" in seen:
+        command = (
+            "'smoke-shell-' + (6 * 7)"
+            if shell == "powershell"
+            else "echo smoke-shell-$((6 * 7))"
+        )
+        return {"type": "tool_use", "name": shell, "input": {"command": command}}
+    return {"type": "text", "text": f"smoke-unexpected: {seen[-400:]}"}
+
+
+def agent_events(block: dict) -> list[dict]:
+    is_text = block["type"] == "text"
+    start = (
+        {"type": "text", "text": ""}
+        if is_text
+        else {
+            "type": "tool_use",
+            "id": f"toolu_{uuid.uuid4().hex[:20]}",
+            "name": block["name"],
+            "input": {},
+        }
+    )
+    delta = (
+        {"type": "text_delta", "text": block["text"]}
+        if is_text
+        else {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+    )
+    return [
+        {
+            "type": "message_start",
+            "message": {
+                "id": f"msg_{uuid.uuid4().hex}",
+                "type": "message",
+                "role": "assistant",
+                "model": "pro",
+                "content": [],
+                "stop_reason": None,
+                "usage": {"input_tokens": 1, "output_tokens": 0},
+            },
+        },
+        {"type": "content_block_start", "index": 0, "content_block": start},
+        {"type": "content_block_delta", "index": 0, "delta": delta},
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "message_delta",
+            "delta": {
+                "stop_reason": "end_turn" if is_text else "tool_use",
+                "stop_sequence": None,
+            },
+            "usage": {"output_tokens": 1},
+        },
+        {"type": "message_stop"},
+    ]
+
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def translate_path(self, path: str) -> str:
+        if path.startswith(RELEASE_DOWNLOADS):
+            path = "/" + path.rsplit("/", 1)[-1]
+        return super().translate_path(path)
+
     def do_GET(self) -> None:
         route = self.path.split("?", 1)[0]
+        if route.startswith("/api/v3/"):
+            self.send_error(403)
+            return
         if route == WHOAMI_PATH:
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -45,7 +181,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(HEALTH)
             return
+        if route.startswith("/api/v1/"):
+            self.reply_json(AGENT_REPLIES.get(route, {}))
+            return
         super().do_GET()
+
+    def reply_json(self, payload: object) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        route = self.path.split("?", 1)[0]
+        body = json.loads(
+            self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}"
+        )
+        if not route.startswith(f"{AGENT_API}/llm/"):
+            self.reply_json(AGENT_REPLIES.get(route, {}))
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in agent_events(agent_turn(body)):
+            self.wfile.write(
+                f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+            )
+        self.wfile.flush()
+
+    do_PUT = do_POST
 
     def log_message(self, format: str, *args: object) -> None:
         return

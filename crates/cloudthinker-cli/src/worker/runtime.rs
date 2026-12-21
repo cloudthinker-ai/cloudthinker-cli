@@ -164,6 +164,8 @@ fn stops_worker(error: &CtError) -> bool {
         error,
         CtError::Auth(_)
             | CtError::ObsoleteCredentials { .. }
+            | CtError::WorkspaceAccess(_)
+            | CtError::WorkerAddress(_)
             | CtError::Usage(_)
             | CtError::Store(_)
     )
@@ -1217,6 +1219,7 @@ mod tests {
     async fn a_revoked_credential_or_replaced_folder_stops_the_worker() {
         for fatal in [
             CtError::Auth("worker credential expired or revoked".into()),
+            CtError::WorkspaceAccess("You do not have access to this workspace.".into()),
             CtError::Usage("WORKDIR_IDENTITY_CHANGED".into()),
             CtError::Api {
                 status: 404,

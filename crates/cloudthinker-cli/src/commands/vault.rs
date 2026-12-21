@@ -183,7 +183,7 @@ fn read_secret_value(value_stdin: bool, from_env: Option<&str>) -> Result<String
         return check_value_size(trimmed);
     }
     Err(CtError::Usage(
-        "Provide the value via --value-stdin (e.g. printf '%s' \"$KEY\" | cloudthinker vault set KEY --value-stdin) or --from-env VAR.".into(),
+        "Provide the value via --value-stdin (e.g. printf '%s' \"$KEY\" | cloudthinker vault set KEY --value-stdin; PowerShell: $env:KEY | cloudthinker vault set KEY --value-stdin) or --from-env VAR.".into(),
     ))
 }
 
@@ -232,7 +232,7 @@ pub async fn run_import(
     workspace: Option<&str>,
     options: ImportOptions<'_>,
 ) -> ExitCode {
-    let raw = match std::fs::read_to_string(options.path) {
+    let raw = match cloudthinker_client::text_file::read_text_file(options.path) {
         Ok(content) => content,
         Err(error) => {
             return exit::report(&CtError::Usage(format!(

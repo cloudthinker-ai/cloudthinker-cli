@@ -85,6 +85,16 @@ Use the exact provider URL from the task. Add the selected global `--workspace` 
 
 Read the returned status, verdict, severity counts, and findings. Exit 0 means the lookup succeeded; it does not mean the review passed or has no findings. Report the actual review result and any incomplete coverage.
 
+## Read Review Issues
+
+```bash
+cloudthinker review issues list --state open --severity high
+cloudthinker review issues list --kind pipeline --all
+cloudthinker review issues get <issue-id>
+```
+
+Review keeps each problem it finds as an Issue: a finding on a change, a failed pipeline, or a pattern across a repository. `list` shows the workspace's Review Issues, most severe first; `--state` is `open` (the default), `closed` or `all`. `get` returns one Issue with its write-up in `body`. A finding's ID is also its Issue ID, so `review issues get <finding-id>` works too. Prefer these over `review findings <finding-id>`, which reads the older finding record and is deprecated.
+
 ## Wait for the review
 
 ```bash

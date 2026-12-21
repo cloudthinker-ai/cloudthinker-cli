@@ -46,6 +46,8 @@ expected=(
   cloudthinker-agent-aarch64-unknown-linux-musl.tar.gz.sha256
   cloudthinker-agent-x86_64-unknown-linux-musl.tar.gz
   cloudthinker-agent-x86_64-unknown-linux-musl.tar.gz.sha256
+  cloudthinker-agent-x86_64-pc-windows-msvc.tar.gz
+  cloudthinker-agent-x86_64-pc-windows-msvc.tar.gz.sha256
   cloudthinker-agent-sha256.sum
 )
 requires_signatures="$(python3 -c '

@@ -2,8 +2,10 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const WINDOWS_TRIPLE = "x86_64-pc-windows-msvc";
+const WINDOWS_HELPER = "native/win32/prebuilds/win32-x64/win32-platform.node";
 const REQUIRED = [
-	"cloudthinker-agent", "package.json", "NOTICE", "CHANGELOG.md", "photon_rs_bg.wasm",
+	"package.json", "NOTICE", "CHANGELOG.md", "photon_rs_bg.wasm",
 	"theme/dark.json", "theme/light.json", "theme/theme-schema.json",
 	"theme/cloudthinker-dark.json", "theme/cloudthinker-light.json",
 	"assets/clankolas.png", "export-html/template.html", "export-html/template.css",
@@ -27,8 +29,14 @@ export function assetFiles(root: string, prefix = ""): string[] {
 	return files.sort();
 }
 
-export function validateAssets(bundle: string): void {
+export function validateAssets(bundle: string, triple = ""): void {
 	const expected = new Set(REQUIRED);
+	if (triple === WINDOWS_TRIPLE) {
+		expected.add("cloudthinker-agent.exe");
+		expected.add(WINDOWS_HELPER);
+	} else {
+		expected.add("cloudthinker-agent");
+	}
 	const files = new Set(assetFiles(bundle));
 	for (const file of expected) {
 		if (!files.has(file)) throw new Error(`Missing bundle asset: ${file}`);
@@ -62,7 +70,7 @@ export function validateAssets(bundle: string): void {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-	const [bundle] = process.argv.slice(2);
+	const [bundle, triple] = process.argv.slice(2);
 	if (!bundle) throw new Error("Usage: validate-assets.ts <bundle>");
-	validateAssets(bundle);
+	validateAssets(bundle, triple);
 }

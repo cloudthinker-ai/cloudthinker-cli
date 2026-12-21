@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{CtClient, login_command};
-use crate::error::{CtError, CtResult};
+use crate::error::{CtError, CtResult, reply_error, transport_error};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -170,6 +170,9 @@ struct ErrorEnvelope {
 }
 
 fn parse_error_message(body: &str) -> Option<String> {
+    if let Some(message) = crate::error::parse_error_message(body) {
+        return Some(message);
+    }
     let parsed: ErrorEnvelope = serde_json::from_str(body).ok()?;
     parsed.detail.or(parsed.message)
 }
@@ -183,21 +186,17 @@ impl CtClient {
         body: Option<Vec<u8>>,
     ) -> CtResult<(u16, String)> {
         let access = self.access_token().await?;
-        let (status, text) = self
+        let (status, headers, text) = self
             .automation_attempt(&access, method.clone(), path, query, body.as_deref())
             .await?;
         if status != 401 || !self.store.refresh_enabled() {
-            return self.automation_accept(&access, status, text);
+            return self.automation_accept(&access, status, &headers, text);
         }
-        let rotated = self
-            .refresh
-            .refresh(&access)
-            .await
-            .map_err(|error| self.record_auth_failure(&access, error))?;
-        let (status, text) = self
+        let rotated = self.rotate(&access).await?;
+        let (status, headers, text) = self
             .automation_attempt(&rotated.access_token, method, path, query, body.as_deref())
             .await?;
-        self.automation_accept(&rotated.access_token, status, text)
+        self.automation_accept(&rotated.access_token, status, &headers, text)
     }
 
     async fn automation_attempt(
@@ -207,7 +206,7 @@ impl CtClient {
         path: &str,
         query: &[(&str, &str)],
         body: Option<&[u8]>,
-    ) -> CtResult<(u16, String)> {
+    ) -> CtResult<(u16, reqwest::header::HeaderMap, String)> {
         let mut bearer = reqwest::header::HeaderValue::from_str(&format!("Bearer {access}"))
             .map_err(|e| CtError::Auth(format!("invalid token header: {e}")))?;
         bearer.set_sensitive(true);
@@ -222,22 +221,18 @@ impl CtClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(bytes.to_vec());
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| CtError::Transport(format!("Automation request failed: {e}")))?;
+        let resp = req.send().await.map_err(|e| transport_error(&e))?;
         let status = resp.status().as_u16();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| CtError::Transport(format!("Failed reading Automation response: {e}")))?;
-        Ok((status, text))
+        let headers = resp.headers().clone();
+        let text = resp.text().await.map_err(|e| transport_error(&e))?;
+        Ok((status, headers, text))
     }
 
     fn automation_accept(
         &self,
         access: &str,
         status: u16,
+        headers: &reqwest::header::HeaderMap,
         text: String,
     ) -> CtResult<(u16, String)> {
         if status == 401 {
@@ -250,21 +245,18 @@ impl CtClient {
             ));
         }
         self.accept_credential(access);
-        if status == 403 {
-            let msg = parse_error_message(&text)
-                .unwrap_or_else(|| "permission denied for this Automation operation".into());
-            return Err(CtError::Auth(msg));
-        }
         if status == 400 || status == 404 || status == 409 || status == 422 {
             let msg = parse_error_message(&text)
                 .unwrap_or_else(|| format!("Automation request rejected (HTTP {status})"));
             return Err(CtError::Usage(msg));
         }
         if status >= 400 {
-            return Err(CtError::Api {
+            return Err(self.reclassify(reply_error(
                 status,
-                detail: parse_error_message(&text),
-            });
+                headers,
+                text.as_bytes(),
+                &self.base_url,
+            )));
         }
         Ok((status, text))
     }
@@ -504,7 +496,13 @@ impl CtClient {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use super::*;
+    use crate::test_support::{MockTokenStore, stored};
 
     #[test]
     fn automation_run_status_terminal_states() {
@@ -570,5 +568,34 @@ mod tests {
         let feed: AutomationRunFeed = serde_json::from_str(feed_json).unwrap();
         assert_eq!(feed.meta.total_items, 1);
         assert_eq!(feed.data[0].status, AutomationRunStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_permission_403_keeps_the_server_reason_and_is_not_a_login_problem() {
+        let server = MockServer::start().await;
+        let task = Uuid::from_u128(5);
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/automations/{task}")))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {
+                    "code": "insufficient_permissions",
+                    "message": "You don't have permission to do that. Ask a workspace admin."
+                },
+                "request_id": "req-1"
+            })))
+            .mount(&server)
+            .await;
+        let store = Arc::new(MockTokenStore::new(Some(stored("tok", "ref"))));
+        let error = CtClient::new(server.uri(), store)
+            .expect("client")
+            .get_automation(task)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, CtError::Api { status: 403, detail: Some(detail) }
+                if detail.starts_with("You don't have permission to do that.")),
+            "{error:?}"
+        );
     }
 }

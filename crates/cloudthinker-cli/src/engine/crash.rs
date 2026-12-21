@@ -117,12 +117,7 @@ fn panic_line(info: &PanicHookInfo<'_>) -> String {
 }
 
 pub fn fatal(error: &CtError, code: ExitCode) {
-    let unexpected = match error {
-        CtError::Protocol(_) => true,
-        CtError::Api { status, .. } => *status >= 500 && !matches!(status, 502..=504),
-        _ => false,
-    };
-    if unexpected {
+    if matches!(error, CtError::Protocol(_)) {
         record(&[error.to_string()], &[], code as u8);
     }
 }

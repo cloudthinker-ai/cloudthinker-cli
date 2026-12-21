@@ -21,6 +21,7 @@ test("outside cloudthinker remote the hook leaves pi alone and installs no signa
 	const listeners = process.listenerCount(REMOTE_ATTACH_SIGNAL);
 	applyRemoteAttach({});
 	applyRemoteAttach({ CLOUDTHINKER_REMOTE: "0" });
+	applyRemoteAttach({ CLOUDTHINKER_REMOTE: "1", CLOUDTHINKER_REMOTE_READY: "/nonexistent/ready" }, "win32");
 	assert.equal(prototype.setupKeyHandlers, original);
 	assert.equal(process.listenerCount(REMOTE_ATTACH_SIGNAL), listeners);
 	assert.throws(() => wrapRemoteAttach({}, { CLOUDTHINKER_REMOTE: "1" }), /setupKeyHandlers/);

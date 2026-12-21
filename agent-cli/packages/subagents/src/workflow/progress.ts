@@ -1,31 +1,7 @@
-/**
- * progress.ts — the workflow progress model, ported from Claude Code.
- *
- * Progress is an **append-only event log**, not a tree. Agent entries are keyed
- * by `index` and last-write-wins, so a running agent is updated by appending a
- * fresh entry with the same index rather than mutating anything. Every view —
- * the inline card, the workflows dialog, the fleet widget — derives its shape
- * by collapsing that log. Keeping the log authoritative is what lets a batched
- * update carry several agents' changes in one message from the worker.
- *
- * Two vocabularies, deliberately distinct:
- *   - entry `state` is only start | progress | done | error, with `skipped`,
- *     `blocked` and `cached` as separate booleans;
- *   - the display state adds queued, running, interrupted, skipped, blocked and
- *     failed, and is *derived* (see `displayState`).
- * Mixing them up is the easiest way to get the rendering wrong, which is why
- * the derivation lives here as one function rather than inline in each renderer.
- *
- * Everything in this file is pure and framework-free so the whole model is
- * unit-testable without a terminal.
- */
-
 import type { WorkflowMeta, WorkflowPhaseMeta } from "./meta.ts";
 
-/** Raw entry lifecycle, as written by the runtime. */
 export type WorkflowEntryState = "start" | "progress" | "done" | "error";
 
-/** Derived per-agent state, as rendered. */
 export type WorkflowDisplayState =
   | "queued"
   | "running"
@@ -35,7 +11,6 @@ export type WorkflowDisplayState =
   | "blocked"
   | "interrupted";
 
-/** Why an agent is on a later attempt, shown next to its row. */
 export type AttemptReason = "throttled" | "user-retry" | "stalled";
 
 export interface WorkflowPhaseEntry {
@@ -51,47 +26,17 @@ export interface WorkflowLogEntry {
 
 export interface WorkflowAgentEntry {
   type: "workflow_agent";
-  /** Stable identity. Re-emitting this index replaces the previous entry. */
   index: number;
   label: string;
-  /**
-   * Absent when the agent ran before any `phase()` call. That is the signal —
-   * not a default of 0 — that turns the whole run into one "Agents" group.
-   */
   phaseIndex?: number;
   phaseTitle?: string;
   state: WorkflowEntryState;
   agentId?: string;
-  /**
-   * The manager's `AgentRecord` id, once the child has one.
-   *
-   * Distinct from {@link agentId}, which is the run's own `wf-agent-N` handle
-   * and means nothing outside the runtime. This is what the inspector's `c`
-   * key opens a conversation viewer on, so it is reported the moment the
-   * manager issues it rather than with the effective model — a child that dies
-   * before its session resolves still has a conversation worth reading.
-   */
   recordId?: string;
   agentType?: string;
-  /**
-   * Short model label for tight rows, e.g. `haiku 4.5`.
-   *
-   * Seeded from what the script asked for and then REPLACED by what the child
-   * actually ran on, once its session exists to report one — the same
-   * effective-not-requested rule every other subagent surface follows (#168).
-   * An `agent()` that named no model therefore starts blank and fills in.
-   */
   model?: string;
-  /** Canonical `provider/model-id`, for the dialog, which has room for it. */
   modelId?: string;
-  /** The level actually in effect, once the child's session reports one. */
   thinking?: string;
-  /**
-   * What the call asked for, kept only when it did not get it — pi clamped the
-   * level, or an agent file's frontmatter outranked the option (#182). Rendered
-   * as `(asked max)` beside the effective value rather than silently replacing
-   * it.
-   */
   requestedThinking?: string;
   requestedModel?: string;
   fallbackModel?: string;
@@ -114,7 +59,6 @@ export interface WorkflowAgentEntry {
 
 export type WorkflowEntry = WorkflowPhaseEntry | WorkflowLogEntry | WorkflowAgentEntry;
 
-/** Overall run status, mirroring the task record. */
 export type WorkflowRunStatus = "running" | "completed" | "failed" | "killed" | "paused";
 
 export interface CollapsedProgress {
@@ -142,12 +86,6 @@ export interface WorkflowStats {
   complete: boolean;
 }
 
-/**
- * Fold the event log into its latest state.
- *
- * Agent entries collapse by index (last write wins); logs accumulate in order;
- * phase titles are a lookup for grouping.
- */
 export function collapse(progress: readonly WorkflowEntry[]): CollapsedProgress {
   const agents = new Map<number, WorkflowAgentEntry>();
   const logs: string[] = [];
@@ -166,12 +104,6 @@ export function collapse(progress: readonly WorkflowEntry[]): CollapsedProgress 
   };
 }
 
-/**
- * Derive what to render for one agent.
- *
- * `workflowActive` is false once the run has stopped: anything still mid-flight
- * at that point was cut off rather than finished, hence "interrupted".
- */
 export function displayState(entry: WorkflowAgentEntry, workflowActive: boolean): WorkflowDisplayState {
   if (entry.state === "done") return "done";
   if (entry.state === "error") {
@@ -180,17 +112,13 @@ export function displayState(entry: WorkflowAgentEntry, workflowActive: boolean)
     return "failed";
   }
   if (!workflowActive) return "interrupted";
-  // Queued means accepted but never given a slot. An entry with no queuedAt at
-  // all predates the semaphore and is treated as running.
   return entry.queuedAt != null && entry.startedAt == null ? "queued" : "running";
 }
 
-/** True while an entry is still expected to change. */
 export function isLive(entry: WorkflowAgentEntry): boolean {
   return entry.state === "start" || entry.state === "progress";
 }
 
-/** Bucket agents by phase. Returns null when no agent declared a phase. */
 function groupByPhase(
   agents: readonly WorkflowAgentEntry[],
   phaseTitles: Map<number, string>,
@@ -210,7 +138,6 @@ function groupByPhase(
   return [...byPhase.values()].sort((a, b) => a.phaseIndex - b.phaseIndex);
 }
 
-/** Roll a phase's agents up into the counts and totals its header shows. */
 function summarize(group: { title: string; agents: WorkflowAgentEntry[] }): PhaseGroup {
   let done = 0;
   let failed = 0;
@@ -238,28 +165,16 @@ function summarize(group: { title: string; agents: WorkflowAgentEntry[] }): Phas
     doneCount: done,
     totalCount: total,
     tokens,
-    // Wall-clock across the phase, not the sum of its agents: they overlap.
     durationMs: minStart < Number.POSITIVE_INFINITY ? maxProgress - minStart : 0,
   };
 }
 
-/** A phase declared in `meta` that has not produced any agent yet. */
 function placeholder(title: string): PhaseGroup {
   return { title, status: "not-started", agents: [], doneCount: 0, totalCount: 0, tokens: 0, durationMs: 0 };
 }
 
 const normalizeTitle = (title: string) => title.toLowerCase().trim();
 
-/**
- * Reconcile the phases declared in `meta` with the phases actually observed.
- *
- * Matching is fuzzy on purpose: a script may call `phase("Review")` against a
- * declared `{ title: "Review changed files" }`, and Claude Code treats those as
- * the same phase when either title is a prefix of the other. Each observed
- * group is consumed at most once, declared-but-unseen phases render as
- * not-started placeholders, and observed groups with no declaration are
- * appended after — that is how an undeclared `phase()` "gets its own group".
- */
 function mergePhases(
   declared: readonly WorkflowPhaseMeta[] | undefined,
   observed: { phaseIndex: number; title: string; agents: WorkflowAgentEntry[] }[],
@@ -289,12 +204,6 @@ function mergePhases(
   return merged;
 }
 
-/**
- * Build the phase groups a renderer walks.
- *
- * When nothing declared or emitted a phase, every agent collapses into a single
- * group titled "Agents" so the tree still has one level of structure.
- */
 export function buildPhaseGroups(
   progress: readonly WorkflowEntry[],
   declared?: readonly WorkflowPhaseMeta[],
@@ -305,22 +214,12 @@ export function buildPhaseGroups(
   if (merged.length === 0 && agents.length > 0) {
     return [summarize({ title: "Agents", agents })];
   }
-  // A run that declared phases but produced un-phased agents would otherwise
-  // render placeholders and drop those agents from the tree entirely. Claude
-  // Code has the same hole; showing the work is worth the small divergence.
   if (agents.length > 0 && !merged.some(group => group.totalCount > 0)) {
     return [...merged, summarize({ title: "Agents", agents })];
   }
   return merged;
 }
 
-/**
- * Aggregate counts for the header line.
- *
- * `agentCount` is the number the runtime has *scheduled*, which can exceed the
- * number that has emitted an entry — a fan-out reports its size before its
- * agents start, so the total does not visibly climb as they trickle in.
- */
 export function stats(progress: readonly WorkflowEntry[], agentCount = 0): WorkflowStats {
   let seen = 0;
   let done = 0;
@@ -339,7 +238,6 @@ export function stats(progress: readonly WorkflowEntry[], agentCount = 0): Workf
       started++;
     } else {
       anyLive = true;
-      // Counted as started unless it is provably still waiting for a slot.
       if (entry.startedAt !== undefined || entry.queuedAt === undefined) started++;
     }
   }
@@ -351,15 +249,10 @@ export function stats(progress: readonly WorkflowEntry[], agentCount = 0): Workf
     running: anyLive,
     total,
     started,
-    // `!anyLive` is implied by the count test — `total >= seen`, and `seen` also
-    // counts live entries, so `done + failed >= total` can only hold when none
-    // are live. Kept for parity with Claude Code and as a guard should `total`
-    // ever stop deriving from `seen`; no test can reach it as written.
     complete: !anyLive && seen > 0 && done + failed >= total,
   };
 }
 
-/** Elapsed run time, excluding any time spent paused. */
 export function elapsedMs(
   task: { startTime: number; endTime?: number; totalPausedMs?: number },
   now: number,
@@ -369,7 +262,6 @@ export function elapsedMs(
 
 const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`);
 
-/** `1m12s` / `9s` / `340ms`, matching how the rest of the extension reads. */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   const totalSeconds = Math.round(ms / 1000);
@@ -385,10 +277,6 @@ export interface WorkflowHeader {
   stats: string;
 }
 
-/**
- * The one-line summary above the tree: `3/7 agents · 1m12s`, plus a terminal
- * suffix once the run stops. Deliberately carries no phase count.
- */
 export function header(
   task: {
     status: WorkflowRunStatus;
@@ -426,13 +314,9 @@ export function header(
   };
 }
 
-/* ------------------------------------------------------------------------- *
- * Size warning
- * ------------------------------------------------------------------------- */
 
 export const DEFAULT_AGENT_CAP = 25;
 export const DEFAULT_TOKEN_CAP = 1_500_000;
-/** Assumed spend per agent before any has reported, for the projection. */
 export const ASSUMED_TOKENS_PER_AGENT = 70_000;
 
 export interface SizeWarning {
@@ -444,12 +328,6 @@ export interface SizeWarning {
   tokenCap: number;
 }
 
-/**
- * Warn when a run is about to get expensive.
- *
- * The projection matters more than the current total: a 200-agent fan-out is
- * worth flagging at agent 3, not after it has already spent the budget.
- */
 export function sizeWarning(input: {
   scheduledAgents: number;
   startedAgents: number;
@@ -476,11 +354,7 @@ export function sizeWarning(input: {
   };
 }
 
-/* ------------------------------------------------------------------------- *
- * Footer phase label
- * ------------------------------------------------------------------------- */
 
-/** Words whose gerund is irregular, or which read better left alone. */
 const GERUND_OVERRIDES = new Map<string, string | null>([
   ["commit", "committing"],
   ["submit", "submitting"],
@@ -492,12 +366,6 @@ const GERUND_OVERRIDES = new Map<string, string | null>([
 const VOWELS = "aeiou";
 const GERUND_CANDIDATE = /^[A-Za-z]{3,12}$/;
 
-/**
- * Render a phase title as an activity: `Scan` → `Scanning`.
- *
- * Only applied in the footer, where the line reads as "what is happening now".
- * Anything that is not a plain short word is left untouched.
- */
 export function gerund(word: string): string {
   if (!GERUND_CANDIDATE.test(word)) return word;
   const lower = word.toLowerCase();
@@ -509,8 +377,6 @@ export function gerund(word: string): string {
   if (lower.endsWith("ie")) return `${word.slice(0, -2)}ying`;
   if (lower.endsWith("e") && !lower.endsWith("ee") && !lower.endsWith("ye")) return `${word.slice(0, -1)}ing`;
 
-  // Short consonant-vowel-consonant words double the final consonant: run →
-  // running. `w`, `x` and `y` never double.
   const last = lower.at(-1) ?? "";
   if (
     lower.length <= 4 &&
@@ -522,29 +388,4 @@ export function gerund(word: string): string {
     return `${word}${last}ing`;
   }
   return `${word}ing`;
-}
-
-/** Truncation width for a footer phase title. */
-const FOOTER_TITLE_WIDTH = 16;
-
-const truncate = (text: string, width: number) =>
-  text.length <= width ? text : `${text.slice(0, Math.max(1, width - 1))}…`;
-
-/**
- * The footer's "what is this run doing" label.
- *
- * One active phase shows its position; two concurrent phases are joined, since
- * a barrier-free pipeline routinely has work in more than one at a time.
- */
-export function footerPhaseLabel(input: {
-  titles: readonly string[];
-  positionStart: number;
-  totalPhases: number;
-}): string {
-  const titles = input.titles.map(gerund);
-  if (titles.length === 0) return "";
-  if (titles.length === 1) {
-    return `${truncate(titles[0]!, FOOTER_TITLE_WIDTH)} (${input.positionStart}/${input.totalPhases})`;
-  }
-  return titles.map(t => truncate(t, FOOTER_TITLE_WIDTH)).join(" & ");
 }

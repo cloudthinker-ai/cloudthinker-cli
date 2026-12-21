@@ -1,10 +1,3 @@
-//! One plain line for every way the network can fail, with the next step.
-//!
-//! Failures are classified by walking `Error::source()` and downcasting to the
-//! typed errors (`std::io::Error` kinds, `rustls::Error`). Only the DNS and
-//! proxy-tunnel failures carry no public type in hyper-util, so those two read
-//! the display text of the link in the chain.
-
 use std::error::Error as StdError;
 use std::fmt;
 use std::io::ErrorKind;
@@ -178,8 +171,6 @@ impl NetFailure {
         if let Some(cert) = seen.cert {
             return Self::from_cert(cert, &host);
         }
-        // A boxed link in hyper's chain can hide the typed rustls error; its text
-        // is the only trace left, so read the certificate failure from it.
         if let Some(text) = seen.cert_text {
             return Self::from_cert_text(&text, &host);
         }
@@ -385,8 +376,6 @@ pub(crate) fn env_proxy(target: &url::Url) -> Option<ProxyAddr> {
     })
 }
 
-/// Minutes the server's `Date` header is away from this machine, when large
-/// enough to break TLS and token checks.
 pub(crate) fn clock_skew_note(headers: &reqwest::header::HeaderMap) -> Option<String> {
     let date = headers.get(reqwest::header::DATE)?.to_str().ok()?;
     let server = DateTime::parse_from_rfc2822(date).ok()?.with_timezone(&Utc);
@@ -426,13 +415,11 @@ pub(crate) fn server_error_line(status: u16) -> String {
     format!("CloudThinker had a server error (HTTP {status}); try again in a minute.")
 }
 
-/// The proxy an `http://` request would use, for a 407 reply.
 pub(crate) fn http_proxy_label() -> String {
     let probe = url::Url::parse("http://proxy.probe.invalid/").ok();
     proxy_name(probe.as_ref().and_then(env_proxy).as_ref())
 }
 
-/// One proxy variable as set in the environment, with credentials removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProxySetting {
     pub(crate) name: &'static str,
@@ -533,12 +520,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_403_names_the_workspace_and_the_flag_to_switch() {
-        let error = whoami_error(ResponseTemplate::new(403), 1).await;
+    async fn a_workspace_access_403_names_the_workspace_and_the_flag_to_switch() {
+        let error = whoami_error(
+            ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {
+                    "code": "auth_refresh_workspace_access_denied",
+                    "message": "No access to the specified workspace"
+                }
+            })),
+            1,
+        )
+        .await;
 
         assert_eq!(
             error.to_string(),
-            "You do not have access to this workspace (00000000-0000-0000-0000-000000000001). Ask a workspace admin or pick another with --workspace."
+            "You do not have access to this workspace (00000000-0000-0000-0000-000000000001). Ask a workspace admin to add you, or pick another with --workspace. [code: auth_refresh_workspace_access_denied]"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_permission_403_keeps_the_server_reason() {
+        let error = whoami_error(
+            ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {
+                    "code": "insufficient_permissions",
+                    "message": "You don't have permission to do that. Ask a workspace admin."
+                }
+            })),
+            1,
+        )
+        .await;
+
+        assert_eq!(
+            error.to_string(),
+            "You don't have permission to do that. Ask a workspace admin. [code: insufficient_permissions]"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_403_without_a_reason_says_the_server_refused_it() {
+        let error = whoami_error(ResponseTemplate::new(403), 1).await;
+
+        assert_eq!(error.to_string(), "The server refused this request (403).");
+    }
+
+    #[tokio::test]
+    async fn a_403_with_only_a_request_id_keeps_the_refusal_line() {
+        let error = whoami_error(
+            ResponseTemplate::new(403).insert_header("x-request-id", "req-9"),
+            1,
+        )
+        .await;
+
+        assert_eq!(
+            error.to_string(),
+            "The server refused this request (403). (request id: req-9)"
         );
     }
 

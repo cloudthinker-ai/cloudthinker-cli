@@ -1,13 +1,9 @@
-//! Test doubles shared across the crate's unit tests. Compiled only under test.
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::auth::store::{CredentialSource, StoredToken, TokenStore};
 use crate::error::CtResult;
 
-/// In-memory `TokenStore` double. Tracks save calls and supports simulating an
-/// external rotation via [`MockTokenStore::set`].
 pub struct MockTokenStore {
     inner: Mutex<Option<StoredToken>>,
     refresh_enabled: bool,
@@ -23,7 +19,6 @@ impl MockTokenStore {
         }
     }
 
-    /// A read-only double (models the env-var override: refresh disabled).
     pub fn read_only(initial: Option<StoredToken>) -> Self {
         Self {
             inner: Mutex::new(initial),
@@ -66,7 +61,6 @@ impl TokenStore for MockTokenStore {
     }
 }
 
-/// Build a stored credential with the given access + refresh tokens.
 pub fn stored(access: &str, refresh: &str) -> StoredToken {
     StoredToken {
         access_token: access.to_string(),
@@ -77,7 +71,6 @@ pub fn stored(access: &str, refresh: &str) -> StoredToken {
     }
 }
 
-/// A minimal API `Token` JSON body for wiremock responses.
 pub fn token_json(access: &str, refresh: &str) -> serde_json::Value {
     serde_json::json!({
         "access_token": access,

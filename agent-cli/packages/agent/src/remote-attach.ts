@@ -69,7 +69,7 @@ export function wrapRemoteAttach(prototype: RemoteAttachPrototype, env: RemoteEn
 	};
 }
 
-export function applyRemoteAttach(env: RemoteEnv = process.env): void {
-	if (env.CLOUDTHINKER_REMOTE !== "1") return;
+export function applyRemoteAttach(env: RemoteEnv = process.env, platform: NodeJS.Platform = process.platform): void {
+	if (env.CLOUDTHINKER_REMOTE !== "1" || platform === "win32") return;
 	wrapRemoteAttach(InteractiveMode.prototype as unknown as RemoteAttachPrototype, env);
 }

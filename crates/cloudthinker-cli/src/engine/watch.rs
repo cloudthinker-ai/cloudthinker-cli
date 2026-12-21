@@ -1,23 +1,14 @@
-//! Generic poll loop with jittered backoff and bounded transport tolerance.
-//!
-//! `watch` is transport-agnostic: it takes an async `fetch` closure returning
-//! `Poll::Pending` / `Poll::Terminal` and drives it until terminal, timeout, or
-//! too many consecutive transport failures.
-
 use std::future::Future;
 use std::time::{Duration, Instant};
 
 use cloudthinker_client::{CtError, CtResult};
 use rand::Rng;
 
-/// One poll outcome.
 pub enum Poll<T> {
     Pending,
     Terminal(T),
 }
 
-/// Backoff + tolerance knobs. `for_run` builds the production profile; tests
-/// override the delays to run fast.
 #[derive(Debug, Clone)]
 pub struct WatchConfig {
     pub base_delay: Duration,
@@ -29,8 +20,6 @@ pub struct WatchConfig {
 }
 
 impl WatchConfig {
-    /// Production profile: 2s → ×1.5 → cap 10s, ±20% jitter, tolerate 5
-    /// consecutive transport errors.
     pub fn for_run(overall_timeout: Duration) -> Self {
         Self {
             base_delay: Duration::from_secs(2),
@@ -52,14 +41,6 @@ impl WatchConfig {
     }
 }
 
-/// Poll `fetch` until it returns `Terminal`, the deadline passes, or transport
-/// errors exceed the budget.
-///
-/// - A `Pending` resets the consecutive-error counter.
-/// - Transport errors are tolerated up to `max_transport_errors`; the next one
-///   aborts with that error.
-/// - Any non-transport error aborts immediately.
-/// - The deadline yields `CtError::Timeout`; the caller prints a resume hint.
 pub async fn watch<T, F, Fut>(fetch: F, cfg: &WatchConfig) -> CtResult<T>
 where
     F: Fn() -> Fut,
@@ -181,7 +162,6 @@ mod tests {
         assert_eq!(result.unwrap(), 7);
     }
 
-    // CA-CLI-13: the overall deadline elapses while the run stays pending.
     #[tokio::test]
     async fn ca_cli_13_deadline_elapsed_times_out() {
         let cfg = fast_config(Duration::from_millis(30), 5);
@@ -190,8 +170,6 @@ mod tests {
         assert!(matches!(result, Err(CtError::Timeout(_))), "got {result:?}");
     }
 
-    // CA-CLI-15: up to 5 consecutive transport errors are tolerated; the 6th
-    // aborts with that transport error.
     #[tokio::test]
     async fn ca_cli_15_sixth_consecutive_transport_error_aborts() {
         let calls = AtomicUsize::new(0);
@@ -230,7 +208,6 @@ mod tests {
         assert_eq!(result.unwrap(), 42);
     }
 
-    // A non-transport error aborts immediately, not counted against the budget.
     #[tokio::test]
     async fn non_transport_error_aborts_immediately() {
         let calls = AtomicUsize::new(0);

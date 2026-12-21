@@ -18,48 +18,48 @@ pub struct ConfigArgs {
 
 #[derive(Debug, Subcommand)]
 enum ConfigCommand {
-    /// List all CLI settings, their effective values, and where each came from.
+    #[doc = " List all CLI settings, their effective values, and where each came from."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show a setting, for example: cloudthinker config get reports.auto
+    #[doc = " Show a setting, for example: cloudthinker config get reports.auto"]
     Get {
-        /// The setting to show.
+        #[doc = " The setting to show."]
         key: Key,
     },
-    /// Change a setting safely (validated and written atomically).
+    #[doc = " Change a setting safely (validated and written atomically)."]
     Set {
-        /// The setting to change.
+        #[doc = " The setting to change."]
         key: Key,
-        /// The new value (validated against the key's type).
+        #[doc = " The new value (validated against the key's type)."]
         value: String,
     },
-    /// Reset a setting back to its built-in default.
+    #[doc = " Reset a setting back to its built-in default."]
     Unset {
-        /// The setting to clear.
+        #[doc = " The setting to clear."]
         key: Key,
     },
-    /// Print the global config file path and active project `.cloudthinker.yaml` path (if any).
+    #[doc = " Print the global config file path and active project `.cloudthinker.yaml` path (if any)."]
     Path,
-    /// Validate global config and active `.cloudthinker.yaml` (if any); exits 2 on invalid config.
+    #[doc = " Validate global config and active `.cloudthinker.yaml` (if any); exits 2 on invalid config."]
     Validate,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Key {
-    /// Send a crash report by itself when the CLI crashes (true or false; default true).
+    #[doc = " Send a crash report by itself when the CLI crashes (true or false; default true)."]
     #[value(name = "reports.auto")]
     ReportsAuto,
-    /// Default CloudThinker server URL (for example https://dev.cloudthinker.io).
+    #[doc = " Default CloudThinker server URL (for example https://dev.cloudthinker.io)."]
     #[value(name = "default.url")]
     DefaultUrl,
-    /// Default list output format: table, tsv, csv, json, toon, or id.
+    #[doc = " Default list output format: table, tsv, csv, json, toon, or id."]
     #[value(name = "default.format")]
     DefaultFormat,
-    /// Default custom agent alias or UUID for `cloudthinker chat`.
+    #[doc = " Default custom agent alias or UUID for `cloudthinker chat`."]
     #[value(name = "default.agent")]
     DefaultAgent,
 }

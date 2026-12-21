@@ -2114,7 +2114,7 @@ pub fn check_novelty(
                         "JWT signature flaw already confirmed on {}; test this route with two clean low-priv identities instead of forged tokens.",
                         jwt_match.endpoint
                     ),
-                    "Skip forged-token duplicate; test access control on this route using verified low-priv peers via `cyber git diff-probe`.",
+                    "Skip forged-token duplicate; run `cyber git check-novelty --endpoint <endpoint> --vuln-class CWE-639 --auth-context <low-privilege identity>`, and if it is novel, send the same request as two low-privilege identities and compare the replies.",
                 )
             });
         }
@@ -2709,7 +2709,7 @@ fn backup_dir_if_present(src: &Path, dst: &Path) -> Result<bool, GitWorkspaceErr
         ))?;
         return Ok(false);
     }
-    fs::rename(src, dst).map_err(io_err(
+    crate::engine::platform::rename_dir(src, dst).map_err(io_err(
         format!("Could not back up '{}'", src.display()),
         FS_NEXT,
     ))?;
@@ -2719,7 +2719,7 @@ fn backup_dir_if_present(src: &Path, dst: &Path) -> Result<bool, GitWorkspaceErr
 fn rollback_backup(dst: &Path, backup: &Path, had_backup: bool) {
     let _ = remove_path_if_present(dst);
     if had_backup && fs::symlink_metadata(backup).is_ok() {
-        let _ = fs::rename(backup, dst);
+        let _ = crate::engine::platform::rename_dir(backup, dst);
     }
 }
 
@@ -2727,7 +2727,7 @@ fn swap_in_restored(
     workspace: &Workspace,
     staged_repo: &Path,
 ) -> Result<RestoreResult, GitWorkspaceError> {
-    fs::rename(staged_repo, &workspace.repository)
+    crate::engine::platform::rename_dir(staged_repo, &workspace.repository)
         .map_err(io_err("Could not swap restored repository.git", FS_NEXT))?;
     workspace.add_worktree(&workspace.integration, None, "main")?;
     workspace.ensure_aux_dirs()?;
@@ -2758,7 +2758,7 @@ pub fn restore_from_bundle(
             "Recovery bundle '{shown}' does not exist."
         )));
     }
-    let canonical_bundle = fs::canonicalize(bundle_path)
+    let canonical_bundle = dunce::canonicalize(bundle_path)
         .map_err(|err| missing(format!("Could not resolve bundle '{shown}': {err}")))?;
     let _lock = workspace.repo_lock()?;
     workspace.ensure_aux_dirs()?;

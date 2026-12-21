@@ -1,6 +1,6 @@
 # Call the CloudThinker public API
 
-Use this module to read or change workspace data through the public API: incidents and signals, reviews and releases, Optimize Issues, Cyber apps and findings, Connections, runs and pending approvals.
+Use this module to read or change workspace data through the public API: incidents and signals, reviews, Review Issues and releases, Optimize Issues, Cyber apps and findings, Connections, runs and pending approvals.
 Establish the host and workspace with `cloudthinker whoami` first.
 
 ## Find the operation
@@ -21,6 +21,7 @@ Set `WORKSPACE_ID` and `REVIEW_ID` to the IDs you want to use.
 cloudthinker resolve incidents list --status OPEN --severity critical
 cloudthinker resolve incidents list --all            # follow every page, at most 10,000 items
 cloudthinker review reviews get "$REVIEW_ID"
+cloudthinker review issues list --state all --kind change
 cloudthinker api GET "/v1/workspaces/$WORKSPACE_ID/optimize/issues" --query kind=saving
 ```
 
@@ -58,4 +59,4 @@ cloudthinker chat runs create --body @run.json --key retry-1
 
 ## Errors
 
-Exit 3: not logged in, or the token's role or the user's current role lacks the operation's permission. Exit 2: bad arguments or a `422`. Exit 1: not found (`404`, also for another workspace's IDs), rate limit (`429`, wait for `Retry-After`) or a server error. Quote the `request` id from the error when you report a failure.
+Exit 3: not logged in, or no access to the workspace. Exit 7: the token's role or the user's current role lacks the operation's permission. Exit 2: bad arguments or a `422`. Exit 1: not found (`404`, also for another workspace's IDs), rate limit (`429`, wait for `Retry-After`) or a server error. Quote the `request` id from the error when you report a failure.

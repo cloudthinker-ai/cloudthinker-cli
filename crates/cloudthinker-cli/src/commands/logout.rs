@@ -1,5 +1,3 @@
-//! `cloudthinker logout` — best-effort revoke + clear local credentials.
-
 use cloudthinker_client::{CtClient, CtResult, LogoutOutcome, persistent_store};
 
 use crate::commands::env_token_is_set;
@@ -47,12 +45,6 @@ pub async fn run(base_url: &str, workspace: Option<&str>, all: bool) -> ExitCode
     code
 }
 
-/// Report the logout outcome.
-///
-/// Extracted from `run` so the best-effort invariant is unit-testable without
-/// a network round-trip: by the time `client.logout()` returns, the local
-/// store has already been cleared (see `CtClient::logout`), so a failed
-/// server-side revoke must never surface as a failed `cloudthinker logout`.
 fn finish_logout(result: CtResult<LogoutOutcome>, all: bool) -> ExitCode {
     let outcome = match result {
         Ok(outcome) => outcome,

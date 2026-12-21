@@ -17,7 +17,6 @@ $installDir = Join-Path $work "bin"
 $fakeHome = Join-Path $work "home"
 New-Item -ItemType Directory -Force -Path $installDir, $fakeHome | Out-Null
 
-# Generate a self-signed CA + leaf cert with SAN IP:127.0.0.1 via openssl (present on GitHub windows-2022 via Git).
 $openssl = (Get-Command openssl -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
 if (-not $openssl) {
     $gitOpenssl = "C:\Program Files\Git\usr\bin\openssl.exe"
@@ -34,8 +33,6 @@ $leafCsr = Join-Path $work "leaf.csr"
 $leafExt = Join-Path $work "leaf.ext"
 $certPem = Join-Path $work "cert.pem"
 
-# Windows PowerShell treats redirected native stderr as errors. Check process
-# exit codes so successful OpenSSL status output and the expected 407 can run.
 function Invoke-OpenSsl {
     $ErrorActionPreference = "Continue"
     & $openssl @args 2>$null
@@ -68,7 +65,6 @@ try {
     $proxyPort = $ports[2]
     $skewPort = $ports[3]
 
-    # Run the patched PowerShell installer under Windows PowerShell 5.1 with no admin rights.
     $env:CI = "1"
     $env:CLOUDTHINKER_CLI_NO_MODIFY_PATH = "1"
     $env:CLOUDTHINKER_CLI_INSTALL_DIR = $installDir
@@ -116,7 +112,6 @@ try {
         throw "doctor --json missing Windows MSVC runtime row: $doc"
     }
 
-    # 407 proxy auth failure line + authenticated CONNECT tunnel pass
     $env:HTTPS_PROXY = "http://127.0.0.1:$proxyPort"
     & {
         $ErrorActionPreference = "Continue"
@@ -130,11 +125,134 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "authenticated CONNECT proxy tunnel failed" }
     Remove-Item Env:HTTPS_PROXY
 
-    # Clock skew detection
     $skewDoc = (& $bin --url "http://127.0.0.1:$skewPort" doctor --json) | Out-String
     if ($skewDoc -notmatch 'clock is off by') {
         throw "expected clock skew detection in doctor --json: $skewDoc"
     }
+
+    $agentVersion = ((& $bin --version) -split '\s+')[-1]
+    $agentAsset = "cloudthinker-agent-x86_64-pc-windows-msvc.tar.gz"
+    $sum = Join-Path $dist "cloudthinker-agent-sha256.sum"
+    if (Test-Path "$sum.minisig") {
+        $release = Join-Path $work "release"
+        $versionDir = Join-Path $release "v$agentVersion"
+        New-Item -ItemType Directory -Force -Path $versionDir | Out-Null
+        foreach ($file in @($agentAsset, "$agentAsset.sha256", "cloudthinker-agent-sha256.sum", "cloudthinker-agent-sha256.sum.minisig")) {
+            Copy-Item (Join-Path $dist $file) -Destination $versionDir
+        }
+        $env:CLOUDTHINKER_RELEASE_URL = $release
+    } else {
+        $stage = Join-Path $work "agent"
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+        & tar.exe -xzf (Join-Path $dist $agentAsset) -C $stage
+        if ($LASTEXITCODE -ne 0) { throw "could not unpack $agentAsset" }
+        $env:CLOUDTHINKER_AGENT_BIN = Join-Path $stage "cloudthinker-agent\cloudthinker-agent.exe"
+    }
+    $agent = & {
+        $ErrorActionPreference = "Continue"
+        (& $bin --url "https://127.0.0.1:$tlsPort" agent --version) | Out-String
+    }
+    if ($LASTEXITCODE -ne 0 -or $agent -notmatch [regex]::Escape($agentVersion)) {
+        throw "agent --version failed (exit $LASTEXITCODE): $agent"
+    }
+    Write-Host ("agent: " + $agent.Trim())
+
+    $turn = Join-Path $work "agent turn"
+    New-Item -ItemType Directory -Force -Path $turn | Out-Null
+    $note = Join-Path $turn "note.txt"
+    $origin = "http://127.0.0.1:$httpPort"
+    $workspaceId = "00000000-0000-4000-8000-000000000002"
+    $login = @{
+        access_token = "smoke"; refresh_token = "smoke"; expires_at = "2099-01-01T00:00:00Z"
+        workspace_id = $workspaceId; workspace_name = "Smoke"
+    }
+    $store = @{ version = 2; origins = @{ $origin = @{ active_workspace_id = $workspaceId; workspaces = @{ $workspaceId = $login } } } }
+    New-Item -ItemType Directory -Force -Path $env:CLOUDTHINKER_CONFIG_DIR | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:CLOUDTHINKER_CONFIG_DIR "credentials.json"), ($store | ConvertTo-Json -Depth 8))
+    $savedPath = $env:Path
+    $savedProgramFiles = $env:ProgramFiles
+    $savedProgramFilesX86 = ${env:ProgramFiles(x86)}
+    Push-Location $turn
+    try {
+        Remove-Item Env:CLOUDTHINKER_TOKEN -ErrorAction SilentlyContinue
+        foreach ($shell in "bash", "powershell") {
+            if ($shell -eq "powershell") {
+                $env:ProgramFiles = $work
+                ${env:ProgramFiles(x86)} = $work
+                $env:Path = (($env:Path -split ';') | Where-Object { $_ -and $_ -notmatch '\\(Git|msys64|cygwin64)\\' }) -join ';'
+            }
+            [System.IO.File]::WriteAllText($note, "first`r`nstate=old`r`n")
+            $answer = & {
+                $ErrorActionPreference = "Continue"
+                (& $bin --url $origin agent -p "smoke-start" 2>&1) | Out-String
+            }
+            if ($LASTEXITCODE -ne 0 -or $answer -notmatch "smoke-agent-ok shell=$shell") {
+                throw "agent turn in $shell failed (exit $LASTEXITCODE): $answer"
+            }
+            if ([System.IO.File]::ReadAllText($note) -cne "first`r`nstate=new`r`n") {
+                throw "the agent's edit did not keep CRLF line endings in $shell"
+            }
+            Write-Host "agent turn: saved login, $shell command, CRLF edit"
+        }
+        New-Item -ItemType Directory -Force -Path (Join-Path $turn "src\deep") | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $turn "src\deep\App.cs"), "class App {}`r`n")
+        $found = & {
+            $ErrorActionPreference = "Continue"
+            (& $bin --url $origin agent --tools "read,grep,find,ls" -p "smoke-find" 2>&1) | Out-String
+        }
+        if ($LASTEXITCODE -ne 0 -or $found -notmatch "smoke-search-ok") {
+            throw "the agent could not find a file by path (exit $LASTEXITCODE): $found"
+        }
+        Write-Host "agent turn: file search by path"
+    } finally {
+        Pop-Location
+        $env:CLOUDTHINKER_TOKEN = "smoke"
+        $env:Path = $savedPath
+        $env:ProgramFiles = $savedProgramFiles
+        ${env:ProgramFiles(x86)} = $savedProgramFilesX86
+    }
+
+    if ($env:SIGNED_RELEASE_TAG) {
+        $env:CLOUDTHINKER_CLI_INSTALLER_GHE_BASE_URL = "http://127.0.0.1:$httpPort"
+        $updated = & {
+            $ErrorActionPreference = "Continue"
+            (& $bin update --version $version --force 2>&1) | Out-String
+        }
+        if ($LASTEXITCODE -ne 0) { throw "cloudthinker update failed (exit $LASTEXITCODE): $updated" }
+        Remove-Item Env:CLOUDTHINKER_CLI_INSTALLER_GHE_BASE_URL
+        if ((& $bin --version) -notmatch [regex]::Escape($version)) { throw "cloudthinker does not run after update" }
+        Write-Host "update: reinstalled $version with the signed installer"
+    }
+
+    $completion = (& $bin completion powershell) | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "completion powershell failed" }
+    Invoke-Expression $completion
+
+    $project = Join-Path $work "project"
+    New-Item -ItemType Directory -Force -Path $project | Out-Null
+    Push-Location $project
+    try {
+        & $bin cyber config set target https://example.test | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "cyber config set failed" }
+        $target = (& $bin cyber config get target) | Out-String
+        if ($target -notmatch 'example\.test') { throw "cyber config get did not read the setting back: $target" }
+        Set-Content -Path (Join-Path $project ".cloudthinker\config.toml") -Value @('[cyber]', 'target = "https://utf16.test"') -Encoding Unicode
+        $target = (& $bin cyber config get target) | Out-String
+        if ($target -notmatch 'utf16\.test') { throw "cyber config did not read a UTF-16 file: $target" }
+    } finally {
+        Pop-Location
+    }
+
+    foreach ($unsupported in @(@("worker", "doctor"), @("remote", "ls"))) {
+        $out = & {
+            $ErrorActionPreference = "Continue"
+            (& $bin @unsupported 2>&1) | Out-String
+        }
+        if ($LASTEXITCODE -eq 0 -or $out -notmatch 'WSL') {
+            throw "cloudthinker $($unsupported -join ' ') should point to WSL (exit $LASTEXITCODE): $out"
+        }
+    }
+    Write-Host "commands: completion, cyber config, worker and remote guidance"
 
     Write-Host "PASS Windows (PowerShell $($PSVersionTable.PSVersion))"
 } finally {

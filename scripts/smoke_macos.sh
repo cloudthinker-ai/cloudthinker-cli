@@ -49,7 +49,6 @@ if [ -n "${SIGNED_RELEASE_TAG:-}" ]; then
 fi
 echo "cli: $("$BIN" --version)"
 
-# Verify Mach-O deployment target floor so Xcode upgrades never silently bump it.
 arch="$(uname -m)"
 minos="$(otool -l "$BIN" | awk '
   $1 == "cmd" { command = $2 }

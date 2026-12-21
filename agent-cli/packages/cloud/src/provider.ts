@@ -6,7 +6,6 @@ import { isUuid } from "./uuid.ts";
 
 export const PROVIDER_ID = "cloudthinker";
 export const DEFAULT_MODE = "pro";
-export const DEFAULT_MODEL = `${PROVIDER_ID}/${DEFAULT_MODE}`;
 export const CONVERSATION_HEADER = "X-CloudThinker-Conversation";
 export const TURN_HEADER = "X-CloudThinker-Turn";
 export const PURPOSE_HEADER = "X-CloudThinker-Purpose";

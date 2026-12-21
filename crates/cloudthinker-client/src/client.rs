@@ -1,9 +1,3 @@
-//! `CtClient` — the typed wire surface every command calls.
-//!
-//! Wraps the generated `cloudthinker_api::Client`, injects the bearer token,
-//! and owns the 401-retry / proactive-refresh dance so commands never touch
-//! reqwest, serde, or refresh logic directly.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,7 +13,10 @@ use crate::auth::store::{
     CredentialProvenance, CredentialSource, EnvTokenStore, FileStore, StoredToken, TOKEN_ENV_VAR,
     TokenStore, WorkspaceSelector, acquire_credential_lock,
 };
-use crate::error::{CtError, CtResult, to_ct_error_at};
+use crate::error::{
+    CtError, CtResult, FORBIDDEN_FALLBACK, is_workspace_access_refusal, reference_suffix,
+    to_ct_error_at,
+};
 use crate::retry::classify;
 
 mod agents;
@@ -110,7 +107,6 @@ pub use workspaces::{WorkspaceView, Workspaces};
 pub const DEFAULT_BASE_URL: &str = "https://app.cloudthinker.io";
 const REQUEST_TIMEOUT_SECS: u64 = 30;
 
-/// A short-lived device authorization shown in another browser.
 #[derive(Debug, Clone)]
 pub struct DeviceAuthorization {
     pub device_code: String,
@@ -121,7 +117,6 @@ pub struct DeviceAuthorization {
     pub interval: Duration,
 }
 
-/// One response from the RFC 8628-style device token poll.
 #[derive(Debug, Clone)]
 pub enum DeviceTokenPoll {
     Pending(Duration),
@@ -146,7 +141,6 @@ pub struct CliIdentity {
     pub scopes: Vec<String>,
 }
 
-/// Terminal + non-terminal run states, serialized with the API's wire values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
@@ -159,7 +153,6 @@ pub enum RunStatus {
 }
 
 impl RunStatus {
-    /// True once the run has reached a state that will not change on its own.
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -168,7 +161,6 @@ impl RunStatus {
     }
 }
 
-/// Result of `POST /cli/runs`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SubmittedRun {
     pub run_id: Uuid,
@@ -177,7 +169,6 @@ pub struct SubmittedRun {
     pub web_url: String,
 }
 
-/// One recent headless run returned by `GET /cli/runs`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RunListItem {
     pub run_id: Uuid,
@@ -252,7 +243,6 @@ struct PublicRunPage {
     items: Vec<PublicRunSummary>,
 }
 
-/// A polled view of a run (`GET /cli/runs/{id}`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct RunView {
     pub run_id: Uuid,
@@ -278,7 +268,6 @@ impl From<PublicRun> for RunView {
     }
 }
 
-/// The approval currently shown for a parked chat run.
 #[derive(Debug, Deserialize)]
 pub struct RunApproval {
     pub status: RunStatus,
@@ -313,19 +302,13 @@ struct RunDecisionReceipt {
     decision: RunApprovalDecision,
 }
 
-/// The authenticated client. Cheap to clone-share via `Arc`.
 pub struct CtClient {
     base_url: String,
     request_timeout: Duration,
     store: Arc<dyn TokenStore>,
     refresh: RefreshCoordinator,
-    // Reqwest pools connections; rebuild only when the bearer token rotates so
-    // polling reuses one TLS connection across the run.
     http_cache: Mutex<Option<(String, Duration, reqwest::Client)>>,
-    // Anonymous client for endpoints that carry no bearer (exchange, refresh,
-    // best-effort logout).
     anon_http: reqwest::Client,
-    // Built lazily on first public-API / probe / context download call.
     probe_http: Mutex<Option<reqwest::Client>>,
     rejected_credential: Mutex<Option<[u8; 32]>>,
 }
@@ -429,8 +412,6 @@ impl CtClient {
         }
     }
 
-    // -- authenticated calls -------------------------------------------------
-
     pub fn validate_prompt(prompt: &str) -> CtResult<()> {
         if prompt.trim().is_empty() || prompt.chars().count() > 50_000 {
             return Err(CtError::Usage(
@@ -462,8 +443,6 @@ impl CtClient {
         if agent.is_some_and(str::is_empty) {
             return Err(CtError::Usage("--agent must not be empty".into()));
         }
-        // The session route uses the signed-in workspace and accepts older
-        // saved logins without a separate public API binding.
         if self.store.source() == CredentialSource::Stored {
             let idempotency_key = idempotency_key
                 .map(public::check_idempotency_key)
@@ -512,8 +491,6 @@ impl CtClient {
         })
     }
 
-    /// Resolve a `--continue` UUID. A known run maps to its conversation; a
-    /// 404 means the caller supplied a conversation UUID directly.
     pub async fn resolve_conversation_id(&self, id: Uuid) -> CtResult<Uuid> {
         match self.get_run(id).await {
             Ok(run) => run
@@ -524,7 +501,6 @@ impl CtClient {
         }
     }
 
-    /// List recent headless runs for the selected workspace.
     pub async fn list_runs(
         &self,
         limit: u64,
@@ -560,7 +536,6 @@ impl CtClient {
         Ok(page.items.into_iter().map(RunListItem::from).collect())
     }
 
-    /// Poll one run's current status.
     pub async fn get_run(&self, run_id: Uuid) -> CtResult<RunView> {
         if self.store.source() == CredentialSource::Stored {
             return self
@@ -582,7 +557,6 @@ impl CtClient {
         Ok(RunView::from(run))
     }
 
-    /// Read the exact request the user would decide.
     pub async fn get_run_approval(&self, run_id: Uuid) -> CtResult<RunApproval> {
         self.authed(async |c: cloudthinker_api::Client| {
             let response = c
@@ -603,7 +577,6 @@ impl CtClient {
         .await
     }
 
-    /// Decide only the tool call that the user saw. The run resumes asynchronously.
     pub async fn decide_run_approval(
         &self,
         run_id: Uuid,
@@ -642,7 +615,6 @@ impl CtClient {
         }
     }
 
-    /// Resolve the live account and workspace carried by this credential.
     pub async fn whoami(&self) -> CtResult<CliIdentity> {
         let identity = self
             .authed(async |c: cloudthinker_api::Client| c.login_cli_whoami().await)
@@ -650,12 +622,6 @@ impl CtClient {
         Ok(self.identity_from_api(identity))
     }
 
-    // -- unauthenticated calls -----------------------------------------------
-
-    /// Exchange a one-time code + verifier for a token. The backend's one
-    /// generic 400 collapses to a single generic auth error (it does not
-    /// distinguish burned vs expired codes, CA-CLI-4); any other status
-    /// surfaces as-is.
     pub async fn exchange_code(&self, code: &str, verifier: &str) -> CtResult<StoredToken> {
         let body = cloudthinker_api::types::CliTokenRequest {
             code: code
@@ -714,7 +680,6 @@ impl CtClient {
             .await
     }
 
-    /// Start an outbound-only login for machines where loopback callbacks fail.
     pub async fn start_device_authorization(
         &self,
         scopes: &[String],
@@ -742,7 +707,6 @@ impl CtClient {
         })
     }
 
-    /// Poll once; pacing and deadline ownership stay in the auth module.
     pub async fn poll_device_token(&self, device_code: &str) -> CtResult<DeviceTokenPoll> {
         use cloudthinker_api::Error as ApiError;
         use cloudthinker_api::types::CliDeviceTokenErrorCode as Code;
@@ -803,7 +767,6 @@ impl CtClient {
         }
     }
 
-    /// Best-effort server revoke followed by a required local clear.
     pub async fn logout(&self) -> CtResult<LogoutOutcome> {
         let lock = acquire_credential_lock(self.store.clone()).await?;
         let current = match self.store.load_locked(&lock) {
@@ -824,7 +787,6 @@ impl CtClient {
         Ok(LogoutOutcome::Cleared)
     }
 
-    /// Revoke every stored workspace session for this host, then clear them.
     pub async fn logout_all(&self) -> CtResult<LogoutOutcome> {
         let lock = acquire_credential_lock(self.store.clone()).await?;
         let tokens = match self.store.load_all_locked(&lock) {
@@ -857,9 +819,6 @@ impl CtClient {
         Ok(LogoutOutcome::Cleared)
     }
 
-    /// The current access token, refreshed proactively when it is within the
-    /// skew window of expiry. A secret: callers hand it to a bearer header or
-    /// to `cloudthinker auth token`'s stdout, never to a log.
     pub async fn access_token(&self) -> CtResult<String> {
         let current = self.store.load()?.ok_or_else(|| {
             CtError::Auth(format!(
@@ -870,15 +829,18 @@ impl CtClient {
         if self.store.refresh_enabled()
             && current.expires_within(RefreshCoordinator::proactive_skew())
         {
-            let rotated = self
-                .refresh
-                .refresh(&current.access_token)
-                .await
-                .map_err(|error| self.record_auth_failure(&current.access_token, error))?;
+            let rotated = self.rotate(&current.access_token).await?;
             Ok(rotated.access_token)
         } else {
             Ok(current.access_token)
         }
+    }
+
+    async fn rotate(&self, access: &str) -> CtResult<StoredToken> {
+        self.refresh
+            .refresh(access)
+            .await
+            .map_err(|error| self.record_auth_failure(access, self.reclassify(error)))
     }
 
     async fn revoke(&self, refresh_token: Option<String>) -> Result<(), String> {
@@ -897,11 +859,6 @@ impl CtClient {
         }
     }
 
-    // -- internals -----------------------------------------------------------
-
-    /// Run `call` with a fresh bearer, retrying exactly once through a refresh
-    /// on a 401. Proactive refresh happens in `access_token` before the first
-    /// attempt.
     pub(crate) async fn authed<T, F>(&self, call: F) -> CtResult<T>
     where
         F: AsyncFn(
@@ -956,17 +913,11 @@ impl CtClient {
         if !is_unauthorized || !self.store.refresh_enabled() {
             return Err(self.authed_failure(access, error).await);
         }
-        let rotated = self
-            .refresh
-            .refresh(access)
-            .await
-            .map_err(|error| self.record_auth_failure(access, error))?;
+        let rotated = self.rotate(access).await?;
         let client = self.api_client(&rotated.access_token, timeout)?;
         Ok((rotated.access_token, client))
     }
 
-    /// A 401 surfacing here (rather than being cured by refresh) means the user
-    /// must log in again; a 403 names the workspace and the way out.
     pub(crate) fn reclassify(&self, err: CtError) -> CtError {
         match err {
             CtError::Api {
@@ -979,23 +930,8 @@ impl CtClient {
             )),
             CtError::Api {
                 status: 403,
-                detail,
-            } => {
-                if let Some(ref d) = detail {
-                    let lower = d.to_ascii_lowercase();
-                    if lower.contains("credit")
-                        || lower.contains("quota")
-                        || lower.contains("billing")
-                        || lower.contains("plan")
-                        || lower.contains("subscription")
-                        || lower.contains("license")
-                    {
-                        return CtError::Api {
-                            status: 403,
-                            detail,
-                        };
-                    }
-                }
+                detail: Some(detail),
+            } if is_workspace_access_refusal(&detail) => {
                 let workspace = self
                     .store
                     .load()
@@ -1004,16 +940,18 @@ impl CtClient {
                     .and_then(|token| token.workspace_id)
                     .map(|id| format!(" ({id})"))
                     .unwrap_or_default();
-                CtError::Api {
-                    status: 403,
-                    detail: Some(format!(
-                        "You do not have access to this workspace{workspace}. Ask a workspace admin or pick another with --workspace.{}",
-                        detail
-                            .map(|d| format!(" Server said: {d}."))
-                            .unwrap_or_default()
-                    )),
-                }
+                CtError::WorkspaceAccess(format!(
+                    "You do not have access to this workspace{workspace}. Ask a workspace admin to add you, or pick another with --workspace.{}",
+                    reference_suffix(&detail)
+                ))
             }
+            CtError::Api {
+                status: 403,
+                detail: None,
+            } => CtError::Api {
+                status: 403,
+                detail: Some(FORBIDDEN_FALLBACK.into()),
+            },
             other => other,
         }
     }
@@ -1025,7 +963,6 @@ impl CtClient {
         )
     }
 
-    /// Build (or reuse) an API client whose bearer header is `access`.
     fn api_client(&self, access: &str, timeout: Duration) -> CtResult<cloudthinker_api::Client> {
         let mut guard = self
             .http_cache
@@ -1173,12 +1110,6 @@ fn explicit_url_for(url: &str, effective_default: &str) -> Option<String> {
     }
 }
 
-/// Derive the canonical origin (`scheme://host:port`) used as the token-store
-/// key, and enforce the transport contract while we're parsing anyway: only
-/// `https://` is accepted, except loopback (127.0.0.1 / localhost / ::1) for
-/// local dev. Keying by the full origin — not the bare host — means an HTTPS
-/// token can never be replayed against a plain-HTTP listener or a different
-/// port on the same host.
 pub fn origin_of(base_url: &str) -> CtResult<String> {
     let url =
         url::Url::parse(base_url).map_err(|e| CtError::Usage(format!("invalid --url: {e}")))?;
@@ -1228,9 +1159,6 @@ fn is_loopback_host(url: &url::Url) -> bool {
     }
 }
 
-/// Resolve the read/refresh store: env override if `CLOUDTHINKER_TOKEN` is set,
-/// otherwise the credentials file. Opening the file the first time after the
-/// 0.5.3 upgrade migrates a keyring login into it (`FileStore::open_default`).
 pub fn resolve_store(base_url: &str, workspace: Option<&str>) -> CtResult<Arc<dyn TokenStore>> {
     if let Some(env) = EnvTokenStore::from_env() {
         if workspace.is_some() {
@@ -1243,8 +1171,6 @@ pub fn resolve_store(base_url: &str, workspace: Option<&str>) -> CtResult<Arc<dy
     file_store(base_url, workspace)
 }
 
-/// The persistent store used by `login`/`logout` (never the env override — those
-/// commands must write real credentials).
 pub fn persistent_store(base_url: &str, workspace: Option<&str>) -> CtResult<Arc<dyn TokenStore>> {
     file_store(base_url, workspace)
 }
@@ -1425,12 +1351,8 @@ mod tests {
         }
     }
 
-    // [ISSUE-1a/1b]: the store key is the full origin, so switching scheme or
-    // port never reuses another origin's token.
     #[test]
     fn origin_of_scheme_changes_the_key() {
-        // Both sides are individually valid (http is allowed here only because
-        // the host is loopback) yet must key to different origins.
         let https = origin_of("https://127.0.0.1:9443").unwrap();
         let http = origin_of("http://127.0.0.1:9443").unwrap();
         assert_ne!(https, http);
@@ -1443,16 +1365,12 @@ mod tests {
         assert_ne!(default_port, explicit_port);
     }
 
-    // [ISSUE-1c]: a non-loopback plain-http URL is rejected outright — an
-    // HTTPS token must never be requested over an unencrypted connection to a
-    // real host.
     #[test]
     fn origin_of_rejects_non_loopback_http() {
         let err = origin_of("http://app.example.com").unwrap_err();
         assert!(matches!(err, CtError::Usage(_)), "got {err:?}");
     }
 
-    // [ISSUE-1d]: loopback stays the local-dev escape hatch for plain http.
     #[test]
     fn origin_of_allows_loopback_http() {
         assert!(origin_of("http://127.0.0.1:8000").is_ok());
@@ -1460,9 +1378,6 @@ mod tests {
         assert!(origin_of("http://[::1]:8000").is_ok());
     }
 
-    // CA-CLI-1 (login happy, server half): a valid code + verifier exchange
-    // yields a stored token carrying the approved workspace. The loopback half
-    // is covered by `auth::pkce::tests::happy_callback_yields_code`.
     #[tokio::test]
     async fn ca_cli_1_exchange_success_returns_stored_token() {
         let server = MockServer::start().await;
@@ -1583,7 +1498,6 @@ mod tests {
         );
     }
 
-    // CA-CLI-4: the backend's one generic 400 collapses to a generic auth error.
     #[tokio::test]
     async fn ca_cli_4_exchange_generic_400_maps_to_auth() {
         let server = MockServer::start().await;
@@ -1691,9 +1605,9 @@ mod tests {
         let error = client.whoami().await.unwrap_err();
 
         assert!(
-            matches!(&error, CtError::Api { status: 403, detail: Some(detail) }
+            matches!(&error, CtError::WorkspaceAccess(detail)
                 if detail.starts_with("You do not have access to this workspace (")
-                    && detail.contains("Server said: Unauthorized workspace access.")),
+                    && detail.ends_with("pick another with --workspace.")),
             "{error:?}"
         );
         assert_eq!(
@@ -1760,8 +1674,6 @@ mod tests {
         );
     }
 
-    // CA-CLI-19: device start preserves the URL, human code, TTL, and pacing
-    // contract without requiring an existing bearer token.
     #[tokio::test]
     async fn ca_cli_19_device_start_maps_authorization_contract() {
         let server = MockServer::start().await;
@@ -1786,8 +1698,6 @@ mod tests {
         assert_eq!(authorization.interval, Duration::from_secs(5));
     }
 
-    // CA-CLI-20: pending and slow-down stay non-terminal and carry the next
-    // server-mandated delay; the command never has to parse an error body.
     #[tokio::test]
     async fn ca_cli_20_device_poll_maps_pending_and_slow_down() {
         let server = MockServer::start().await;
@@ -1823,8 +1733,6 @@ mod tests {
         ));
     }
 
-    // CA-CLI-21: approval returns the same stored-token shape as PKCE; denial
-    // remains a stable terminal login error.
     #[tokio::test]
     async fn ca_cli_21_device_poll_maps_approval_and_denial() {
         let approved_server = MockServer::start().await;
@@ -1864,8 +1772,6 @@ mod tests {
         assert!(matches!(denied, CtError::LoginDenied));
     }
 
-    // CA-CLI-14: the secret-gate 422 returns the backend `detail` verbatim, and
-    // maps to the usage exit code upstream.
     #[tokio::test]
     async fn ca_cli_14_submit_secret_gate_422_returns_detail() {
         let server = MockServer::start().await;
@@ -1895,10 +1801,6 @@ mod tests {
         }
     }
 
-    // [ISSUE-3]: a malformed *success* body (202, but not JSON at all) must not
-    // be confused with the 422 secret-gate shape — there's no recognizable
-    // `{"detail": ...}` here, so it classifies as a protocol fault, not a
-    // usage error a script should treat as bad input.
     #[tokio::test]
     async fn ca_cli_14_malformed_success_body_is_protocol_error() {
         let server = MockServer::start().await;
@@ -1976,8 +1878,6 @@ mod tests {
         assert!(!format!("{:?}", client.credential_provenance().unwrap()).contains("replacement"));
     }
 
-    // `cloudthinker auth token` hands this value to another process, so an
-    // access token outside the skew window is returned untouched.
     #[tokio::test]
     async fn access_token_returns_the_stored_token_when_fresh() {
         let server = MockServer::start().await;
@@ -1996,8 +1896,6 @@ mod tests {
         assert_eq!(client.access_token().await.unwrap(), "live-access");
     }
 
-    // Inside the skew window the caller must receive the rotated token, not one
-    // that expires between this print and the consumer's first request.
     #[tokio::test]
     async fn access_token_returns_the_rotated_token_inside_the_skew_window() {
         let server = MockServer::start().await;
@@ -2019,7 +1917,6 @@ mod tests {
         assert_eq!(client.access_token().await.unwrap(), "rotated-access");
     }
 
-    // No credential is an auth error, which `auth token` reports as exit code 3.
     #[tokio::test]
     async fn access_token_without_a_credential_is_an_auth_error() {
         let server = MockServer::start().await;
@@ -2030,8 +1927,6 @@ mod tests {
         assert!(matches!(err, CtError::Auth(_)), "got {err:?}");
     }
 
-    // CA-CLI-18: with a read-only (env) credential, a 401 does NOT trigger a
-    // refresh — it surfaces as auth directly.
     #[tokio::test]
     async fn ca_cli_18_env_token_401_does_not_refresh() {
         let server = MockServer::start().await;
@@ -2064,7 +1959,6 @@ mod tests {
     #[tokio::test]
     async fn legacy_401_refreshes_once_then_retries() {
         let server = MockServer::start().await;
-        // First GET 401 (once), then 200 succeeded.
         Mock::given(method("GET"))
             .and(path(
                 "/api/v1/cli/runs/33333333-3333-4333-8333-333333333333",
@@ -2144,7 +2038,52 @@ mod tests {
         assert_eq!(saved.refresh_token.as_deref(), Some("fresh-r"));
     }
 
-    // CA-CLI-10 (data half): a SUCCEEDED run surfaces the extracted answer.
+    #[tokio::test]
+    async fn a_refresh_refused_for_the_workspace_names_the_flag_to_switch() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/login/refresh"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {
+                    "code": "auth_refresh_workspace_access_denied",
+                    "message": "No access to the specified workspace"
+                }
+            })))
+            .mount(&server)
+            .await;
+        let run_id = Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap();
+
+        let reactive = CtClient::new(
+            server.uri(),
+            Arc::new(MockTokenStore::new(Some(stored("stale-access", "r")))),
+        )
+        .unwrap()
+        .get_run(run_id)
+        .await
+        .unwrap_err();
+        let proactive = CtClient::new(
+            server.uri(),
+            Arc::new(MockTokenStore::new(Some(expiring_in(
+                PROACTIVE_REFRESH_SKEW_SECS - 30,
+            )))),
+        )
+        .unwrap()
+        .access_token()
+        .await
+        .unwrap_err();
+
+        for error in [reactive, proactive] {
+            assert!(
+                matches!(&error, CtError::WorkspaceAccess(line) if line.contains("--workspace")),
+                "got {error:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn get_run_maps_succeeded_answer() {
         let server = MockServer::start().await;
@@ -2170,7 +2109,6 @@ mod tests {
         assert_eq!(view.answer.as_deref(), Some("the answer"));
     }
 
-    // CA-CLI-16 (404 half): an older detail-only response preserves its status.
     #[tokio::test]
     async fn ca_cli_16_unknown_run_is_404() {
         let server = MockServer::start().await;
@@ -2271,8 +2209,6 @@ mod tests {
         })
     }
 
-    // CA-RV-1: a 200 lookup maps every field, and findings are re-ordered
-    // worst-severity first (the fixture lists "high" before "critical").
     #[tokio::test]
     async fn ca_rv_1_lookup_200_maps_fields() {
         for (status_wire, expected_status, verdict_wire, expected_verdict) in [
@@ -2333,7 +2269,6 @@ mod tests {
         }
     }
 
-    // CA-RV-SP4: a legacy unknown-coordinate response preserves its 404 status.
     #[tokio::test]
     async fn ca_rv_sp4_unknown_coordinates_is_404() {
         let server = MockServer::start().await;

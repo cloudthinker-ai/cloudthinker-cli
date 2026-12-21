@@ -1,5 +1,3 @@
-//! Facts about the machine and the path to the server that `doctor` reports.
-
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -301,8 +299,6 @@ pub(crate) async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, Re
     }
 }
 
-/// Try each address in turn, IPv4 first, so one unroutable IPv6 address does
-/// not hide a working IPv4 route.
 pub(crate) async fn connect(addrs: &[SocketAddr], each: Duration) -> Result<(), ReachFailure> {
     let mut ordered: Vec<&SocketAddr> = addrs.iter().collect();
     ordered.sort_by_key(|addr| addr.is_ipv6());

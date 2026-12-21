@@ -38,16 +38,22 @@ fn credential_source(
         let target_id = outpost
             .and_then(|selector| Uuid::parse_str(selector).ok())
             .ok_or_else(|| {
-                CtError::Usage("CLOUDTHINKER_WORKER_TOKEN requires an outpost id".into())
+                CtError::Usage(
+                    "CLOUDTHINKER_WORKER_TOKEN works only with --outpost <self-hosted sandbox id>. List ids with `cloudthinker worker outpost ls --json`.".into(),
+                )
             })?;
         if token.trim().is_empty() {
-            return Err(CtError::Auth("worker credential is empty".into()));
+            return Err(CtError::Auth(
+                "CLOUDTHINKER_WORKER_TOKEN is empty; set it to this self-hosted sandbox's credential, or unset it to use the credential saved on this machine".into(),
+            ));
         }
         return Ok(CredentialSource::Env { target_id, token });
     }
     Ok(CredentialSource::Stored(
         outpost
-            .ok_or_else(|| CtError::Usage("provide --outpost or --register".into()))?
+            .ok_or_else(|| CtError::Usage(
+                "choose a self-hosted sandbox with --outpost <name>, or pass a registration reference with --register <reference>. To create a self-hosted sandbox, run `cloudthinker worker outpost create <name>`.".into(),
+            ))?
             .to_owned(),
     ))
 }
@@ -136,7 +142,7 @@ impl Rotator {
         self.switch(boot.credential)?;
         if saved.is_err() {
             crate::engine::output::warn(
-                "Could not save the rotated Worker credential. After a restart, enroll this Worker again with the command from the Workers page.",
+                "Could not save the rotated Worker credential. After a restart, enroll this Worker again with the command from Settings > Sandboxes.",
             );
         }
         Ok(())
@@ -226,7 +232,7 @@ mod tests {
         let error = credential_source(None, None, false, None)
             .expect_err("the worker has no credential to use");
         assert!(
-            matches!(&error, CtError::Usage(message) if message == "provide --outpost or --register"),
+            matches!(&error, CtError::Usage(message) if message.contains("--outpost <name>") && message.contains("--register <reference>")),
             "got {error:?}"
         );
     }

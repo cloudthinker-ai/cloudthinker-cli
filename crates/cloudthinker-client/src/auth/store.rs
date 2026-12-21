@@ -1,17 +1,3 @@
-//! Token persistence, codex `auth.json` style.
-//!
-//! Resolution order (cheapest / most-explicit first):
-//!   1. env `CLOUDTHINKER_TOKEN` — an access-only override for CI. Read-only,
-//!      refresh disabled; the client never writes or refreshes it.
-//!   2. the platform config directory's `cloudthinker/credentials.json`, keyed
-//!      by origin and workspace id. Mode 0600 on Unix; on Windows it rests on
-//!      the per-user ACL of `%APPDATA%`, as Codex's `auth.json` does.
-//!
-//! Releases before 0.5.3 kept the logins in the OS keyring (service
-//! `cloudthinker-cli`, account = origin). `FileStore::open_default` absorbs
-//! that entry into the file once and deletes it, so the first store opened by
-//! 0.5.3, on a read or a write path, migrates the login.
-
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read as _;
@@ -50,8 +36,6 @@ pub fn config_dir() -> CtResult<PathBuf> {
         })
 }
 
-/// A save failure worded for the user when the folder simply cannot be
-/// written; any other cause keeps its technical detail under `fallback`.
 fn save_error(path: &Path, error: &std::io::Error, fallback: &str) -> CtError {
     use std::io::ErrorKind::{NotADirectory, PermissionDenied, ReadOnlyFilesystem, StorageFull};
     match error.kind() {
@@ -92,11 +76,9 @@ pub enum WorkspaceSelector {
     IdOrName(String),
 }
 
-/// A persisted credential set for one API host.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredToken {
     pub access_token: String,
-    /// Absent for the env-var store (which cannot refresh).
     #[serde(default)]
     pub refresh_token: Option<String>,
     #[serde(default)]
@@ -123,7 +105,6 @@ impl std::fmt::Debug for StoredToken {
 }
 
 impl StoredToken {
-    /// Build from a freshly minted API `Token`.
     pub fn from_token(token: &cloudthinker_api::types::Token) -> Self {
         Self {
             access_token: token.access_token.clone(),
@@ -134,7 +115,6 @@ impl StoredToken {
         }
     }
 
-    /// True when the access token is within `skew` of expiry (or already past).
     pub fn expires_within(&self, skew: chrono::Duration) -> bool {
         match self.expires_at {
             Some(exp) => Utc::now() + skew >= exp,
@@ -143,8 +123,6 @@ impl StoredToken {
     }
 }
 
-/// Exclusive credential-store mutation guard. Stores without persistence use
-/// the empty guard; file-backed stores hold an OS lock for its lifetime.
 pub struct StoreLock {
     _file: Option<File>,
 }
@@ -159,7 +137,6 @@ impl StoreLock {
     }
 }
 
-/// Persistence backend for one host's credentials.
 pub trait TokenStore: Send + Sync {
     fn source(&self) -> CredentialSource {
         CredentialSource::Stored
@@ -205,7 +182,6 @@ pub trait TokenStore: Send + Sync {
     fn clear_all_locked(&self, _lock: &StoreLock) -> CtResult<()> {
         self.clear_all()
     }
-    /// False for the env-var store: the client must never attempt a refresh.
     fn refresh_enabled(&self) -> bool;
 }
 
@@ -215,7 +191,6 @@ pub(crate) async fn acquire_credential_lock(store: Arc<dyn TokenStore>) -> CtRes
         .map_err(|error| CtError::Store(format!("credential lock task failed: {error}")))?
 }
 
-/// Access-only store fed by `CLOUDTHINKER_TOKEN`. Never persists, never refreshes.
 pub struct EnvTokenStore {
     access_token: String,
 }
@@ -253,8 +228,6 @@ impl TokenStore for EnvTokenStore {
     }
 
     fn save(&self, _token: &StoredToken) -> CtResult<()> {
-        // Read-only override: silently ignore writes so a stray save during an
-        // env-pinned session cannot clobber a real credential file.
         Ok(())
     }
 
@@ -267,8 +240,6 @@ impl TokenStore for EnvTokenStore {
     }
 }
 
-/// The keyring entry releases before 0.5.3 kept for an origin: read once so
-/// the credentials file can absorb it, then deleted.
 struct KeyringLogins {
     origin: String,
 }
@@ -330,7 +301,6 @@ struct CachedCredentials {
     contents: Arc<CredentialsFile>,
 }
 
-/// 0600 JSON file keyed by origin: `{ "<origin>": StoredToken }`.
 pub struct FileStore {
     path: PathBuf,
     origin: String,
@@ -370,10 +340,6 @@ impl FileStore {
         login_command(&self.origin)
     }
 
-    /// Opens `<config dir>/credentials.json`, where the config dir is `CLOUDTHINKER_CONFIG_DIR` or the platform's `cloudthinker` folder. The first open after
-    /// the 0.5.3 upgrade writes: it moves the origin's keyring logins from
-    /// releases before 0.5.3 into the file and deletes the keyring entry, so a
-    /// read-only command keeps the login it had before the upgrade.
     pub fn open_default(origin: impl Into<String>, selector: WorkspaceSelector) -> CtResult<Self> {
         let store = Self::open_default_unmigrated(origin.into(), selector)?;
         store.absorb_keyring_logins()?;
@@ -425,8 +391,6 @@ impl FileStore {
             .is_ok_and(|all| all.origins.contains_key(&self.origin))
     }
 
-    /// The file keeps its own logins for this origin when it has any;
-    /// otherwise `credentials` become the file's. True when the file changed.
     fn absorb(&self, credentials: OriginCredentials) -> CtResult<bool> {
         let mut all = self.read_for_write()?;
         if all.origins.contains_key(&self.origin) {
@@ -643,32 +607,15 @@ impl FileStore {
         }
         let json = serde_json::to_string_pretty(all)
             .map_err(|e| CtError::Store(format!("credentials encode: {e}")))?;
-        #[cfg(unix)]
-        {
-            self.write_atomic_unix(&json)?;
-        }
-        #[cfg(not(unix))]
-        {
-            std::fs::write(&self.path, &json)
-                .map_err(|e| save_error(&self.path, &e, "credentials file write"))?;
-        }
-        // The renamed-in file is already 0600 (created that way, and POSIX
-        // `rename` preserves the source inode's mode) — this re-assertion is
-        // defense-in-depth, not the primary guarantee.
+        self.write_atomic(&json)?;
         set_owner_only(&self.path)?;
         self.invalidate_cache();
         Ok(())
     }
 
-    /// Write `json` to a sibling temp file (created 0600, up front — no
-    /// write-then-chmod TOCTOU window) and `rename` it over `self.path`.
-    /// `rename(2)` within the same directory is atomic on POSIX, so a crash or
-    /// a failed write never truncates or corrupts the existing credentials
-    /// file: readers see either the old contents or the new ones, never a
-    /// partial write.
-    #[cfg(unix)]
-    fn write_atomic_unix(&self, json: &str) -> CtResult<()> {
+    fn write_atomic(&self, json: &str) -> CtResult<()> {
         use std::io::Write as _;
+        #[cfg(unix)]
         use std::os::unix::fs::OpenOptionsExt;
 
         let parent = self
@@ -684,9 +631,9 @@ impl FileStore {
         for _ in 0..8 {
             let candidate = parent.join(format!(".{file_name}.tmp-{}", uuid::Uuid::new_v4()));
             let mut opts = std::fs::OpenOptions::new();
-            opts.write(true)
-                .create_new(true)
-                .mode(0o600)
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            opts.mode(0o600)
                 .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
             match opts.open(&candidate) {
                 Ok(mut f) => {
@@ -712,10 +659,29 @@ impl FileStore {
             )));
         };
 
-        std::fs::rename(&tmp_path, &self.path).map_err(|e| {
+        replace_file(&tmp_path, &self.path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
             save_error(&self.path, &e, "credentials file rename")
         })
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+#[cfg(windows)]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && attempt < 10 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            result => return result,
+        }
     }
 }
 
@@ -1044,7 +1010,6 @@ fn decode_origin(text: &str, source: &str) -> CtResult<OriginCredentials> {
     serde_json::from_value(value).map_err(|e| CtError::Store(format!("{source} decode: {e}")))
 }
 
-/// 0600 on Unix; a no-op elsewhere (Windows ACLs handle this differently).
 fn set_owner_only(path: &std::path::Path) -> CtResult<()> {
     #[cfg(unix)]
     {
@@ -1123,8 +1088,6 @@ mod tests {
         }
     }
 
-    // CA-CLI-6: the credentials file is written owner-only (0600). This is the
-    // load-bearing security invariant of the file fallback.
     #[cfg(unix)]
     #[test]
     fn ca_cli_6_file_store_writes_owner_only_mode() {
@@ -1153,7 +1116,6 @@ mod tests {
         assert!(!rendered.contains("secret-refresh-value"));
     }
 
-    // CA-CLI-6: the adjacent mutation lock carries the same owner-only mode.
     #[cfg(unix)]
     #[test]
     fn ca_cli_6_file_store_lock_is_owner_only() {
@@ -1171,8 +1133,6 @@ mod tests {
         assert_eq!(mode, 0o600, "credentials lock must be 0600");
     }
 
-    // CA-CLI-6: a lock symlink must never redirect the process to an
-    // attacker-chosen file.
     #[cfg(unix)]
     #[test]
     fn ca_cli_6_file_store_rejects_symlinked_lock() {
@@ -1208,17 +1168,6 @@ mod tests {
         assert!(!target.exists());
     }
 
-    // A failed write must never truncate the existing credentials file: the
-    // atomic write goes to a sibling temp file first, so if the write can't
-    // even start the real file is untouched. This forces the failure path in
-    // `write_atomic_unix` that a mocked `Write` couldn't reach without
-    // duplicating the real fs.
-    //
-    // The failure is forced by pointing the store at a symlinked directory and
-    // then re-aiming that symlink at a regular file, so `create_dir_all` fails
-    // with ENOTDIR. Directory permission bits are deliberately NOT used: CI
-    // runs the suite as root, and root bypasses them, so a `0o500` directory
-    // would stay writable and the write would wrongly succeed.
     #[cfg(unix)]
     #[test]
     fn ca_cli_6_failed_write_never_truncates_existing_file() {
@@ -1237,8 +1186,6 @@ mod tests {
             .unwrap();
         let original = std::fs::read_to_string(&real_path).unwrap();
 
-        // Re-aim the symlink at a regular file: every uid, root included, now
-        // fails to resolve the parent as a directory.
         std::fs::remove_file(&link_dir).unwrap();
         std::os::unix::fs::symlink(&blocker, &link_dir).unwrap();
 
@@ -1528,7 +1475,6 @@ mod tests {
         );
     }
 
-    // CA-CLI-18: the env override is read-only and refresh-disabled.
     #[test]
     fn ca_cli_18_env_store_is_read_only_and_no_refresh() {
         let store = EnvTokenStore::with_token("env-access");

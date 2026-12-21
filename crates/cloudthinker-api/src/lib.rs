@@ -1661,14 +1661,13 @@ pub mod types {
         pub title: ::std::string::String,
     }
 
-    ///Discriminator for agent types.
+    ///`AgentType`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "AgentType",
-    ///  "description": "Discriminator for agent types.",
     ///  "type": "string",
     ///  "enum": [
     ///    "default",

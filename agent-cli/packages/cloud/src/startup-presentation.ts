@@ -1,4 +1,3 @@
-// Shared by the header and startup resources in the same terminal render pass.
 let heroVisible = false;
 let diagnosticRows = 0;
 

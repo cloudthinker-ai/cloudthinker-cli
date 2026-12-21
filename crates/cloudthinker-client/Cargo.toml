@@ -33,9 +33,6 @@ flate2.workspace = true
 tar.workspace = true
 zip.workspace = true
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "query"] }
-# `vendored` statically links libdbus into the Linux binary (via dbus-secret-service):
-# the release runners have no `libdbus-1-dev`, and it keeps the published Linux archive
-# self-contained instead of depending on the target's system libdbus.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "vendored"] }
 dirs = "6"
 fs2 = "0.4"

@@ -19,9 +19,9 @@ mod worker_service_descriptor;
 mod worker_service_identity;
 
 use worker_service_descriptor::{
-    descriptor_path, path_text, render_descriptor, render_previous_descriptor, require_descriptor,
-    sync_directory, validate_descriptor_metadata, validate_label, validate_service_text,
-    validate_unix_user, write_descriptor,
+    descriptor_path, install_hint, path_text, render_descriptor, render_previous_descriptor,
+    require_descriptor, sync_directory, validate_descriptor_metadata, validate_label,
+    validate_service_text, validate_unix_user, write_descriptor,
 };
 use worker_service_identity::{SystemUser, lookup_user, system_target_id};
 
@@ -32,73 +32,73 @@ const SERVICE_NAMESPACE: &str = "io.cloudthinker.worker";
 
 #[derive(Debug, Subcommand)]
 pub enum ServiceCommand {
-    /// Register the worker with the service manager, without starting it.
+    #[doc = " Register the worker with the service manager, without starting it."]
     Install(ServiceInstallArgs),
-    /// Stop the service and remove its descriptor, keeping the credential.
+    #[doc = " Stop the service and remove its descriptor, keeping the credential."]
     Uninstall(ServiceTargetArgs),
-    /// Report whether the service is absent, inactive, loaded, or active.
+    #[doc = " Report whether the service is absent, inactive, loaded, or active."]
     Status(ServiceTargetArgs),
-    /// Start the registered service now.
+    #[doc = " Start the registered service now."]
     Start(ServiceTargetArgs),
-    /// Stop the service; the worker drains its assignments before it exits.
+    #[doc = " Stop the service; the worker drains its assignments before it exits."]
     Stop(ServiceTargetArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct ServiceInstallArgs {
-    /// Outpost UUID or exact name; defaults to the only outpost set up on this machine.
+    #[doc = " Outpost UUID or exact name; defaults to the only outpost set up on this machine."]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     pub outpost: Option<String>,
 
-    /// The one folder the service's worker serves.
+    #[doc = " The one folder the service's worker serves."]
     #[arg(long, default_value = ".")]
     pub workdir: PathBuf,
 
-    /// How many assignments the service's worker serves at once.
+    #[doc = " How many assignments the service's worker serves at once."]
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..=32))]
     pub concurrency: u16,
 
-    /// Short display name for the served folder.
+    #[doc = " Short display name for the served folder."]
     #[arg(long)]
     pub label: Option<String>,
 
-    /// On Linux, turn on lingering for your account so the service runs after logout and at boot.
+    #[doc = " On Linux, turn on lingering for your account so the service runs after logout and at boot."]
     #[arg(long, conflicts_with = "system")]
     pub enable_linger: bool,
 
     #[command(flatten)]
     pub scope: ServiceScopeArgs,
 
-    /// Print JSON on stdout instead of text.
+    #[doc = " Print JSON on stdout instead of text."]
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct ServiceScopeArgs {
-    /// Manage a machine-wide service (systemd system unit or macOS LaunchDaemon); run as root with --user.
+    #[doc = " Manage a machine-wide service (systemd system unit or macOS LaunchDaemon); run as root with --user."]
     #[arg(long, requires = "user")]
     pub system: bool,
 
-    /// With --system, the account that runs the worker and keeps its credential.
+    #[doc = " With --system, the account that runs the worker and keeps its credential."]
     #[arg(long, requires = "system")]
     pub user: Option<String>,
 }
 
 #[derive(Debug, Args)]
 pub struct ServiceTargetArgs {
-    /// Outpost UUID or exact name; defaults to the only outpost set up on this machine.
+    #[doc = " Outpost UUID or exact name; defaults to the only outpost set up on this machine."]
     #[arg(long, env = "CLOUDTHINKER_OUTPOST_ID")]
     pub outpost: Option<String>,
 
-    /// The served folder that identifies the service.
+    #[doc = " The served folder that identifies the service."]
     #[arg(long, default_value = ".")]
     pub workdir: PathBuf,
 
     #[command(flatten)]
     pub scope: ServiceScopeArgs,
 
-    /// Print JSON on stdout instead of text.
+    #[doc = " Print JSON on stdout instead of text."]
     #[arg(long)]
     pub json: bool,
 }
@@ -503,7 +503,7 @@ fn manager_reload(target: &ServiceTarget) -> CtResult<()> {
 fn uninstall(base_url: &str, args: ServiceTargetArgs) -> CtResult<()> {
     let scope = scope_of(&args.scope)?;
     let target = target(base_url, args.outpost.as_deref(), &args.workdir, &scope)?;
-    require_descriptor(&target)?;
+    require_descriptor(&target, |_| "there is nothing to uninstall".into())?;
     manager_uninstall(&target)?;
     fs::remove_file(&target.descriptor_path)
         .map_err(|_| CtError::Store("worker service descriptor could not be removed".into()))?;
@@ -605,7 +605,7 @@ fn user_linger() -> Option<bool> {
 fn start(base_url: &str, args: ServiceTargetArgs) -> CtResult<()> {
     let scope = scope_of(&args.scope)?;
     let target = target(base_url, args.outpost.as_deref(), &args.workdir, &scope)?;
-    require_descriptor(&target)?;
+    require_descriptor(&target, install_hint)?;
     if !scope.is_system() {
         require_stored_credential(base_url, target.target_id)?;
     }
@@ -620,7 +620,7 @@ fn start(base_url: &str, args: ServiceTargetArgs) -> CtResult<()> {
 fn stop(base_url: &str, args: ServiceTargetArgs) -> CtResult<()> {
     let scope = scope_of(&args.scope)?;
     let target = target(base_url, args.outpost.as_deref(), &args.workdir, &scope)?;
-    require_descriptor(&target)?;
+    require_descriptor(&target, |_| "there is nothing to stop".into())?;
     manager_stop(&target)?;
     emit(
         &target.output("stopped"),

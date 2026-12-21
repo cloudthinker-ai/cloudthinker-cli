@@ -69,17 +69,34 @@ function groupable(child: unknown): child is ToolLike {
 }
 
 export function groupSummary(members: readonly Pick<ToolLike, "toolName" | "args" | "result">[]): string {
-	const unique = (tool: string, key: string) =>
-		new Set(members.filter((member) => member.toolName === tool).map((member) => String(member.args?.[key] ?? member.args?.file_path ?? ""))).size;
-	const count = (tool: string) => members.filter((member) => member.toolName === tool).length;
+	let read = 0;
+	let grep = 0;
+	let find = 0;
+	let ls = 0;
+	let running = false;
+	const readPaths = new Set<string>();
+	const lsPaths = new Set<string>();
+	for (const member of members) {
+		if (member.result === undefined) running = true;
+		if (member.toolName === "read") {
+			read += 1;
+			readPaths.add(String(member.args?.path ?? member.args?.file_path ?? ""));
+		} else if (member.toolName === "grep") {
+			grep += 1;
+		} else if (member.toolName === "find") {
+			find += 1;
+		} else if (member.toolName === "ls") {
+			ls += 1;
+			lsPaths.add(String(member.args?.path ?? member.args?.file_path ?? ""));
+		}
+	}
 	const parts = [
-		count("read") > 0 ? `read ${plural(unique("read", "path"), "file")}` : "",
-		count("grep") > 0 ? `searched ${plural(count("grep"), "pattern")}` : "",
-		count("find") > 0 ? `looked up ${plural(count("find"), "file pattern")}` : "",
-		count("ls") > 0 ? `listed ${plural(unique("ls", "path"), "folder")}` : "",
+		read > 0 ? `read ${plural(readPaths.size, "file")}` : "",
+		grep > 0 ? `searched ${plural(grep, "pattern")}` : "",
+		find > 0 ? `looked up ${plural(find, "file pattern")}` : "",
+		ls > 0 ? `listed ${plural(lsPaths.size, "folder")}` : "",
 	].filter(Boolean);
 	const text = parts.join(", ");
-	const running = members.some((member) => member.result === undefined);
 	return `${text.charAt(0).toUpperCase()}${text.slice(1)}${running ? "…" : ""}`;
 }
 

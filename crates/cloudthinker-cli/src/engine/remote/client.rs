@@ -1207,7 +1207,6 @@ struct AgentSession {
 
 impl AgentSession {
     fn observe(&mut self, bytes: &[u8]) {
-        // The agent announces its ID inside the PTY stream, so older hosts can relay it.
         const START: &[u8] = b"\x1b]6973;";
         const MAX_ID: usize = 128;
         const MAX_TAIL: usize = START.len() + MAX_ID;

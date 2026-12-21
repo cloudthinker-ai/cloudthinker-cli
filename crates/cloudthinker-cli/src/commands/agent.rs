@@ -1,5 +1,3 @@
-//! `cloudthinker agent` — install and exec CloudThinker Agent.
-
 use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -14,13 +12,11 @@ use cloudthinker_client::{
     installed_agent_binary, release_base,
 };
 
-/// The version of this binary; the agent bundle is released under the same tag.
 pub(crate) const AGENT_VERSION: &str = match option_env!("CLOUDTHINKER_HOTBUILD_AGENT_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
 
-/// Dev override: exec this path instead of an installed release.
 const AGENT_BIN_ENV_VAR: &str = "CLOUDTHINKER_AGENT_BIN";
 
 const BIN_ENV_VAR: &str = "CLOUDTHINKER_BIN";
@@ -90,10 +86,6 @@ fn asks_for_help(args: &[OsString]) -> bool {
         .any(|arg| arg == "--help" || arg == "-h")
 }
 
-/// Prove the login before anything else, and offer the login itself when there
-/// is none. The agent is a long interactive session that spends the workspace's
-/// credits; sending the user away to another command to come back is the wrong
-/// first minute.
 async fn resolve_identity(
     base_url: &str,
     workspace: Option<&str>,
@@ -337,6 +329,7 @@ pub(super) async fn run_local_review(
         }
         Err(_) => {
             group.kill();
+            crate::engine::platform::kill_process_tree(child.id()).await;
             let _ = child.kill().await;
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await;
             group.disarm();
@@ -362,7 +355,6 @@ async fn whoami(base_url: &str, workspace: Option<&str>) -> Result<CliIdentity, 
     build_client(base_url, workspace)?.whoami().await
 }
 
-/// The overridden path, the already-installed bundle, or a fresh install.
 async fn resolve_binary() -> cloudthinker_client::CtResult<PathBuf> {
     if let Some(path) = std::env::var_os(AGENT_BIN_ENV_VAR) {
         output::warn(&format!(
@@ -397,7 +389,6 @@ pub async fn prefetch_bundle(version: &str) -> cloudthinker_client::CtResult<()>
         .map(|_| ())
 }
 
-/// Whether `cloudthinker agent` can start without installing anything first.
 pub(crate) fn ready() -> bool {
     std::env::var_os(AGENT_BIN_ENV_VAR).is_some()
         || agent_bin_root()
@@ -415,16 +406,13 @@ fn own_binary() -> Option<PathBuf> {
     std::env::current_exe().ok()
 }
 
-#[cfg(unix)]
-fn exec_agent(
+fn agent_command(
     binary: &Path,
     args: Vec<OsString>,
     base_url: &str,
     workspace_id: Option<String>,
     extra_env: Vec<(&'static str, String)>,
-) -> ExitCode {
-    use std::os::unix::process::CommandExt;
-
+) -> std::process::Command {
     let mut command = std::process::Command::new(binary);
     command
         .args(args)
@@ -444,22 +432,46 @@ fn exec_agent(
         Some(workspace_id) => command.env(WORKSPACE_ENV_VAR, workspace_id),
         None => command.env_remove(WORKSPACE_ENV_VAR),
     };
+    command
+}
+
+#[cfg(unix)]
+fn exec_agent(
+    binary: &Path,
+    args: Vec<OsString>,
+    base_url: &str,
+    workspace_id: Option<String>,
+    extra_env: Vec<(&'static str, String)>,
+) -> ExitCode {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = agent_command(binary, args, base_url, workspace_id, extra_env);
     crate::engine::crash::stop_tracking();
     let error = command.exec();
     output::eprintln_error(&format!("could not run {}: {error}", binary.display()));
     ExitCode::JobFailed
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn exec_agent(
-    _binary: &Path,
-    _args: Vec<OsString>,
-    _base_url: &str,
-    _workspace_id: Option<String>,
-    _extra_env: Vec<(&'static str, String)>,
+    binary: &Path,
+    args: Vec<OsString>,
+    base_url: &str,
+    workspace_id: Option<String>,
+    extra_env: Vec<(&'static str, String)>,
 ) -> ExitCode {
-    output::eprintln_error("cloudthinker agent is not available on this platform yet");
-    ExitCode::JobFailed
+    let mut command = agent_command(binary, args, base_url, workspace_id, extra_env);
+    let absorb_ctrl_c = tokio::signal::windows::ctrl_c();
+    crate::engine::crash::stop_tracking();
+    let status = command.spawn().and_then(|mut child| child.wait());
+    drop(absorb_ctrl_c);
+    match status {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => {
+            output::eprintln_error(&format!("could not run {}: {error}", binary.display()));
+            ExitCode::JobFailed
+        }
+    }
 }
 
 #[cfg(test)]
@@ -597,7 +609,7 @@ mod tests {
             "https://app.cloudthinker.io",
             dir.path(),
             "prompt",
-            std::time::Duration::from_millis(300),
+            std::time::Duration::from_millis(if cfg!(target_os = "macos") { 2000 } else { 300 }),
         )
         .await;
         assert_eq!(result, Err(ExitCode::Timeout));

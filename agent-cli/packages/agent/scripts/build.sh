@@ -3,7 +3,7 @@ set -euo pipefail
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUN="${BUN:-$HOME/.bun/bin/bun}"
-ALL_TRIPLES="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu aarch64-unknown-linux-musl x86_64-unknown-linux-musl"
+ALL_TRIPLES="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-msvc"
 
 usage() {
   cat <<'USAGE'
@@ -17,6 +17,7 @@ build.sh [<version>] [--out <dir>] [--target <triple>] [--host]
 Triples: aarch64-apple-darwin x86_64-apple-darwin
          aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
          aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+         x86_64-pc-windows-msvc
 USAGE
 }
 
@@ -28,6 +29,7 @@ bun_target() {
     x86_64-unknown-linux-gnu) echo bun-linux-x64 ;;
     aarch64-unknown-linux-musl) echo bun-linux-arm64-musl ;;
     x86_64-unknown-linux-musl) echo bun-linux-x64-musl ;;
+    x86_64-pc-windows-msvc) echo bun-windows-x64 ;;
     *)
       echo "error: unknown target triple '$1'" >&2
       return 1
@@ -89,6 +91,7 @@ command -v "$BUN" > /dev/null || {
 }
 
 PI_ROOT="$(cd "$PKG_DIR/node_modules/@earendil-works/pi-coding-agent" && pwd -P)"
+PI_TUI_ROOT="$(cd "$PI_ROOT/../pi-tui" && pwd -P)"
 PHOTON="$(cd "$PI_ROOT/../.." && pwd -P)/@silvia-odwyer/photon-node/photon_rs_bg.wasm"
 if [ -z "$VERSION" ]; then
   VERSION="$(node -p "require('$PKG_DIR/package.json').version")"
@@ -129,14 +132,21 @@ assets=()
 
 for triple in $TRIPLES; do
   target="$(bun_target "$triple")"
+  bin=cloudthinker-agent
+  case "$triple" in *-windows-*) bin=cloudthinker-agent.exe ;; esac
   root="$STAGE/$triple"
   dir="$root/cloudthinker-agent"
   mkdir -p "$dir/theme" "$dir/assets" "$dir/export-html/vendor"
 
   (cd "$PKG_DIR" && "$BUN" build --compile --bytecode --bytecode-depth=2 --minify --keep-names --format=esm --no-compile-autoload-bunfig \
     --define "__CT_BUILD_ID__=\"$BUILD_ID\"" \
-    "--target=$target" src/main.ts --outfile "$dir/cloudthinker-agent")
-  chmod 0755 "$dir/cloudthinker-agent"
+    "--target=$target" src/main.ts --outfile "$dir/$bin")
+  if [ "$bin" = cloudthinker-agent ]; then
+    chmod 0755 "$dir/$bin"
+  else
+    mkdir -p "$dir/native/win32/prebuilds/win32-x64"
+    cp "$PI_TUI_ROOT/native/win32/prebuilds/win32-x64/win32-platform.node" "$dir/native/win32/prebuilds/win32-x64/"
+  fi
 
   cp "$PI_ROOT"/dist/modes/interactive/theme/*.json "$dir/theme/"
   cp "$PKG_DIR"/themes/*.json "$dir/theme/"
@@ -214,7 +224,7 @@ NOTICE
 		cat "$btw_deps/$license" >> "$dir/NOTICE"
 	done
 
-  node "$PKG_DIR/scripts/validate-assets.ts" "$dir"
+  node "$PKG_DIR/scripts/validate-assets.ts" "$dir" "$triple"
   asset="cloudthinker-agent-$triple.tar.gz"
   assets+=("$asset")
   tar -czf "$OUT/$asset" -C "$root" cloudthinker-agent

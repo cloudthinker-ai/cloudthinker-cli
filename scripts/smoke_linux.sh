@@ -33,7 +33,6 @@ printf 'subjectAltName=IP:127.0.0.1,DNS:ipv6first.test\nbasicConstraints=CA:FALS
 openssl x509 -req -in "$WORK/leaf.csr" -CA "$WORK/ca.pem" -CAkey "$WORK/ca.key" -CAcreateserial \
   -days 1 -extfile "$WORK/leaf.ext" -out "$WORK/cert.pem" 2>/dev/null
 
-# Also issue an already-expired certificate to prove clock-skew TLS classification in Docker.
 mkdir -p "$WORK/ca"
 touch "$WORK/ca/index.txt"
 echo 1000 > "$WORK/ca/serial"
@@ -69,7 +68,6 @@ read -r PROXY_PORT <&"${SERVER[0]}"
 read -r SKEW_PORT <&"${SERVER[0]}"
 read -r EXPIRED_TLS_PORT <&"${SERVER[0]}"
 
-# End-of-life releases keep their packages on archive mirrors only.
 INNER='
 set -eu
 missing=
@@ -162,8 +160,6 @@ for image in "$@"; do
   fi
   tested=$((tested + 1))
 
-  # Unregistered SLES 12 containers have no public zypper repo for curl/xz; unpack
-  # the glibc 2.17 build on the host and prove binary, doctor OS row, and TLS inside SLES 12.
   direct_mode=0
   case "$image" in
     *sles12*) direct_mode=1 ;;
@@ -233,21 +229,17 @@ if [ -n "$drill_image" ]; then
       -e SKEW_PORT="$SKEW_PORT" -e EXPIRED_TLS_PORT="$EXPIRED_TLS_PORT" \
       "$drill_image" sh -c '
         set -eu
-        # 1. 407 proxy auth rejected with one-line fix
         out=$(HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" /opt/cloudthinker/cloudthinker --url "https://127.0.0.1:$TLS_PORT" whoami 2>&1 || true)
         echo "drill-407: $out"
         echo "$out" | grep -q "needs a username and password"
 
-        # 2. Authenticated HTTPS CONNECT proxy tunnel succeeds
         HTTPS_PROXY="http://smoke:pass@127.0.0.1:$PROXY_PORT" /opt/cloudthinker/cloudthinker --url "https://127.0.0.1:$TLS_PORT" whoami >/dev/null
         echo "drill-proxy-ok: pass"
 
-        # 3. Broken IPv6 first falls back to IPv4 without hanging
         printf "::1 ipv6first.test\n127.0.0.1 ipv6first.test\n" >> /etc/hosts
         /opt/cloudthinker/cloudthinker --url "https://ipv6first.test:$TLS_PORT" whoami >/dev/null
         echo "drill-ipv6-fallback: pass"
 
-        # 4. Clock skew: doctor clock check + 401 NTP hint + expired cert CertTime
         doc=$(/opt/cloudthinker/cloudthinker --url "http://127.0.0.1:$SKEW_PORT" doctor --json || true)
         echo "$doc" | grep -q "clock is off by"
         skew401=$(/opt/cloudthinker/cloudthinker --url "http://127.0.0.1:$SKEW_PORT" whoami 2>&1 || true)

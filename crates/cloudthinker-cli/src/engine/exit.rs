@@ -1,29 +1,17 @@
-//! The single source of truth for process exit codes.
-//!
-//! No command calls `process::exit`; each returns an `ExitCode` and `main`
-//! converts it once. Error → code mapping also lives here so the contract is
-//! auditable in one place.
-
 use cloudthinker_client::CtError;
 use cloudthinker_client::doctor::Outcome;
 
-/// Stable CLI exit codes (documented in `wiki/concepts/cli`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ExitCode {
-    /// Success.
     Ok = 0,
-    /// The job itself failed (a FAILED run, a 404 run, exhausted transport retries).
     JobFailed = 1,
-    /// Bad usage or a server-side validation/secret-gate rejection (422).
     Usage = 2,
-    /// Authentication missing/expired; the user must log in.
     Auth = 3,
-    /// A client deadline elapsed (login wait or `chat --timeout`).
     Timeout = 4,
-    /// The run paused for human approval in the browser.
     ApprovalRequired = 5,
     ReviewFindings = 6,
+    Forbidden = 7,
     Interrupted = 130,
 }
 
@@ -44,15 +32,18 @@ pub fn for_doctor(outcome: Outcome) -> ExitCode {
     }
 }
 
-/// Map a client error to its exit code — pure, so it is table-testable.
 pub fn code_for(err: &CtError) -> ExitCode {
     match err {
-        CtError::Auth(_) | CtError::ObsoleteCredentials { .. } => ExitCode::Auth,
+        CtError::Auth(_)
+        | CtError::ObsoleteCredentials { .. }
+        | CtError::WorkspaceAccess(_)
+        | CtError::WorkerAddress(_) => ExitCode::Auth,
         CtError::Usage(_) => ExitCode::Usage,
         CtError::Timeout(_) => ExitCode::Timeout,
         CtError::LoginDenied => ExitCode::JobFailed,
         CtError::Api { status, .. } => match status {
-            401 | 403 => ExitCode::Auth,
+            401 => ExitCode::Auth,
+            403 => ExitCode::Forbidden,
             422 => ExitCode::Usage,
             _ => ExitCode::JobFailed,
         },
@@ -62,11 +53,11 @@ pub fn code_for(err: &CtError) -> ExitCode {
         | CtError::Logout(_)
         | CtError::AgentInstall(_)
         | CtError::ToolInstall(_)
+        | CtError::Redirect(_)
         | CtError::Protocol(_) => ExitCode::JobFailed,
     }
 }
 
-/// Print `err` to stderr (colored when appropriate) and return its exit code.
 pub fn report(err: &CtError) -> ExitCode {
     crate::engine::output::eprintln_error(&err.to_string());
     crate::engine::crash::fatal(err, code_for(err));
@@ -87,8 +78,6 @@ pub fn finish_output(result: Result<(), String>) -> ExitCode {
 mod tests {
     use super::*;
 
-    // The stable exit-code contract, as a table. Changing a row is a breaking
-    // change to any script that keys off `cloudthinker`'s exit status.
     #[test]
     fn exit_code_values_are_stable() {
         assert_eq!(ExitCode::Ok as u8, 0);
@@ -98,6 +87,7 @@ mod tests {
         assert_eq!(ExitCode::Timeout as u8, 4);
         assert_eq!(ExitCode::ApprovalRequired as u8, 5);
         assert_eq!(ExitCode::ReviewFindings as u8, 6);
+        assert_eq!(ExitCode::Forbidden as u8, 7);
         assert_eq!(ExitCode::Interrupted as u8, 130);
     }
 
@@ -132,8 +122,9 @@ mod tests {
                     status: 403,
                     detail: None,
                 },
-                ExitCode::Auth,
+                ExitCode::Forbidden,
             ),
+            (CtError::WorkspaceAccess("x".into()), ExitCode::Auth),
             (
                 CtError::Api {
                     status: 422,

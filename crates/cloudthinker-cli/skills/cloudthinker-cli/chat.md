@@ -49,7 +49,7 @@ Descriptions contain at most 2048 Unicode scalar values. Names and aliases over 
 The unpaged roster admits at most 1000 rows and rejects incomplete data. It never silently truncates alias resolution.
 An empty JSON list is `[]`. Order is ASCII-case-insensitive alias, original alias, then UUID.
 Aliases match exactly, ignoring ASCII case; ambiguous aliases exit 2 with candidate UUIDs. Select by UUID in that case.
-Missing, deleted, and foreign-workspace UUIDs return 404 and exit 1. Authentication or permission failures exit 3 without public fallback.
+Missing, deleted, and foreign-workspace UUIDs return 404 and exit 1. Authentication failures exit 3 and permission failures exit 7, without public fallback.
 
 `chat_selection=eligible` means an active custom agent qualifies for explicit selection.
 `inactive` custom agents cannot be selected. `default` identifies the primary default agent; use chat without `--agent` for it.
@@ -107,7 +107,7 @@ Charges without a returned message are outside this window; these figures do not
 The snapshot can change during a live run. Re-read the same conversation; use `chat status` to follow run completion.
 An inspected message failure does not fail the read command: successful trace reads exit 0.
 Missing, deleted and foreign-workspace conversations share a 404 and exit 1. Invalid arguments and unsupported mirrors exit 2.
-Authentication or permission errors keep exit 3. Trace reads never request a browser approval or open a login themselves.
+Authentication errors keep exit 3; permission errors exit 7. Trace reads never request a browser approval or open a login themselves.
 
 ## Search prior conversations
 
@@ -163,6 +163,7 @@ Changing the mode or `--min-score` invalidates a cursor; rerun without `--cursor
 | 3 | Authentication failure | Read the auth module. |
 | 4 | Client wait expired | Follow the same run ID. |
 | 5 | Browser approval required | Give the user the returned link and explain what is waiting. |
+| 7 | Permission denied | Report the server's reason; ask a workspace admin. |
 | 130 | Ctrl-C stopped the wait | Follow the same run ID with `chat status <run-id> --wait`. |
 
 Do not approve actions on the user's behalf or create a replacement run to bypass approval. Once the user has acted, inspect the original run again.

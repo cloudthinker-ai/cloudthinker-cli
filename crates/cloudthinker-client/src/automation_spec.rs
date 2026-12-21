@@ -1,6 +1,3 @@
-//! Automation-as-Code YAML manifest, offline validator, lossless diff planner,
-//! and JSON Schema generator.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
@@ -116,7 +113,7 @@ impl AutomationImportPlan {
 
 impl AutomationManifest {
     pub fn parse_yaml(yaml: &str) -> CtResult<Self> {
-        serde_yaml_ng::from_str(yaml)
+        serde_yaml_ng::from_str(yaml.strip_prefix('\u{feff}').unwrap_or(yaml))
             .map_err(|err| CtError::Usage(format!("Invalid automation YAML: {err}")))
     }
 
@@ -354,9 +351,6 @@ pub fn validate_action(action: &str) -> Result<(), String> {
     }
 }
 
-/// Normalizes and validates a standard 5-field cron expression (`min hour dom month dow`)
-/// or standard macro (`@hourly`, `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`)
-/// into the canonical 5-field cron format accepted by the backend.
 pub fn normalize_cron_expression(expr: &str) -> Result<String, String> {
     let trimmed = expr.trim();
     if trimmed.is_empty() {
@@ -689,8 +683,6 @@ fn split_frontmatter_body(after_open: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Converts an automation title into a clean, deterministic filename slug
-/// (e.g. `"Nightly cost audit"` -> `"nightly-cost-audit"`).
 pub fn slugify_automation_title(title: &str) -> String {
     let mut slug = String::new();
     let mut prev_dash = false;
@@ -715,10 +707,6 @@ pub fn slugify_automation_title(title: &str) -> String {
     }
 }
 
-/// Loads an `AutomationManifest` from:
-/// - a directory of `*.md` files (skipping `README.md`), sorted deterministically
-/// - a single `.md` file with YAML frontmatter + Markdown prompt body
-/// - a `.yaml` / `.yml` multi-automation manifest file
 pub fn load_manifest_from_path(path: &Path) -> CtResult<AutomationManifest> {
     let meta = std::fs::metadata(path)
         .map_err(|err| CtError::Usage(format!("Could not read {}: {err}", path.display())))?;
@@ -808,7 +796,7 @@ fn read_manifest_file(path: &Path) -> CtResult<String> {
             path.display()
         )));
     }
-    std::fs::read_to_string(path)
+    crate::text_file::read_text_file(path)
         .map_err(|err| CtError::Usage(format!("Could not read {}: {err}", path.display())))
 }
 
@@ -973,7 +961,7 @@ mod tests {
                     prompt: "Check health".into(),
                     enabled: Some(true),
                     schedule: Some("0 2 * * *".into()),
-                    approval_level: None, // omitted -> lossless, no change!
+                    approval_level: None,
                     action: None,
                     executor_cloud_connections: None,
                 },

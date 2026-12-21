@@ -55,7 +55,7 @@ The installer puts `cloudthinker` (`cloudthinker.exe` on Windows) in `~/.local/b
 | **Linux** | `x86_64`, `arm64` | Kernel **3.2+**, glibc **2.17+** or musl | On Alpine, run `apk add libstdc++` before using `cloudthinker agent`. |
 | **WSL** | `x86_64`, `arm64` | WSL 1 or WSL 2 | Use the Linux installer. |
 | **macOS** | Apple Silicon (`arm64`), Intel (`x86_64`) | **11 (Big Sur)+** on Apple Silicon, **10.12+** on Intel | The release checks run on macOS 15 on both architectures. |
-| **Windows** | `x86_64`, `ARM64` through x64 emulation on Windows 11 | **Windows 10** or **Server 2016** and later, with PowerShell **5.1+** | For `cloudthinker agent`, use WSL. |
+| **Windows** | `x86_64`, `ARM64` through x64 emulation on Windows 11 | **Windows 10** or **Server 2016** and later, with PowerShell **5.1+** | `cloudthinker agent` runs natively on Windows 10 1809+ or Server 2019+. It runs shell commands in Git Bash when installed, otherwise in PowerShell. Every other command runs natively too, except `worker` and `remote`: use WSL for those. |
 
 On Linux, the installer picks the glibc build on systems with glibc 2.17 or newer (including RHEL/CentOS 7, SLES 12, Ubuntu 14.04, and Debian 8), and the static musl build on Alpine or systems without glibc 2.17. `cloudthinker update` picks the same way.
 
@@ -433,7 +433,7 @@ Names and aliases over 255 Unicode scalar values fail the read instead of hiding
 Lists sort by ASCII-case-insensitive alias, original alias, then UUID. An empty list succeeds with `[]` in JSON.
 The API has no pagination. More than 1000 rows or an inconsistent roster fails the read; use Agents in the browser.
 Missing, deleted, and foreign-workspace IDs return 404 and exit 1. Invalid or ambiguous references exit 2.
-Authentication and permission failures keep exit 3. These commands do not open a login or fall back to public defaults.
+Authentication failures and a refused workspace exit 3; a missing permission exits 7. These commands do not open a login or fall back to public defaults.
 
 ## Headless chat
 
@@ -592,7 +592,7 @@ to false. Preview either flag first, then repeat it explicitly with `--apply`.
 The report lists mode, applied status, counts, Rule and section changes,
 and document issues. `--json` prints one object, including validation failures.
 Document errors exit 2 even when the server returns HTTP 200; forbidden
-requests exit 3. Output, transport, conflict, and protocol failures exit 1.
+requests exit 7. Output, transport, conflict, and protocol failures exit 1.
 
 Apply recomputes the plan under server locks against current state.
 A preview does not freeze a revision. If apply loses its response, export
@@ -678,7 +678,7 @@ workspace, so `--workspace <ID>` or `auth switch <ID>` works with it. Listing
 never changes the active login. JSON output is an array of objects with `id`,
 `name`, `role`, `organization_name`, `is_default`, `selected`, and
 `saved_login` (`null` when local logins cannot be read). An empty list succeeds
-with `[]`. Authentication and permission failures exit 3. While
+with `[]`. Authentication failures exit 3; a missing permission exits 7. While
 `CLOUDTHINKER_TOKEN` is set, commands use that token and reject `--workspace`,
 so the command warns instead of suggesting it. The list is a point-in-time
 snapshot: a workspace created or deleted while it is read can be missed, so
@@ -761,10 +761,11 @@ cloudthinker resolve incidents update "$INCIDENT_ID" --set status=RESOLVED --eta
 | 0 | Success. |
 | 1 | The job failed: a FAILED run, an unknown run, exhausted transport retries, a malformed or 5xx server reply, or a local store error. |
 | 2 | Bad usage, or a server-side validation or secret-gate rejection. |
-| 3 | Not logged in, the credential expired, or the server refused access (403). |
+| 3 | Not logged in, the credential expired, or you have no access to the selected workspace. |
 | 4 | A client deadline elapsed. The run continues server-side. |
 | 5 | The run paused for human approval in the browser. |
 | 6 | A review found an issue at or above its `--fail-on` severity. |
+| 7 | The server refused the action (403) for another reason, such as a missing permission. The server's reason is on stderr. |
 | 130 | Ctrl-C stopped a `chat` wait. The run continues server-side. |
 | 101 | The CLI hit a bug and stopped. It sent or saved a crash report; see "Report a problem". |
 

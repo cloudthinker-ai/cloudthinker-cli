@@ -1,23 +1,30 @@
-//! Find a program on PATH the way a shell would, without running it.
-
 use std::path::{Path, PathBuf};
 
-/// The first runnable `name` in an absolute PATH entry. Empty and relative
-/// entries are skipped, so the answer does not depend on the current folder.
 pub fn find(name: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
-    let names: Vec<String> = if cfg!(windows) {
-        ["exe", "cmd", "bat"]
-            .iter()
-            .map(|ext| format!("{name}.{ext}"))
-            .collect()
-    } else {
-        vec![name.to_string()]
-    };
+    let names = candidate_names(name);
     std::env::split_paths(&paths)
         .filter(|dir| dir.is_absolute())
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|path| runnable(path))
+}
+
+#[cfg(not(windows))]
+fn candidate_names(name: &str) -> Vec<String> {
+    vec![name.to_string()]
+}
+
+#[cfg(windows)]
+fn candidate_names(name: &str) -> Vec<String> {
+    if Path::new(name).extension().is_some() {
+        return vec![name.to_string()];
+    }
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    extensions
+        .split(';')
+        .filter(|ext| ext.starts_with('.') && ext.len() > 1)
+        .map(|ext| format!("{name}{}", ext.to_ascii_lowercase()))
+        .collect()
 }
 
 #[cfg(unix)]

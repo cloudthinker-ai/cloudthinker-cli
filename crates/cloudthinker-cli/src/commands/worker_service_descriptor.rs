@@ -359,15 +359,30 @@ pub(super) fn sync_directory(path: &Path) -> CtResult<()> {
         .map_err(|_| CtError::Store("worker service directory could not be synced".into()))
 }
 
-pub(super) fn require_descriptor(target: &ServiceTarget) -> CtResult<()> {
+pub(super) fn require_descriptor(
+    target: &ServiceTarget,
+    missing: impl FnOnce(&ServiceTarget) -> String,
+) -> CtResult<()> {
     let metadata = fs::symlink_metadata(&target.descriptor_path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            CtError::Usage("worker service is not installed".into())
+            CtError::Usage(format!(
+                "worker service is not installed; {}",
+                missing(target)
+            ))
         } else {
             CtError::Store("worker service descriptor unavailable".into())
         }
     })?;
     validate_descriptor_metadata(&metadata)
+}
+
+pub(super) fn install_hint(target: &ServiceTarget) -> String {
+    format!(
+        "install it with `cloudthinker worker service install --outpost {} --workdir {}{}`",
+        target.target_id,
+        target.workdir.display(),
+        target.scope_flags()
+    )
 }
 
 #[cfg(test)]

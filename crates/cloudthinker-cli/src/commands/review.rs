@@ -35,7 +35,7 @@ pub async fn run_setup(base_url: &str, workspace: Option<&str>, worker: Option<&
     };
     if !valid_setup_web_url(&conversation.web_url) {
         output::eprintln_error(
-            "The frontend link is unavailable. Ask an administrator to configure FRONTEND_HOST, then retry.",
+            "The frontend link is unavailable. Ask an install administrator to set FRONTEND_HOST, then retry. On CloudThinker Cloud, contact support@cloudthinker.io.",
         );
         return ExitCode::JobFailed;
     }
@@ -86,10 +86,10 @@ async fn setup_worker(client: &CtClient, selector: Option<&str>) -> Result<uuid:
     match shared.as_slice() {
         [choice] => choice.target_id.ok_or_else(|| CtError::Usage("Worker has no ID".into())),
         [] => Err(CtError::Usage(
-            "No matching shared environment. List environments with `cloudthinker worker outpost ls`.".into(),
+            "No matching shared self-hosted sandbox. List self-hosted sandboxes with `cloudthinker worker outpost ls`, or create one with `cloudthinker worker outpost create <name> --shared`.".into(),
         )),
         _ => Err(CtError::Usage(
-            "Choose a shared environment with --worker <name-or-id>; list them with `cloudthinker worker outpost ls`.".into(),
+            "Choose a shared self-hosted sandbox with --worker <name-or-id>; list them with `cloudthinker worker outpost ls`.".into(),
         )),
     }
 }
@@ -648,9 +648,6 @@ async fn upload(
     }
 }
 
-/// Show a review's current status. A read: exits 0 on any successful fetch —
-/// the review's own status/verdict is advisory, not failure (CA-RV-SP5,
-/// mirrors `chat status` CA-CLI-16).
 pub async fn run_status(
     base_url: &str,
     workspace: Option<&str>,
@@ -668,8 +665,6 @@ pub async fn run_status(
     .await
 }
 
-/// List a review's findings, worst-severity first (CA-RV-2). Also a read
-/// (CA-RV-SP5).
 pub async fn run_findings(
     base_url: &str,
     workspace: Option<&str>,
@@ -687,11 +682,6 @@ pub async fn run_findings(
     .await
 }
 
-/// Poll a review to a terminal state, printing the final verdict.
-///
-/// Exit 0 on any terminal outcome except `ReviewStatus::Failed` (exit 1,
-/// CA-RV-3). A client-side deadline prints a resume hint and exits 4
-/// (CA-RV-SP6); the review keeps running server-side.
 pub async fn run_watch(
     base_url: &str,
     workspace: Option<&str>,
@@ -748,7 +738,6 @@ pub async fn run_watch(
     }
 }
 
-/// Shared body for `status`/`findings`: parse the URL, fetch once, render.
 async fn fetch_and_render(
     base_url: &str,
     workspace: Option<&str>,
@@ -808,9 +797,6 @@ fn finish_watch(view: &ReviewView, json: bool, fail_on: Option<FailOn>) -> ExitC
     }
 }
 
-/// A 404 (unknown coordinates) gets a review-specific message; everything
-/// else goes through the standard error → exit-code mapping (CA-RV-SP4,
-/// CA-RV-SP2, CA-RV-SP3).
 fn report_lookup_error(err: &CtError, url: &str) -> ExitCode {
     match err {
         CtError::Api { status: 404, .. } => {

@@ -30,7 +30,7 @@ cloudthinker connections status <id> --wait --timeout 300 --json
 cloudthinker connections retry <id> --wait --json
 ```
 
-Retry re-tests a built-in Connection with the credentials it already stores; it needs a workspace admin, and exit 3 says access is missing. It does not retry an MCP Connection (exit 2). An OAuth Connection cannot retry (exit 1); give the user the `connect-url` link to reconnect. Exit 1 "already testing" means a test is running: follow it with `status --wait` instead of retrying again.
+Retry re-tests a built-in Connection with the credentials it already stores; it needs a workspace admin, and exit 7 says the permission is missing. It does not retry an MCP Connection (exit 2). An OAuth Connection cannot retry (exit 1); give the user the `connect-url` link to reconnect. Exit 1 "already testing" means a test is running: follow it with `status --wait` instead of retrying again.
 
 ## Add or reconnect
 
@@ -49,4 +49,4 @@ cloudthinker connections disconnect <id> --yes --json
 
 Disconnect deletes a built-in or MCP Connection and its saved credentials from the workspace; agents can no longer use it. Run it only when the user asked to remove that exact Connection, and pass its id. On a terminal it asks first and names the Connection; without a terminal it exits 2 unless you pass `--yes`, and it sends nothing. Pass `--yes` only after the user confirmed the id. A declined question exits 1 and changes nothing.
 
-The server accepts the request and finishes the disconnect in the background: exit 0 means it started, with `status` `disconnecting` and `disconnect_phase` in the JSON. The Connection leaves `connections list` when it is done. Exit 3 means only a workspace admin can disconnect it. Exit 1 with the server's reason means it cannot be disconnected now, for example while a Review setup still uses it.
+The server accepts the request and finishes the disconnect in the background: exit 0 means it started, with `status` `disconnecting` and `disconnect_phase` in the JSON. The Connection leaves `connections list` when it is done. Exit 7 means only a workspace admin can disconnect it. Exit 1 with the server's reason means it cannot be disconnected now, for example while a Review setup still uses it.

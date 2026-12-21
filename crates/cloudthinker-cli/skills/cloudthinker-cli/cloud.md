@@ -90,4 +90,4 @@ cloudthinker cloud status --session "$CT_SESSION" --writes --json
 
 If you cannot determine whether it ran, report the uncertainty and retain the session/request IDs. Do not promise exactly-once behavior.
 
-Exit codes: 0 successful or running; 1 failed operation; 2 invalid input; 3 login or permission failure; 4 local deadline; 5 awaiting approval. An HTTP timeout does not cancel server work. On auth failure, use the auth module; on scope/name failure, rediscover Connections; on loader unavailability, retain the session and retry loading once the sandbox is ready. Never execute guessed schemas.
+Exit codes: 0 successful or running; 1 failed operation; 2 invalid input; 3 login or workspace access failure; 4 local deadline; 5 awaiting approval; 7 permission denied. An HTTP timeout does not cancel server work. On auth failure, use the auth module; on scope/name failure, rediscover Connections; on loader unavailability, retain the session and retry loading once the sandbox is ready. Never execute guessed schemas.

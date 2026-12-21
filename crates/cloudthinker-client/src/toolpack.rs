@@ -1,10 +1,3 @@
-//! Download, verify, and install one pinned third-party probe tool.
-//!
-//! Mirrors `agent_release`, but for a single-binary `.zip` release whose sha256
-//! the caller pins in a manifest. The digest is not fetched from a sidecar: a
-//! third-party release host is not the CloudThinker release channel, so the
-//! trust anchor is the pin the CLI ships, verified before anything is written.
-
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
@@ -13,26 +6,20 @@ use sha2::{Digest, Sha256};
 use crate::agent_release::{download, http_client};
 use crate::error::{CtError, CtResult};
 
-/// Largest release archive the installer buffers; a bigger response is refused.
 const MAX_ASSET_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Largest single extracted binary; guards against a zip that declares a huge
-/// member. A real probe binary is tens of MB.
 const MAX_MEMBER_BYTES: u64 = 256 * 1024 * 1024;
 
-/// `~/.cloudthinker/tools`, the root every installed probe tool lives under.
 pub fn tools_bin_root() -> CtResult<PathBuf> {
     let home = dirs::home_dir()
         .ok_or_else(|| CtError::ToolInstall("could not resolve the home directory".to_string()))?;
     Ok(home.join(".cloudthinker").join("tools"))
 }
 
-/// The install directory of one pinned version: `<bin_root>/<tool>/<version>`.
 pub fn tool_install_dir(bin_root: &Path, tool: &str, version: &str) -> PathBuf {
     bin_root.join(tool).join(version)
 }
 
-/// The installed binary for one pinned version, when it is already on disk.
 pub fn installed_tool_binary(
     bin_root: &Path,
     tool: &str,
@@ -48,9 +35,6 @@ pub fn installed_tool_binary(
     (file_sha256(&binary).ok()?.eq_ignore_ascii_case(&expected)).then_some(binary)
 }
 
-/// Download the pinned archive, verify its sha256, extract `member`, and place
-/// it at `<bin_root>/<tool>/<version>/<member>`. Idempotent: an existing binary
-/// at that path is returned without a re-download.
 pub async fn install_tool(
     url: &str,
     sha256_hex: &str,
@@ -75,8 +59,6 @@ pub async fn install_tool(
         .map_err(|e| CtError::ToolInstall(format!("tool install task failed: {e}")))?
 }
 
-/// Extract `member` and rename it into place. A rename inside one directory is
-/// atomic, so a crash never leaves a half-written binary on PATH.
 fn commit_tool(archive: &[u8], dir: &Path, member: &str) -> CtResult<PathBuf> {
     create_dir(dir)?;
     let final_path = dir.join(member);
@@ -309,7 +291,6 @@ mod tests {
         let first = commit_tool(&archive, &dir, "httpx").unwrap();
         assert!(first.is_file());
         assert_eq!(std::fs::read(&first).unwrap(), b"payload");
-        // A second call over an installed binary is a no-op that returns the path.
         let second = commit_tool(&archive, &dir, "httpx").unwrap();
         assert_eq!(first, second);
         assert_eq!(

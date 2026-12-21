@@ -75,6 +75,6 @@ not check server compatibility.
 
 Exit 3 means authentication is unavailable or rejected. Check the intended identity and login before retrying. Do not loop on rejected credentials. Use `cloudthinker login --help` for supported options. Run the login command that the error names: it carries `--url` for a non-default host.
 
-An `API error 403` also exits 3, but a new login does not fix it: the account lacks access to that workspace or feature. Report the server's reason to the user.
+"You do not have access to this workspace" also exits 3, but a new login does not fix it: pick another workspace with `--workspace` or ask a workspace admin. Any other 403 exits 7: the account lacks a permission. Report the server's reason to the user.
 
 Logout changes stored credentials. Use it only when requested or necessary for an authorized authentication repair. Plain `logout` removes the selected login; `logout --all` removes all workspace logins for that host.

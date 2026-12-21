@@ -4,8 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 
-export const TOUR_OFFER = "New here? /skill:tour helps you get started with Local and Cloud";
-
 function bundledSkillPath(name: string, packageDir: string, moduleUrl: string): string {
 	const bundled = join(packageDir, ".agents", "skills", name, "SKILL.md");
 	if (existsSync(bundled)) return bundled;

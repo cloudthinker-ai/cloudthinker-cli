@@ -33,8 +33,13 @@ fn resolve_base_prompt(prompt: &str) -> Result<String, String> {
     match read_stdin(Some(FIRST_BYTE_WAIT))? {
         Some(data) => combine(prompt, &data),
         None => {
+            let skip = if cfg!(windows) {
+                "Redirect stdin from NUL (cmd: < NUL) to skip this wait"
+            } else {
+                "Redirect stdin from /dev/null to skip this wait"
+            };
             crate::engine::output::warn(&format!(
-                "no input arrived on stdin within {}s; sending the prompt without it. Redirect stdin from /dev/null to skip this wait.",
+                "no input arrived on stdin within {}s; sending the prompt without it. {skip}.",
                 FIRST_BYTE_WAIT.as_secs()
             ));
             Ok(prompt.to_string())

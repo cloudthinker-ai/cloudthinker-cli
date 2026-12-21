@@ -5,7 +5,7 @@ import { conversationPathSegment } from "./conversation-id.ts";
 
 export const DEFAULT_BASE_URL = "https://app.cloudthinker.io";
 const TOKEN_COMMAND_TIMEOUT_MS = 120_000;
-const SAFE_BINARY_PATH = /^\/[A-Za-z0-9._\/+-]+$/;
+const SAFE_BINARY_PATH = /^(?:\/|[A-Za-z]:[\\/])[A-Za-z0-9._\\\/+-]+$/;
 
 export class CloudThinkerApiError extends Error {
 	readonly status: number;

@@ -1,5 +1,3 @@
-//! Download, verify, and install the released `cloudthinker-agent` bundle.
-
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -12,31 +10,28 @@ use crate::release_signature::{MAX_SIGNATURE_BYTES, verify_release};
 
 mod archive;
 
-/// GitHub release download root the published agent assets hang off.
 pub const DEFAULT_RELEASE_BASE_URL: &str =
     "https://github.com/cloudthinker-ai/cloudthinker-cli/releases/download";
 
 pub const RELEASE_URL_ENV_VAR: &str = "CLOUDTHINKER_RELEASE_URL";
 
-/// The archive's single top-level directory, and the installed directory name.
 const BUNDLE_DIR_NAME: &str = "cloudthinker-agent";
 
-/// The executable inside the bundle directory.
-const BUNDLE_BINARY_NAME: &str = "cloudthinker-agent";
+const BUNDLE_BINARY_NAME: &str = if cfg!(windows) {
+    "cloudthinker-agent.exe"
+} else {
+    "cloudthinker-agent"
+};
 
 const CONNECT_TIMEOUT_SECS: u64 = 30;
 pub(crate) const CHECKSUM_INVENTORY: &str = "cloudthinker-agent-sha256.sum";
 const CHECKSUM_SIGNATURE: &str = "cloudthinker-agent-sha256.sum.minisig";
 
-/// Upper bound on one download, connect to last body byte.
 const REQUEST_TIMEOUT_SECS: u64 = 600;
 
-/// Largest release asset the installer buffers; a bigger response is refused.
 const MAX_ASSET_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_CHECKSUM_BYTES: u64 = 64 * 1024;
 
-/// The executable of a freshly installed bundle, plus each stale version the
-/// install could not remove.
 #[derive(Debug)]
 pub struct InstalledAgent {
     pub binary: PathBuf,
@@ -49,7 +44,6 @@ pub enum Libc {
     Musl,
 }
 
-/// The release target triple for an `(OS, ARCH)` pair from `std::env::consts`.
 pub fn target_triple(os: &str, arch: &str, libc: Libc) -> CtResult<&'static str> {
     match (os, arch, libc) {
         ("macos", "aarch64", _) => Ok("aarch64-apple-darwin"),
@@ -58,6 +52,7 @@ pub fn target_triple(os: &str, arch: &str, libc: Libc) -> CtResult<&'static str>
         ("linux", "x86_64", Libc::Gnu) => Ok("x86_64-unknown-linux-gnu"),
         ("linux", "aarch64", Libc::Musl) => Ok("aarch64-unknown-linux-musl"),
         ("linux", "x86_64", Libc::Musl) => Ok("x86_64-unknown-linux-musl"),
+        ("windows", "x86_64", _) => Ok("x86_64-pc-windows-msvc"),
         _ => Err(CtError::AgentInstall(format!(
             "no agent build for {os}/{arch}"
         ))),
@@ -84,7 +79,6 @@ const OWN_LIBC: Libc = if cfg!(target_env = "musl") {
     Libc::Gnu
 };
 
-/// The release target triple of the host this process runs on.
 pub fn host_target_triple() -> CtResult<&'static str> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let libc = if os == "linux" {
@@ -95,14 +89,12 @@ pub fn host_target_triple() -> CtResult<&'static str> {
     target_triple(os, arch, libc)
 }
 
-/// The CLI and agent release targets for a Linux host described by a probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinuxTargets {
     pub cli: &'static str,
     pub agent: &'static str,
 }
 
-/// What a remote probe reports about a Linux host's C library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinuxLibc {
     pub glibc: Option<(u32, u32)>,
@@ -112,8 +104,6 @@ pub struct LinuxLibc {
 
 const GNU_CLI_GLIBC: (u32, u32) = (2, 35);
 
-/// Pick the builds a Linux host runs, with the shell installer's glibc rule
-/// for the CLI and the CLI's own loader rule for the agent.
 pub fn linux_targets(arch: &str, libc: LinuxLibc) -> CtResult<LinuxTargets> {
     let cli_libc = match libc.glibc {
         Some(version) if version >= GNU_CLI_GLIBC => Libc::Gnu,
@@ -130,24 +120,18 @@ pub fn linux_targets(arch: &str, libc: LinuxLibc) -> CtResult<LinuxTargets> {
     })
 }
 
-/// One verified release file and the mode it lands with on the other host.
 pub struct ReleaseFile {
     pub name: String,
     pub bytes: Vec<u8>,
     pub mode: u32,
 }
 
-/// The CLI executable's name inside its release archive and on the other host.
 pub const CLI_BINARY_NAME: &str = "cloudthinker";
 
-/// The release asset name carrying the CLI for `triple`.
 pub fn cli_asset_name(triple: &str) -> String {
     format!("cloudthinker-cli-{triple}.tar.xz")
 }
 
-/// Fetch and verify the CLI archive and the agent bundle another host needs,
-/// with the agent's sidecar and checksum inventory so that host can verify
-/// and install the bundle from a local release folder.
 pub async fn fetch_host_release(
     release_base: &str,
     version: &str,
@@ -235,29 +219,24 @@ fn cli_binary(archive: &[u8], asset: &str) -> CtResult<Vec<u8>> {
     )))
 }
 
-/// The release asset name carrying the bundle for `triple`.
 pub fn asset_name(triple: &str) -> String {
     format!("cloudthinker-agent-{triple}.tar.gz")
 }
 
-/// The unauthenticated download URL of one release asset.
 pub fn asset_url(release_base: &str, version: &str, asset: &str) -> String {
     format!("{}/v{version}/{asset}", release_base.trim_end_matches('/'))
 }
 
-/// `~/.cloudthinker/agent/bin`, the root every installed version lives under.
 pub fn agent_bin_root() -> CtResult<PathBuf> {
     let home = dirs::home_dir()
         .ok_or_else(|| CtError::AgentInstall("could not resolve the home directory".to_string()))?;
     Ok(home.join(".cloudthinker").join("agent").join("bin"))
 }
 
-/// The bundle directory of one version under `bin_root`.
 pub fn agent_install_dir(bin_root: &Path, version: &str) -> PathBuf {
     bin_root.join(version).join(BUNDLE_DIR_NAME)
 }
 
-/// The installed executable for `version`, when it is already on disk.
 pub fn installed_agent_binary(bin_root: &Path, version: &str) -> Option<PathBuf> {
     let binary = agent_install_dir(bin_root, version).join(BUNDLE_BINARY_NAME);
     binary.is_file().then_some(binary)
@@ -542,8 +521,29 @@ fn wait_bounded(command: &mut Command, timeout: Duration) -> std::io::Result<Out
     }
 }
 
+fn resolve_dir(dir: &Path) -> std::io::Result<PathBuf> {
+    if cfg!(windows) {
+        std::path::absolute(dir)
+    } else {
+        std::fs::canonicalize(dir)
+    }
+}
+
+#[cfg(windows)]
+fn keep_system_env(command: &mut Command, home: &Path) {
+    command.env("USERPROFILE", home);
+    for key in ["SystemRoot", "SystemDrive", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_system_env(_command: &mut Command, _home: &Path) {}
+
 fn probe_bundle(staging: &Path, timeout: Duration) -> CtResult<()> {
-    let staging = std::fs::canonicalize(staging).map_err(|e| fs_error("resolve", staging, &e))?;
+    let staging = resolve_dir(staging).map_err(|e| fs_error("resolve", staging, &e))?;
     for argument in ["--version", "--help"] {
         let mut command = Command::new(staging.join(BUNDLE_BINARY_NAME));
         command
@@ -551,7 +551,9 @@ fn probe_bundle(staging: &Path, timeout: Duration) -> CtResult<()> {
             .current_dir(&staging)
             .env_clear()
             .env("HOME", &staging)
-            .env("PI_SKIP_VERSION_CHECK", "1")
+            .env("PI_SKIP_VERSION_CHECK", "1");
+        keep_system_env(&mut command, &staging);
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -600,6 +602,15 @@ fn probe_hint(status: &std::process::ExitStatus, stderr: &str) -> Option<&'stati
     }
 }
 
+#[cfg(windows)]
+fn bundle_is_unused(bundle: &Path) -> bool {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(bundle.join(BUNDLE_BINARY_NAME))
+        .is_ok()
+}
+
+#[cfg(not(windows))]
 fn bundle_is_unused(bundle: &Path) -> bool {
     let Ok(probe) = std::fs::File::open(bundle.join(BUNDLE_BINARY_NAME)) else {
         return false;
@@ -611,10 +622,12 @@ fn bundle_is_unused(bundle: &Path) -> bool {
     bundle_process_status(bundle) == Some(1)
 }
 
+#[cfg(not(windows))]
 fn bundle_process_status(bundle: &Path) -> Option<i32> {
     lsof_status(bundle).or_else(|| proc_status(Path::new("/proc"), bundle))
 }
 
+#[cfg(not(windows))]
 fn proc_status(proc_root: &Path, bundle: &Path) -> Option<i32> {
     let bundle = std::fs::canonicalize(bundle).ok()?;
     let bundle = bundle.as_path();
@@ -647,6 +660,7 @@ fn proc_status(proc_root: &Path, bundle: &Path) -> Option<i32> {
     seen.then_some(1)
 }
 
+#[cfg(not(windows))]
 fn lsof_status(bundle: &Path) -> Option<i32> {
     let mut command = Command::new("lsof");
     command
@@ -670,8 +684,6 @@ pub(crate) fn http_client() -> CtResult<reqwest::Client> {
         .map_err(|e| CtError::Transport(format!("http client build: {e}")))
 }
 
-/// Fetch `url` into memory, refusing a body over `max_bytes` before buffering
-/// when the server declares its length and as soon as the stream crosses it.
 pub(crate) async fn download(
     http: &reqwest::Client,
     url: &str,
@@ -980,6 +992,7 @@ mod tests {
             ("macos", "x86_64", Libc::Gnu, "x86_64-apple-darwin"),
             ("linux", "aarch64", Libc::Gnu, "aarch64-unknown-linux-gnu"),
             ("linux", "x86_64", Libc::Gnu, "x86_64-unknown-linux-gnu"),
+            ("windows", "x86_64", Libc::Gnu, "x86_64-pc-windows-msvc"),
         ];
         for (os, arch, libc, expected) in cases {
             assert_eq!(target_triple(os, arch, libc).unwrap(), expected);
@@ -992,7 +1005,7 @@ mod tests {
 
         assert!(matches!(err, CtError::AgentInstall(_)));
         assert!(err.to_string().contains("no agent build for linux/riscv64"));
-        assert!(target_triple("windows", "x86_64", Libc::Gnu).is_err());
+        assert!(target_triple("windows", "aarch64", Libc::Gnu).is_err());
     }
 
     #[test]

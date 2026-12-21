@@ -21,7 +21,7 @@ export function setDiffStyle(next: DiffStyle): void {
 }
 
 export function configuredDiffStyle(cwd: string, projectTrusted: boolean): DiffStyle {
-	return readAgentSetting(cwd, projectTrusted, DIFF_STYLE_SETTING, (value): value is DiffStyle => DIFF_STYLES.includes(value as DiffStyle), "auto");
+	return readAgentSetting(cwd, projectTrusted, DIFF_STYLE_SETTING, isDiffStyle, "auto");
 }
 
 export function toolOutputMode(): ToolOutputMode {
@@ -30,6 +30,10 @@ export function toolOutputMode(): ToolOutputMode {
 
 export function setToolOutputMode(next: ToolOutputMode): void {
 	mode = next;
+}
+
+function isDiffStyle(value: unknown): value is DiffStyle {
+	return DIFF_STYLES.includes(value as DiffStyle);
 }
 
 function isMode(value: unknown): value is ToolOutputMode {

@@ -393,7 +393,6 @@ test("agent print mode sends a decision once and leaves browser approvals pendin
 				return executed;
 			},
 		});
-		// The terminal returns a line after showing the prompt.
 		stderr.once("data", () => setImmediate(() => stdin.write(scenario.input)));
 		const result = await tool.execute(
 			"call-1",

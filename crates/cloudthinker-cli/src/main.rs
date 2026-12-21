@@ -1,11 +1,3 @@
-//! `cloudthinker` — the customer-facing CLI.
-//!
-//! A job-runner: log in via the browser, submit a headless prompt to CloudThinker, and
-//! watch it to a terminal state. Domain crates own the wire (`cloudthinker-client`);
-//! this crate is clap dispatch + the render/exit engine.
-
-// Dev-deps used only by the integration test target (`tests/e2e.rs`); silence
-// `unused_crate_dependencies` for the bin's own test build.
 #[cfg(test)]
 use assert_cmd as _;
 #[cfg(test)]
@@ -38,8 +30,6 @@ use cloudthinker_client::{
 };
 use uuid::Uuid;
 
-/// Probe intensity as a CLI choice. Mapped to the client's `CyberIntensity` so
-/// the wire enum stays in `cloudthinker-client`.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum IntensityArg {
     Safe,
@@ -141,7 +131,6 @@ impl From<RecommendationStatusArg> for RecommendationStatus {
     }
 }
 
-/// A finding's agent-owned status, as a `finding ls` filter.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum FindingStatusArg {
     Confirmed,
@@ -163,7 +152,6 @@ impl From<FindingStatusArg> for CyberFindingStatus {
     }
 }
 
-/// A finding's human-owned triage state, as a `finding ls` filter.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum TriageStateArg {
     None,
@@ -181,7 +169,6 @@ impl From<TriageStateArg> for CyberTriageState {
     }
 }
 
-/// A finding severity, as a `finding ls` filter.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum SeverityArg {
     Critical,
@@ -214,7 +201,7 @@ const CONNECT_WAIT_TIMEOUT_SECS: u64 = 900;
 #[command(
     name = "cloudthinker",
     version,
-    about = "CloudThinker in your terminal: the agent, code review, Cyber pentests, and self-hosted environments",
+    about = "CloudThinker in your terminal: the agent, code review, Cyber pentests, and self-hosted sandboxes",
     disable_help_subcommand = true,
     after_help = "Get started:\n  cloudthinker login                  Sign in; over SSH it shows a short code instead of a browser\n  cloudthinker                        Start CloudThinker Agent in this folder\n  cloudthinker chat -p 'Check prod'   Ask CloudThinker Agent in the cloud; stdout gets only the answer\n  cloudthinker agent -p 'Explain src' Ask CloudThinker Agent about this folder, headless\n\nAgent guidance: cloudthinker --skill (then --skill <module> as needed)."
 )]
@@ -223,19 +210,19 @@ struct Cli {
         help = "Print the internal operating guide for AI agents and exit")]
     skill: Option<skill::Module>,
 
-    /// CloudThinker address, for example https://app.cloudthinker.io. Defaults to the address of your last `login --url`, else https://app.cloudthinker.io.
+    #[doc = " CloudThinker address, for example https://app.cloudthinker.io. Defaults to the address of your last `login --url`, else https://app.cloudthinker.io."]
     #[arg(long, env = cloudthinker_client::URL_ENV_VAR, global = true, value_name = "URL")]
     url: Option<String>,
 
-    /// Use stored credentials for this workspace ID or exact name.
+    #[doc = " Use stored credentials for this workspace ID or exact name."]
     #[arg(long, env = commands::WORKSPACE_ENV_VAR, global = true)]
     workspace: Option<String>,
 
-    /// Run a command that asks first without asking; required when no terminal can answer, such as in scripts and CI.
+    #[doc = " Run a command that asks first without asking; required when no terminal can answer, such as in scripts and CI."]
     #[arg(long, short = 'y', global = true)]
     yes: bool,
 
-    /// Also print what the CLI logs to this terminal, for example while you work out why a command fails.
+    #[doc = " Also print what the CLI logs to this terminal, for example while you work out why a command fails."]
     #[arg(long, global = true)]
     verbose: bool,
 
@@ -263,7 +250,7 @@ struct Cli {
     )]
     no_header: bool,
 
-    /// Agent screen for a bare `cloudthinker`: fullscreen (the default) or regular, which keeps the chat in terminal scrollback.
+    #[doc = " Agent screen for a bare `cloudthinker`: fullscreen (the default) or regular, which keeps the chat in terminal scrollback."]
     #[arg(long, value_name = "MODE", value_parser = ["fullscreen", "regular"])]
     tui_mode: Option<String>,
 
@@ -273,16 +260,16 @@ struct Cli {
 
 #[derive(Debug, Args)]
 struct ApiArgs {
-    /// List every public operation with its command, name, method and permission.
+    #[doc = " List every public operation with its command, name, method and permission."]
     #[arg(long, conflicts_with = "args")]
     list: bool,
-    /// Print the --list table as JSON.
+    #[doc = " Print the --list table as JSON."]
     #[arg(long, requires = "list")]
     json: bool,
-    /// Check a public API spec file for command collisions with hand-made commands, then exit.
+    #[doc = " Check a public API spec file for command collisions with hand-made commands, then exit."]
     #[arg(long, value_name = "FILE", hide = true, conflicts_with_all = ["list", "args"])]
     check: Option<std::path::PathBuf>,
-    /// An operation name (resolve.incidents.list) or a method and path, then that operation's arguments.
+    #[doc = " An operation name (resolve.incidents.list) or a method and path, then that operation's arguments."]
     #[arg(
         trailing_var_arg = true,
         allow_hyphen_values = true,
@@ -293,25 +280,25 @@ struct ApiArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Start CloudThinker Agent in this folder; a bare `cloudthinker` does too.
+    #[doc = " Start CloudThinker Agent in this folder; a bare `cloudthinker` does too."]
     Agent(AgentArgs),
-    /// Let another AI agent use your workspace's Connections; `cloudthinker --skill cloud` is its guide.
+    #[doc = " Let another AI agent use your workspace's Connections; `cloudthinker --skill cloud` is its guide."]
     #[command(hide = true)]
     Cloud(commands::cloud::CloudArgs),
-    /// Ask CloudThinker Agent in the cloud; it keeps running if you disconnect.
+    #[doc = " Ask CloudThinker Agent in the cloud; it keeps running if you disconnect."]
     Chat(ChatArgs),
-    /// Review local changes or inspect a tracked review by its merge-request URL.
+    #[doc = " Review local changes or inspect a tracked review by its merge-request URL."]
     Review(ReviewArgs),
-    /// List incidents, or wait for one to be resolved; for on-call scripts and CI.
+    #[doc = " List incidents, or wait for one to be resolved; for on-call scripts and CI."]
     #[command(visible_alias = "incidents")]
     Incident(IncidentArgs),
-    /// List the approval requests that wait for you, or follow one until a person decides.
+    #[doc = " List the approval requests that wait for you, or follow one until a person decides."]
     #[command(visible_alias = "approval")]
     Approvals(ApprovalsArgs),
-    /// List cost and efficiency recommendations with their monthly savings.
+    #[doc = " List cost and efficiency recommendations with their monthly savings."]
     #[command(visible_aliases = ["recommendation", "rec"])]
     Recommendations(RecommendationsArgs),
-    /// List your workspace's Connections, check their tests, retry or disconnect one, or open the page to add one.
+    #[doc = " List your workspace's Connections, check their tests, retry or disconnect one, or open the page to add one."]
     #[command(visible_aliases = ["connection", "conn"])]
     Connections(ConnectionsArgs),
     #[command(about = "Discover workspace agents and custom agents available for chat selection.")]
@@ -336,13 +323,13 @@ enum Command {
         about = "Open your active CloudThinker workspace or a specific page in your browser."
     )]
     Open(OpenArgs),
-    /// Log in. Over SSH or without a display, it shows a short code instead of a browser.
+    #[doc = " Log in. Over SSH or without a display, it shows a short code instead of a browser."]
     Login(LoginArgs),
-    /// Log out and clear stored credentials.
+    #[doc = " Log out and clear stored credentials."]
     Logout(LogoutArgs),
-    /// Show which account and workspace you are signed in as, checked live.
+    #[doc = " Show which account and workspace you are signed in as, checked live."]
     Whoami {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -361,39 +348,39 @@ enum Command {
         #[command(flatten)]
         fix: commands::doctor_fix::FixArgs,
     },
-    /// List or switch the workspace logins saved on this machine.
+    #[doc = " List or switch the workspace logins saved on this machine."]
     Auth(AuthArgs),
-    /// Show or change CLI settings, such as whether crash reports send by themselves.
+    #[doc = " Show or change CLI settings, such as whether crash reports send by themselves."]
     Config(commands::config::ConfigArgs),
-    /// Cyber Apps, domains, runs, and findings; ask the agent to start a pentest.
+    #[doc = " Cyber Apps, domains, runs, and findings; ask the agent to start a pentest."]
     Cyber(CyberArgs),
-    /// Call any CloudThinker public API operation by name, or by method and path.
+    #[doc = " Call any CloudThinker public API operation by name, or by method and path."]
     #[command(
         after_help = "Examples:\n  cloudthinker api --list\n  cloudthinker api resolve.incidents.list --status OPEN\n  cloudthinker api GET \"/v1/workspaces/$WORKSPACE_ID/resolve/incidents\" --query status=OPEN\n  cloudthinker api resolve.incidents.update --help\n\nSet WORKSPACE_ID to your workspace ID before running the GET example.\n\nPublic API commands also run as cloudthinker <module> <resource> <verb>, for example cloudthinker resolve incidents list --all. An operation the server marks for confirmation, such as a delete, asks [y/N] on a terminal; pass --yes to skip the question, and without a terminal it refuses unless --yes is given (exit 2)."
     )]
     Api(ApiArgs),
     #[command(external_subcommand)]
     Public(Vec<String>),
-    /// Prepare Terraform plans for Infra.
+    #[doc = " Prepare Terraform plans for Infra."]
     Infra(commands::infra::InfraArgs),
-    /// Run the worker on this machine and manage execution environments.
+    #[doc = " Run the worker on this machine and manage self-hosted sandboxes."]
     Worker(commands::worker::WorkerArgs),
-    /// Run the agent on a remote machine over SSH; it keeps running when the connection drops.
+    #[doc = " Run the agent on a remote machine over SSH; it keeps running when the connection drops."]
     Remote(commands::remote::RemoteArgs),
-    /// Relay one SSH connection to the remote agent host; started by `cloudthinker remote`.
+    #[doc = " Relay one SSH connection to the remote agent host; started by `cloudthinker remote`."]
     #[command(hide = true)]
     RemoteBridge(commands::remote::RemoteSideArgs),
-    /// Keep a remote agent running across SSH connections; started by `remote-bridge`.
+    #[doc = " Keep a remote agent running across SSH connections; started by `remote-bridge`."]
     #[command(hide = true)]
     RemoteHost(commands::remote::RemoteSideArgs),
-    /// Update `cloudthinker` to the latest GitHub release, or to the one `--version` names.
+    #[doc = " Update `cloudthinker` to the latest GitHub release, or to the one `--version` names."]
     Update(UpdateArgs),
-    /// Print a shell completion script.
+    #[doc = " Print a shell completion script."]
     #[command(
-        after_help = "Examples:\n  cloudthinker completion bash > ~/.local/share/bash-completion/completions/cloudthinker\n  cloudthinker completion zsh > \"${fpath[1]}/_cloudthinker\"\n  cloudthinker completion fish > ~/.config/fish/completions/cloudthinker.fish"
+        after_help = "Examples:\n  cloudthinker completion bash > ~/.local/share/bash-completion/completions/cloudthinker\n  cloudthinker completion zsh > \"${fpath[1]}/_cloudthinker\"\n  cloudthinker completion fish > ~/.config/fish/completions/cloudthinker.fish\n  cloudthinker completion powershell | Out-String | Invoke-Expression  (add the line to $PROFILE to keep it)"
     )]
     Completion {
-        /// The shell to print the script for.
+        #[doc = " The shell to print the script for."]
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
@@ -406,22 +393,22 @@ enum Command {
     disable_help_flag = true
 )]
 struct AgentArgs {
-    /// Arguments passed to the local agent verbatim.
+    #[doc = " Arguments passed to the local agent verbatim."]
     #[arg(value_name = "AGENT_ARGS")]
     args: Vec<OsString>,
 }
 
 #[derive(Debug, Args)]
 struct LoginArgs {
-    /// Sign in with a short code you enter in any browser, for SSH or a machine without one.
+    #[doc = " Sign in with a short code you enter in any browser, for SSH or a machine without one."]
     #[arg(long)]
     device_auth: bool,
 
-    /// Print the sign-in URL without opening a browser.
+    #[doc = " Print the sign-in URL without opening a browser."]
     #[arg(long, hide = true)]
     no_browser: bool,
 
-    /// Read a workspace API token (ct_sat_... or ct_wit_...) from stdin instead of signing in; for CI and scripts.
+    #[doc = " Read a workspace API token (ct_sat_... or ct_wit_...) from stdin instead of signing in; for CI and scripts."]
     #[arg(long, conflicts_with_all = ["device_auth", "no_browser"])]
     token: bool,
 
@@ -445,18 +432,18 @@ enum AuthSub {
     Login(LoginArgs),
     #[command(about = "Log out and clear stored credentials (alias for `cloudthinker logout`).")]
     Logout(LogoutArgs),
-    /// Print the current access token for a tool that shells out for a bearer; it is a secret.
+    #[doc = " Print the current access token for a tool that shells out for a bearer; it is a secret."]
     Token,
-    /// List the workspace logins saved on this machine and mark the active one; `whoami` checks it live.
+    #[doc = " List the workspace logins saved on this machine and mark the active one; `whoami` checks it live."]
     #[command(visible_aliases = ["list", "ls"])]
     Status {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Make a stored workspace login the active one for this host.
+    #[doc = " Make a stored workspace login the active one for this host."]
     Switch {
-        /// Workspace ID or exact name.
+        #[doc = " Workspace ID or exact name."]
         workspace: String,
     },
     #[command(
@@ -490,7 +477,7 @@ enum AuthSub {
 
 #[derive(Debug, Args)]
 struct LogoutArgs {
-    /// Clear every stored workspace credential for this host.
+    #[doc = " Clear every stored workspace credential for this host."]
     #[arg(long)]
     all: bool,
 }
@@ -504,7 +491,7 @@ struct ChatArgs {
     #[command(subcommand)]
     command: Option<ChatSub>,
 
-    /// Prompt to send to CloudThinker Agent in the cloud. `-` reads the prompt from stdin; other piped stdin is added to the prompt.
+    #[doc = " Prompt to send to CloudThinker Agent in the cloud. `-` reads the prompt from stdin; other piped stdin is added to the prompt."]
     #[arg(short = 'p', long = "prompt")]
     prompt: Option<String>,
 
@@ -516,7 +503,7 @@ struct ChatArgs {
     )]
     files: Vec<std::path::PathBuf>,
 
-    /// Continue the conversation identified by a run or conversation UUID.
+    #[doc = " Continue the conversation identified by a run or conversation UUID."]
     #[arg(long = "continue", value_name = "UUID")]
     continue_id: Option<Uuid>,
 
@@ -527,7 +514,7 @@ struct ChatArgs {
     )]
     agent: Option<String>,
 
-    /// Return immediately after submission instead of polling the run.
+    #[doc = " Return immediately after submission instead of polling the run."]
     #[arg(long)]
     no_wait: bool,
 
@@ -538,11 +525,11 @@ struct ChatArgs {
     )]
     stream: bool,
 
-    /// Print JSON on stdout instead of text.
+    #[doc = " Print JSON on stdout instead of text."]
     #[arg(long)]
     json: bool,
 
-    /// Stop waiting after this many seconds (the run continues server-side).
+    #[doc = " Stop waiting after this many seconds (the run continues server-side)."]
     #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
     timeout: u64,
 }
@@ -638,30 +625,30 @@ enum ChatSub {
         )]
         json: bool,
     },
-    /// Show the status (and answer, if finished) of a run.
+    #[doc = " Show the status (and answer, if finished) of a run."]
     Status {
-        /// The run id returned by a previous `chat -p`.
+        #[doc = " The run id returned by a previous `chat -p`."]
         run_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
-        /// Poll until the run reaches a terminal state.
+        #[doc = " Poll until the run reaches a terminal state."]
         #[arg(long)]
         wait: bool,
-        /// Stop waiting after this many seconds (the run continues server-side).
+        #[doc = " Stop waiting after this many seconds (the run continues server-side)."]
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
         timeout: u64,
     },
-    /// List recent headless runs in the selected workspace.
+    #[doc = " List recent headless runs in the selected workspace."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Only show runs in this conversation.
+        #[doc = " Only show runs in this conversation."]
         #[arg(long)]
         conversation: Option<Uuid>,
-        /// Maximum number of runs to show.
+        #[doc = " Maximum number of runs to show."]
         #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=50))]
         limit: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -678,23 +665,23 @@ struct ReviewArgs {
     #[command(subcommand)]
     command: Option<ReviewSub>,
 
-    /// Review changes since the merge base with this ref, including dirty edits.
+    #[doc = " Review changes since the merge base with this ref, including dirty edits."]
     #[arg(long)]
     base: Option<String>,
 
-    /// Print JSON on stdout instead of text.
+    #[doc = " Print JSON on stdout instead of text."]
     #[arg(long)]
     json: bool,
 
-    /// Stop the local review after this many seconds in total, across every part of the diff.
+    #[doc = " Stop the local review after this many seconds in total, across every part of the diff."]
     #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS, value_parser = clap::value_parser!(u64).range(1..=7200))]
     timeout: u64,
 
-    /// Exit 6 when a finding has this severity or a worse one.
+    #[doc = " Exit 6 when a finding has this severity or a worse one."]
     #[arg(long, value_enum, value_name = "SEVERITY")]
     fail_on: Option<commands::review::FailOn>,
 
-    /// Keep the findings on this machine instead of sending them to CloudThinker for the pull request review.
+    #[doc = " Keep the findings on this machine instead of sending them to CloudThinker for the pull request review."]
     #[arg(long)]
     no_upload: bool,
 }
@@ -719,10 +706,10 @@ struct CyberAppArgs {
 
 #[derive(Debug, Subcommand)]
 enum CyberAppSub {
-    /// List Apps visible in the selected workspace.
+    #[doc = " List Apps visible in the selected workspace."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -736,26 +723,26 @@ struct CyberDomainArgs {
 
 #[derive(Debug, Subcommand)]
 enum CyberDomainSub {
-    /// List workspace domains and their ownership proof.
+    #[doc = " List workspace domains and their ownership proof."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Add a domain to prove ownership of.
+    #[doc = " Add a domain to prove ownership of."]
     Add {
-        /// The domain name, for example example.com.
+        #[doc = " The domain name, for example example.com."]
         domain: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Re-check a domain's ownership proof.
+    #[doc = " Re-check a domain's ownership proof."]
     Verify {
-        /// The domain ID that `cyber domain ls` prints.
+        #[doc = " The domain ID that `cyber domain ls` prints."]
         domain_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -763,30 +750,30 @@ enum CyberDomainSub {
 
 #[derive(Debug, Subcommand)]
 enum CyberConfigSub {
-    /// Print the resolved project-over-user configuration.
+    #[doc = " Print the resolved project-over-user configuration."]
     Show {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Print one resolved setting.
+    #[doc = " Print one resolved setting."]
     Get {
-        /// The setting name, for example target.
+        #[doc = " The setting name, for example target."]
         key: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Set one project setting, or a user default with --user.
+    #[doc = " Set one project setting, or a user default with --user."]
     Set {
-        /// The setting name, for example target.
+        #[doc = " The setting name, for example target."]
         key: String,
-        /// The new value.
+        #[doc = " The new value."]
         value: String,
-        /// Save it as your default for every project instead of this project only.
+        #[doc = " Save it as your default for every project instead of this project only."]
         #[arg(long)]
         user: bool,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -816,89 +803,89 @@ enum CyberRunSub {
         #[arg(long, help = "Print the checkpoint result as JSON")]
         json: bool,
     },
-    /// Resolve or create an App, check setup, start a local run, and attach this agent session.
+    #[doc = " Resolve or create an App, check setup, start a local run, and attach this agent session."]
     #[command(hide = true)]
     Open(commands::cyber::RunOpenArgs),
-    /// Start a local run for an App without attaching an agent session.
+    #[doc = " Start a local run for an App without attaching an agent session."]
     #[command(hide = true)]
     Launch {
-        /// The App ID; `cyber app ls` lists them.
+        #[doc = " The App ID; `cyber app ls` lists them."]
         app_id: Uuid,
-        /// How far a probe may push. Mode and scan-focus are derived, not set.
+        #[doc = " How far a probe may push. Mode and scan-focus are derived, not set."]
         #[arg(long, value_enum)]
         intensity: Option<IntensityArg>,
         #[command(flatten)]
         scope: commands::cyber::RunScopeOptions,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Attach an agent session to a local run and print the run brief.
+    #[doc = " Attach an agent session to a local run and print the run brief."]
     #[command(hide = true)]
     Bind {
-        /// The run ID that `cyber run launch` printed.
+        #[doc = " The run ID that `cyber run launch` printed."]
         run_id: Uuid,
-        /// The agent session's conversation ID.
+        #[doc = " The agent session's conversation ID."]
         conversation_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show a run's state, host, agent session, and finding counts; --wait follows it to the end.
+    #[doc = " Show a run's state, host, agent session, and finding counts; --wait follows it to the end."]
     Status {
-        /// The pentest run's ID.
+        #[doc = " The pentest run's ID."]
         run_id: Uuid,
-        /// Poll until the run reaches a terminal state.
+        #[doc = " Poll until the run reaches a terminal state."]
         #[arg(long)]
         wait: bool,
-        /// Stop waiting after this many seconds (the run continues server-side).
+        #[doc = " Stop waiting after this many seconds (the run continues server-side)."]
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
         timeout: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Stop a running pentest.
+    #[doc = " Stop a running pentest."]
     Cancel {
-        /// The pentest run's ID.
+        #[doc = " The pentest run's ID."]
         run_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Close a finished run as succeeded or failed; the first close wins.
+    #[doc = " Close a finished run as succeeded or failed; the first close wins."]
     #[command(hide = true)]
     Settle {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Settle as failed instead of succeeded.
+        #[doc = " Settle as failed instead of succeeded."]
         #[arg(long)]
         failed: bool,
-        /// A short closing note recorded with the settlement (max 2000 chars).
+        #[doc = " A short closing note recorded with the settlement (max 2000 chars)."]
         #[arg(long, value_name = "TEXT")]
         message: Option<String>,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Replay the agent transcript of a local run.
+    #[doc = " Replay the agent transcript of a local run."]
     #[command(hide = true)]
     Session {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Upload text files or binary artifacts as the run's evidence.
+    #[doc = " Upload text files or binary artifacts as the run's evidence."]
     #[command(hide = true)]
     Evidence {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Evidence files to upload, by path (relative paths upload under that name).
+        #[doc = " Evidence files to upload, by path (relative paths upload under that name)."]
         #[arg(value_name = "FILE", num_args = 1..)]
         paths: Vec<String>,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -906,43 +893,43 @@ enum CyberRunSub {
 
 #[derive(Debug, Subcommand)]
 enum CyberSub {
-    /// Crawl the run's target from this machine to map its attack surface.
+    #[doc = " Crawl the run's target from this machine to map its attack surface."]
     #[command(hide = true)]
     Discover {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Stop after this many URLs.
+        #[doc = " Stop after this many URLs."]
         #[arg(long, default_value_t = 5000, value_parser = clap::value_parser!(u64).range(1..=20000))]
         max_urls: u64,
-        /// Stop after this many seconds.
+        #[doc = " Stop after this many seconds."]
         #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u64).range(1..=720))]
         timeout: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// The Apps this workspace tests.
+    #[doc = " The Apps this workspace tests."]
     App(CyberAppArgs),
-    /// Prove you own a domain before testing it.
+    #[doc = " Prove you own a domain before testing it."]
     Domain(CyberDomainArgs),
-    /// Check or stop a pentest run on this machine.
+    #[doc = " Check or stop a pentest run on this machine."]
     Run(CyberRunArgs),
-    /// The run's probe plan and its coverage; the agent drives these.
+    #[doc = " The run's probe plan and its coverage; the agent drives these."]
     #[command(hide = true)]
     Probe(CyberProbeArgs),
-    /// List, read, or export an App's findings.
+    #[doc = " List, read, or export an App's findings."]
     Finding(CyberFindingArgs),
-    /// Download an App's findings and surface for a local run.
+    #[doc = " Download an App's findings and surface for a local run."]
     #[command(hide = true)]
     Memory(CyberMemoryArgs),
-    /// Read or change Cyber settings for this project or as your default.
+    #[doc = " Read or change Cyber settings for this project or as your default."]
     Config(CyberConfigArgs),
-    /// Check this machine is ready to run a pentest; `--fix` installs missing tools.
+    #[doc = " Check this machine is ready to run a pentest; `--fix` installs missing tools."]
     Doctor {
-        /// Download every missing or outdated pinned tool for this platform.
+        #[doc = " Download every missing or outdated pinned tool for this platform."]
         #[arg(long)]
         fix: bool,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -1104,17 +1091,17 @@ struct CyberMemoryArgs {
 
 #[derive(Debug, Subcommand)]
 enum CyberMemorySub {
-    /// Download an App's findings, surface, and optional context files.
+    #[doc = " Download an App's findings, surface, and optional context files."]
     Pull {
-        /// The App ID; `cyber app ls` lists them.
+        #[doc = " The App ID; `cyber app ls` lists them."]
         app_id: Uuid,
-        /// The directory to write into.
+        #[doc = " The directory to write into."]
         #[arg(long, required = true)]
         output: PathBuf,
-        /// Download non-credential App context documents into the output directory.
+        #[doc = " Download non-credential App context documents into the output directory."]
         #[arg(long)]
         include_context: bool,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -1128,83 +1115,83 @@ struct CyberProbeArgs {
 
 #[derive(Debug, Subcommand)]
 enum CyberProbeSub {
-    /// Print the run's probe plan.
+    #[doc = " Print the run's probe plan."]
     Plan {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Run the probe plan from this machine and report the results.
+    #[doc = " Run the probe plan from this machine and report the results."]
     Exec {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Probe selected rows; omit to probe all executable rows.
+        #[doc = " Probe selected rows; omit to probe all executable rows."]
         #[arg(long, value_delimiter = ',')]
         rows: Vec<String>,
-        /// Identity role from [cyber.auth], or `anonymous` for no auth header.
+        #[doc = " Identity role from [cyber.auth], or `anonymous` for no auth header."]
         #[arg(long)]
         identity: Option<String>,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show which plan rows are covered and whether the run may finish.
+    #[doc = " Show which plan rows are covered and whether the run may finish."]
     Coverage {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show the attack surface, to plan parallel work.
+    #[doc = " Show the attack surface, to plan parallel work."]
     Surface {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Group plan rows for parallel work.
+    #[doc = " Group plan rows for parallel work."]
     Partition {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// Themes doc as JSON, or `@path` to a JSON file. Omit for surface only.
+        #[doc = " Themes doc as JSON, or `@path` to a JSON file. Omit for surface only."]
         #[arg(long)]
         themes: Option<String>,
-        /// Put at most this many plan rows in one group.
+        #[doc = " Put at most this many plan rows in one group."]
         #[arg(long)]
         max_rows_per_shard: Option<i64>,
-        /// Group only rows with this coverage status.
+        #[doc = " Group only rows with this coverage status."]
         #[arg(long)]
         only_status: Option<String>,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Report a reasoned observation for one or more plan rows.
+    #[doc = " Report a reasoned observation for one or more plan rows."]
     Ingest {
-        /// The run ID that `cyber run open` printed.
+        #[doc = " The run ID that `cyber run open` printed."]
         run_id: Uuid,
-        /// The plan ID that `cyber probe plan` printed.
+        #[doc = " The plan ID that `cyber probe plan` printed."]
         plan_id: String,
-        /// The plan rows this observation closes (comma-separated row_ids).
+        #[doc = " The plan rows this observation closes (comma-separated row_ids)."]
         #[arg(long = "row", value_delimiter = ',')]
         rows: Vec<String>,
-        /// Coverage status, e.g. covered, candidate, blocked, skipped_with_reason.
+        #[doc = " Coverage status, e.g. covered, candidate, blocked, skipped_with_reason."]
         #[arg(long)]
         status: String,
-        /// Why this status; required for candidate, blocked, skipped_with_reason.
+        #[doc = " Why this status; required for candidate, blocked, skipped_with_reason."]
         #[arg(long, default_value = "")]
         reason: String,
-        /// A ref to the evidence backing the observation.
+        #[doc = " A ref to the evidence backing the observation."]
         #[arg(long, default_value = "")]
         evidence: String,
-        /// The worker that examined the rows.
+        #[doc = " The worker that examined the rows."]
         #[arg(long, default_value = "cloudthinker-cli")]
         worker: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -1218,46 +1205,46 @@ struct CyberFindingArgs {
 
 #[derive(Debug, Subcommand)]
 enum CyberFindingSub {
-    /// List an App's findings.
+    #[doc = " List an App's findings."]
     #[command(visible_alias = "list")]
     Ls {
-        /// The App ID; `cyber app ls` lists them.
+        #[doc = " The App ID; `cyber app ls` lists them."]
         app_id: Uuid,
-        /// The page to show, from 1.
+        #[doc = " The page to show, from 1."]
         #[arg(long, default_value_t = 1)]
         page: u64,
-        /// How many findings one page holds.
+        #[doc = " How many findings one page holds."]
         #[arg(long, default_value_t = 50)]
         take: u64,
-        /// Keep only findings on this agent-owned status.
+        #[doc = " Keep only findings on this agent-owned status."]
         #[arg(long, value_enum)]
         status: Option<FindingStatusArg>,
-        /// Keep only findings at this human triage state.
+        #[doc = " Keep only findings at this human triage state."]
         #[arg(long, value_enum)]
         triage: Option<TriageStateArg>,
-        /// Keep only findings at this severity.
+        #[doc = " Keep only findings at this severity."]
         #[arg(long, value_enum)]
         severity: Option<SeverityArg>,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show one finding.
+    #[doc = " Show one finding."]
     Get {
-        /// The finding ID that `cyber finding ls` prints.
+        #[doc = " The finding ID that `cyber finding ls` prints."]
         finding_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Export an App's findings as a PDF report, or one finding with --finding-id.
+    #[doc = " Export an App's findings as a PDF report, or one finding with --finding-id."]
     Export {
-        /// The App ID; `cyber app ls` lists them.
+        #[doc = " The App ID; `cyber app ls` lists them."]
         app_id: Uuid,
-        /// Export only this finding.
+        #[doc = " Export only this finding."]
         #[arg(long)]
         finding_id: Option<Uuid>,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -1265,7 +1252,7 @@ enum CyberFindingSub {
 
 #[derive(Debug, Subcommand)]
 enum ReviewSub {
-    /// Start or resume Loupe setup on a shared Worker.
+    #[doc = " Start or resume Loupe setup on a shared Worker."]
     Setup {
         #[arg(
             long,
@@ -1273,9 +1260,9 @@ enum ReviewSub {
         )]
         worker: Option<String>,
     },
-    /// Check Worker prerequisites and optional repository setup observations.
+    #[doc = " Check Worker prerequisites and optional repository setup observations."]
     Doctor {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
         #[arg(
@@ -1290,34 +1277,34 @@ enum ReviewSub {
         #[arg(long, requires_all = ["worker", "connection", "provider"], help = "Exact repository path configured in Review.")]
         repository: Option<String>,
     },
-    /// Show the current review status and recent attempts.
+    #[doc = " Show the current review status and recent attempts."]
     Status {
-        /// The GitLab/GitHub merge-request URL.
+        #[doc = " The GitLab/GitHub merge-request URL."]
         mr_url: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// List a review's findings, worst-severity first, or read one finding by its ID.
+    #[doc = " List a review's findings, worst-severity first, or read one finding by its ID."]
     Findings {
-        /// The GitLab/GitHub merge-request URL, or a finding ID.
+        #[doc = " The GitLab/GitHub merge-request URL, or a finding ID."]
         #[arg(value_name = "MR_URL|FINDING_ID")]
         mr_url: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Poll a review until it reaches a terminal state.
+    #[doc = " Poll a review until it reaches a terminal state."]
     Watch {
-        /// The GitLab/GitHub merge-request URL.
+        #[doc = " The GitLab/GitHub merge-request URL."]
         mr_url: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
-        /// Stop waiting after this many seconds (the review continues server-side).
+        #[doc = " Stop waiting after this many seconds (the review continues server-side)."]
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
         timeout: u64,
-        /// Exit 6 when the finished review has a finding of this severity or a worse one.
+        #[doc = " Exit 6 when the finished review has a finding of this severity or a worse one."]
         #[arg(long, value_enum, value_name = "SEVERITY")]
         fail_on: Option<commands::review::FailOn>,
     },
@@ -1336,33 +1323,33 @@ struct ApprovalsArgs {
 
 #[derive(Debug, Subcommand)]
 enum ApprovalsSub {
-    /// List the pending approval requests you can answer, oldest first.
+    #[doc = " List the pending approval requests you can answer, oldest first."]
     #[command(visible_alias = "ls")]
     List {
-        /// Only show requests of this kind; repeat to allow several.
+        #[doc = " Only show requests of this kind; repeat to allow several."]
         #[arg(long, value_enum)]
         kind: Vec<ApprovalKindArg>,
-        /// Maximum number of requests on this page.
+        #[doc = " Maximum number of requests on this page."]
         #[arg(long, default_value_t = APPROVALS_DEFAULT_LIMIT, value_parser = clap::value_parser!(u64).range(1..=APPROVALS_MAX_LIMIT))]
         limit: u64,
-        /// Show the next page: the next_cursor value from the previous page, with the same filters.
+        #[doc = " Show the next page: the next_cursor value from the previous page, with the same filters."]
         #[arg(long)]
         cursor: Option<String>,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Follow one approval request until it is approved, declined, expired, or superseded.
+    #[doc = " Follow one approval request until it is approved, declined, expired, or superseded."]
     Watch {
-        /// The request ID shown by `approvals list`.
+        #[doc = " The request ID shown by `approvals list`."]
         request_id: Uuid,
-        /// Print one JSON object per line on stdout: the first state, then the decided state.
+        #[doc = " Print one JSON object per line on stdout: the first state, then the decided state."]
         #[arg(long)]
         json: bool,
-        /// Stop watching after this many seconds (the request stays open).
+        #[doc = " Stop watching after this many seconds (the request stays open)."]
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
         timeout: u64,
-        /// Seconds between checks.
+        #[doc = " Seconds between checks."]
         #[arg(long, default_value_t = commands::approvals::DEFAULT_POLL_SECS, value_parser = clap::value_parser!(u64).range(commands::approvals::MIN_POLL_SECS..=commands::approvals::MAX_POLL_SECS))]
         interval: u64,
     },
@@ -1411,30 +1398,30 @@ struct IncidentArgs {
 
 #[derive(Debug, Subcommand)]
 enum IncidentSub {
-    /// List incidents in the selected workspace, newest first.
+    #[doc = " List incidents in the selected workspace, newest first."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Only show incidents with this status.
+        #[doc = " Only show incidents with this status."]
         #[arg(long, value_enum)]
         status: Option<IncidentStatusArg>,
-        /// Maximum number of incidents to show.
+        #[doc = " Maximum number of incidents to show."]
         #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u64).range(1..=100))]
         limit: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show an incident's status; `--wait` blocks until it is settled.
+    #[doc = " Show an incident's status; `--wait` blocks until it is settled."]
     Status {
-        /// The incident id shown by `incident ls`.
+        #[doc = " The incident id shown by `incident ls`."]
         incident_id: Uuid,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
-        /// Poll until the incident closes: resolved, auto resolved, false alarm, or the NOT_FOUND status.
+        #[doc = " Poll until the incident closes: resolved, auto resolved, false alarm, or the NOT_FOUND status."]
         #[arg(long)]
         wait: bool,
-        /// Stop waiting after this many seconds (the incident is unaffected).
+        #[doc = " Stop waiting after this many seconds (the incident is unaffected)."]
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
         timeout: u64,
     },
@@ -1451,16 +1438,16 @@ struct RecommendationsArgs {
 
 #[derive(Debug, Subcommand)]
 enum RecommendationsSub {
-    /// List recommendations in the selected workspace, in board order.
+    #[doc = " List recommendations in the selected workspace, in board order."]
     #[command(visible_alias = "list")]
     Ls {
-        /// Only show recommendations with this status.
+        #[doc = " Only show recommendations with this status."]
         #[arg(long, value_enum)]
         status: Option<RecommendationStatusArg>,
-        /// Maximum number of recommendations to show.
+        #[doc = " Maximum number of recommendations to show."]
         #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u64).range(1..=100))]
         limit: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -1736,7 +1723,7 @@ enum AutomationSub {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  cloudthinker vault list\n  cloudthinker vault list --scope personal --json\n  printf '%s' \"$STRIPE_API_KEY\" | cloudthinker vault set STRIPE_API_KEY --value-stdin\n  cloudthinker vault set STRIPE_API_KEY --from-env STRIPE_API_KEY --scope shared\n  cloudthinker vault delete STRIPE_API_KEY --yes\n\nSecret values are never printed by list or passed as command-line arguments.\n\nExit codes: 0 success; 1 transport or server failure; 2 invalid input; 3 missing login or permission."
+    after_help = "Examples:\n  cloudthinker vault list\n  cloudthinker vault list --scope personal --json\n  printf '%s' \"$STRIPE_API_KEY\" | cloudthinker vault set STRIPE_API_KEY --value-stdin\n  cloudthinker vault set STRIPE_API_KEY --from-env STRIPE_API_KEY --scope shared\n  cloudthinker vault delete STRIPE_API_KEY --yes\n\nSecret values are never printed by list or passed as command-line arguments.\n\nExit codes: 0 success; 1 transport or server failure; 2 invalid input; 3 login or workspace access denied; 7 permission denied."
 )]
 struct VaultArgs {
     #[command(subcommand)]
@@ -1888,7 +1875,7 @@ struct OpenArgs {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  cloudthinker policy export --output policy.yaml\n  cloudthinker policy import policy.yaml\n  cloudthinker policy import policy.yaml --apply --json\n\nImport previews by default. Only --apply writes changes.\n--prune and --activate are explicit and can also be previewed.\nExport writes YAML only; --output requires a new path.\n\nExit codes: 0 success; 1 output, transport, or apply failure; 2 invalid input or document; 3 missing login or permission."
+    after_help = "Examples:\n  cloudthinker policy export --output policy.yaml\n  cloudthinker policy import policy.yaml\n  cloudthinker policy import policy.yaml --apply --json\n\nImport previews by default. Only --apply writes changes.\n--prune and --activate are explicit and can also be previewed.\nExport writes YAML only; --output requires a new path.\n\nExit codes: 0 success; 1 output, transport, or apply failure; 2 invalid input or document; 3 login or workspace access denied; 7 permission denied."
 )]
 struct PolicyArgs {
     #[command(subcommand)]
@@ -1935,7 +1922,7 @@ enum PolicySub {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  cloudthinker connections list\n  cloudthinker connections status aws --wait\n  cloudthinker connections retry <CONNECTION_ID> --wait --json\n  cloudthinker connections connect-url github --wait\n  cloudthinker connections disconnect <CONNECTION_ID> --yes\n\nA TARGET is a connection id, alias, or prefix from `connections list`.\n\nExit codes: 0 ok; 1 the test or disconnect failed, you declined, or no connection matches; 2 the target matches several connections, the prefix is unknown, or disconnect needs --yes without a terminal; 3 you lack access; 4 timeout; 130 Ctrl-C."
+    after_help = "Examples:\n  cloudthinker connections list\n  cloudthinker connections status aws --wait\n  cloudthinker connections retry <CONNECTION_ID> --wait --json\n  cloudthinker connections connect-url github --wait\n  cloudthinker connections disconnect <CONNECTION_ID> --yes\n\nA TARGET is a connection id, alias, or prefix from `connections list`.\n\nExit codes: 0 ok; 1 the test or disconnect failed, you declined, or no connection matches; 2 the target matches several connections, the prefix is unknown, or disconnect needs --yes without a terminal; 3 login or workspace access denied; 4 timeout; 7 permission denied; 130 Ctrl-C."
 )]
 struct ConnectionsArgs {
     #[command(subcommand)]
@@ -1944,7 +1931,7 @@ struct ConnectionsArgs {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  cloudthinker agents ls\n  cloudthinker agents show <UUID_OR_ALIAS> --json\n\nOnly active custom agents are eligible for explicit chat --agent selection.\nThe default agent is used when --agent is omitted. Chat checks its own access and runtime requirements.\n\nAliases match exactly, ignoring ASCII case. If an alias matches several agents, use a UUID.\nExit codes: 0 read succeeded; 1 no match or read failed; 2 invalid or ambiguous reference; 3 authentication or permission denied."
+    after_help = "Examples:\n  cloudthinker agents ls\n  cloudthinker agents show <UUID_OR_ALIAS> --json\n\nOnly active custom agents are eligible for explicit chat --agent selection.\nThe default agent is used when --agent is omitted. Chat checks its own access and runtime requirements.\n\nAliases match exactly, ignoring ASCII case. If an alias matches several agents, use a UUID.\nExit codes: 0 read succeeded; 1 no match or read failed; 2 invalid or ambiguous reference; 3 authentication or workspace access denied; 7 permission denied."
 )]
 struct AgentsArgs {
     #[command(subcommand)]
@@ -1975,7 +1962,7 @@ enum AgentsSub {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  cloudthinker workspace ls\n  cloudthinker workspace ls --json\n\nThe list is read live from CloudThinker and covers only the organization of your current login. It is a point-in-time snapshot: a workspace created or deleted while the list is read can be missed. Run it again to confirm. To reach a workspace in another organization, run cloudthinker login and choose it in the browser.\n\nThe selected workspace is the one your command runs in: --workspace, else the active saved login. SAVED LOGIN shows whether this machine has a login for a workspace; use --workspace <ID> or cloudthinker auth switch <ID> with one. While CLOUDTHINKER_TOKEN is set, commands use that token and reject --workspace. Listing never changes the active login.\n\nExit codes: 0 read succeeded; 1 read failed; 2 invalid selection or request; 3 authentication or permission denied."
+    after_help = "Examples:\n  cloudthinker workspace ls\n  cloudthinker workspace ls --json\n\nThe list is read live from CloudThinker and covers only the organization of your current login. It is a point-in-time snapshot: a workspace created or deleted while the list is read can be missed. Run it again to confirm. To reach a workspace in another organization, run cloudthinker login and choose it in the browser.\n\nThe selected workspace is the one your command runs in: --workspace, else the active saved login. SAVED LOGIN shows whether this machine has a login for a workspace; use --workspace <ID> or cloudthinker auth switch <ID> with one. While CLOUDTHINKER_TOKEN is set, commands use that token and reject --workspace. Listing never changes the active login.\n\nExit codes: 0 read succeeded; 1 read failed; 2 invalid selection or request; 3 authentication or workspace access denied; 7 permission denied."
 )]
 struct WorkspaceArgs {
     #[command(subcommand)]
@@ -2006,69 +1993,69 @@ enum WorkspaceSub {
 
 #[derive(Debug, Subcommand)]
 enum ConnectionsSub {
-    /// List the connections added to the selected workspace.
+    #[doc = " List the connections added to the selected workspace."]
     #[command(visible_alias = "ls")]
     List {
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show one connection: its type, status, and where it points.
+    #[doc = " Show one connection: its type, status, and where it points."]
     Show {
-        /// A connection id, alias, or prefix from `connections list`.
+        #[doc = " A connection id, alias, or prefix from `connections list`."]
         target: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Show the result of a connection's latest test; `--wait` blocks until the test ends.
+    #[doc = " Show the result of a connection's latest test; `--wait` blocks until the test ends."]
     Status {
-        /// A connection id, alias, or prefix from `connections list`.
+        #[doc = " A connection id, alias, or prefix from `connections list`."]
         target: String,
-        /// Poll until the test succeeds, fails, times out, or is cancelled.
+        #[doc = " Poll until the test succeeds, fails, times out, or is cancelled."]
         #[arg(long)]
         wait: bool,
-        /// Stop waiting after this many seconds (the test keeps running).
+        #[doc = " Stop waiting after this many seconds (the test keeps running)."]
         #[arg(long, default_value_t = CONNECTION_TEST_TIMEOUT_SECS)]
         timeout: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Test a built-in connection again with its saved credentials (workspace admins).
+    #[doc = " Test a built-in connection again with its saved credentials (workspace admins)."]
     Retry {
-        /// A connection id, alias, or prefix from `connections list`.
+        #[doc = " A connection id, alias, or prefix from `connections list`."]
         target: String,
-        /// Poll until the new test ends.
+        #[doc = " Poll until the new test ends."]
         #[arg(long)]
         wait: bool,
-        /// Stop waiting after this many seconds (the test keeps running).
+        #[doc = " Stop waiting after this many seconds (the test keeps running)."]
         #[arg(long, default_value_t = CONNECTION_TEST_TIMEOUT_SECS)]
         timeout: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Remove a connection and its saved credentials from the workspace (workspace admins); asks first unless `--yes`.
+    #[doc = " Remove a connection and its saved credentials from the workspace (workspace admins); asks first unless `--yes`."]
     #[command(visible_aliases = ["rm", "delete"])]
     Disconnect {
-        /// A connection id, alias, or prefix from `connections list`.
+        #[doc = " A connection id, alias, or prefix from `connections list`."]
         target: String,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
-    /// Print the web page that adds a connection, and open it on a desktop; credentials stay in the browser.
+    #[doc = " Print the web page that adds a connection, and open it on a desktop; credentials stay in the browser."]
     ConnectUrl {
-        /// The connection type to add, such as `aws` or `github`.
+        #[doc = " The connection type to add, such as `aws` or `github`."]
         prefix: String,
-        /// Poll until a new connection of this type is added and its first test ends.
+        #[doc = " Poll until a new connection of this type is added and its first test ends."]
         #[arg(long)]
         wait: bool,
-        /// Stop waiting after this many seconds.
+        #[doc = " Stop waiting after this many seconds."]
         #[arg(long, default_value_t = CONNECT_WAIT_TIMEOUT_SECS)]
         timeout: u64,
-        /// Print JSON on stdout instead of text.
+        #[doc = " Print JSON on stdout instead of text."]
         #[arg(long)]
         json: bool,
     },
@@ -2079,15 +2066,15 @@ struct UpdateArgs {
     #[command(subcommand)]
     command: Option<UpdateSub>,
 
-    /// Install the latest release even when already up to date.
+    #[doc = " Install the latest release even when already up to date."]
     #[arg(long)]
     force: bool,
 
-    /// Install this release instead of the latest one, for example `0.12.2`; an older release rolls back.
+    #[doc = " Install this release instead of the latest one, for example `0.12.2`; an older release rolls back."]
     #[arg(long, value_name = "VERSION", value_parser = commands::update::parse_version)]
     version: Option<String>,
 
-    /// Print JSON on stdout instead of text.
+    #[doc = " Print JSON on stdout instead of text."]
     #[arg(long)]
     json: bool,
 }
@@ -2162,6 +2149,8 @@ fn command_path_and_flags(matches: &clap::ArgMatches) -> (Option<String>, Vec<St
 }
 
 fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    let _ = anstyle_query::windows::enable_ansi_colors();
     let cli_config = LazyCliConfig::new();
     let mut command = Cli::command();
     if std::env::args()
@@ -2277,10 +2266,6 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-/// A CI template that expands an unset variable leaves `CLOUDTHINKER_URL=` or
-/// `CLOUDTHINKER_WORKSPACE=` empty; that means "not set", not an address or a
-/// workspace named ``. A blank flag typed on the command line is an error that
-/// says so, not a lookup for an empty name.
 fn drop_blank_env_selectors(matches: &clap::ArgMatches, cli: &mut Cli) {
     for (id, value) in [("url", &mut cli.url), ("workspace", &mut cli.workspace)] {
         if !value.as_deref().is_some_and(|v| v.trim().is_empty()) {

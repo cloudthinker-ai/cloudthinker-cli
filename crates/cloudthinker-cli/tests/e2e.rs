@@ -1,9 +1,3 @@
-//! End-to-end binary tests driving `cloudthinker` against a canned HTTP server.
-//!
-//! `CLOUDTHINKER_TOKEN` supplies an access-only credential so no keyring or
-//! login is involved, and the mock server returns terminal runs immediately so
-//! the watch loop finishes in one poll.
-
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -13,21 +7,28 @@
 
 mod support;
 
-// This integration target links the whole crate's dependency set but only needs
-// a few; silence `unused_crate_dependencies` for the bin-only deps.
+#[cfg(windows)]
+use anstyle_query as _;
 use axoupdater as _;
+#[cfg(unix)]
 use axum as _;
 use base64 as _;
+#[cfg(unix)]
 use cap_std as _;
 use chrono as _;
 use clap as _;
 use clap_complete as _;
 use cloudthinker_client as _;
 use console as _;
+use dunce as _;
+#[cfg(unix)]
 use flate2 as _;
 use fs2 as _;
+#[cfg(unix)]
 use globset as _;
+#[cfg(unix)]
 use hcl as _;
+#[cfg(unix)]
 use httparse as _;
 use indicatif as _;
 #[cfg(target_os = "linux")]
@@ -39,6 +40,7 @@ use owo_colors as _;
 use rand as _;
 use regex as _;
 use reqwest as _;
+#[cfg(unix)]
 use rustix as _;
 #[cfg(target_os = "linux")]
 use seccompiler as _;
@@ -46,9 +48,11 @@ use serde as _;
 use sha2 as _;
 use strsim as _;
 use supports_color as _;
+#[cfg(unix)]
 use tar as _;
 use tempfile as _;
 use tokio as _;
+#[cfg(unix)]
 use tokio_util as _;
 use unicode_width as _;
 use url as _;
@@ -527,13 +531,10 @@ fn ca_lr_12_multi_chunk_timeout_exits_with_timeout_code() {
     let _ = std::fs::remove_dir_all(stub.parent().unwrap());
 }
 
-/// A canned HTTP/1.1 server: 202 on submit, a fixed body on status GET.
 fn public_token_reply(request: &str) -> Option<String> {
     token_reply(request, false)
 }
 
-/// The token check as production answers before the workspace-role change:
-/// `scopes` and no `role`. `legacy` picks that shape.
 fn token_reply(request: &str, legacy: bool) -> Option<String> {
     request.starts_with("GET /api/public/v1/token ").then(|| {
         let access = if legacy {
@@ -562,9 +563,6 @@ impl MockApi {
         Self::start_with_status("200 OK", get_status_body)
     }
 
-    /// Like `start`, but the non-POST (GET) response uses `get_status_line`
-    /// instead of the hardcoded "200 OK" — lets a test drive a 404, e.g.
-    /// CA-RV-SP4's unknown-coordinates review lookup.
     fn start_with_status(get_status_line: &str, get_status_body: String) -> Self {
         let get_status_line = get_status_line.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -874,7 +872,7 @@ fn ca_cli_trace_03_invalid_arguments_fail_without_http() {
 fn ca_cli_trace_04_05_06_13_14_api_errors_keep_existing_exit_contract() {
     for (status, code, exit) in [
         ("404 Not Found", "CONVERSATION_TRACE_NOT_FOUND", 1),
-        ("403 Forbidden", "FORBIDDEN", 3),
+        ("403 Forbidden", "FORBIDDEN", 7),
         ("401 Unauthorized", "UNAUTHORIZED", 3),
         (
             "422 Unprocessable Entity",
@@ -928,7 +926,9 @@ fn review_setup_makes_a_relative_conversation_link_actionable() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
         (output.status.success() && stdout.contains("http") && stdout.contains(CONV_ID))
-            || (!output.status.success() && stderr.to_lowercase().contains("frontend")),
+            || (!output.status.success()
+                && stderr.contains("FRONTEND_HOST")
+                && stderr.contains("install administrator")),
         "setup must provide an absolute link or explain how to configure one: {stdout} {stderr}"
     );
     let requests = api.requests();
@@ -1051,8 +1051,6 @@ fn cyber_probe_ingest_reports_missing_reason_before_authentication() {
 
 const WHOAMI_BODY: &str = r#"{"user_id":"22222222-2222-4222-8222-222222222222","user_email":"duc@example.com","workspace_id":"11111111-1111-4111-8111-111111111111","workspace_name":"Production","organization_id":null}"#;
 
-/// A token check from a server that predates workspace roles answers with
-/// scopes and no role; `login --token` still signs in and shows the scopes.
 #[test]
 fn login_token_accepts_a_server_that_sends_scopes_without_a_role() {
     let api = RecordingApi::start_with_token_shape(vec![], true);
@@ -1135,9 +1133,6 @@ fn whoami_with_revoked_credential_is_auth_error_without_stdout() {
         .stderr(predicates::str::contains("not authenticated"));
 }
 
-// `auth token` is consumed as `apiKey: "!cloudthinker auth token"`, so stdout
-// carries the token and one newline and nothing else, and stderr stays empty.
-// A closed port proves a live credential needs no request to print.
 #[test]
 fn auth_token_prints_only_the_token_on_stdout() {
     let mut cmd = Command::cargo_bin("cloudthinker").unwrap();
@@ -1152,10 +1147,10 @@ fn auth_token_prints_only_the_token_on_stdout() {
 }
 
 #[test]
-fn a_403_shows_the_server_reason_and_does_not_ask_for_a_login() {
+fn a_workspace_access_403_names_the_workspace_and_does_not_ask_for_a_login() {
     let api = MockApi::start_with_status(
         "403 Forbidden",
-        r#"{"detail":"Unauthorized workspace access"}"#.into(),
+        r#"{"error":{"code":"forbidden","message":"Unauthorized workspace access"}}"#.into(),
     );
 
     let output = cli(&api.base_url).arg("whoami").output().unwrap();
@@ -1168,10 +1163,34 @@ fn a_403_shows_the_server_reason_and_does_not_ask_for_a_login() {
         "{stderr}"
     );
     assert!(stderr.contains("pick another with --workspace"), "{stderr}");
+    assert!(stderr.contains("[code: forbidden]"), "{stderr}");
     assert!(
-        stderr.contains("Server said: Unauthorized workspace access"),
+        !stderr.contains("Unauthorized workspace access"),
         "{stderr}"
     );
+    assert!(!stderr.contains("not authenticated"));
+}
+
+#[test]
+fn a_permission_403_prints_the_server_reason_not_the_workspace_line() {
+    let api = MockApi::start_with_status(
+        "403 Forbidden",
+        r#"{"error":{"code":"insufficient_permissions","message":"You don't have permission to do that. Ask a workspace admin."}}"#.into(),
+    );
+
+    let output = cli(&api.base_url).arg("whoami").output().unwrap();
+
+    assert_eq!(output.status.code(), Some(7));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "You don't have permission to do that. Ask a workspace admin. [code: insufficient_permissions]"
+        ),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("access to this workspace"), "{stderr}");
+    assert!(!stderr.contains("--workspace"), "{stderr}");
     assert!(!stderr.contains("not authenticated"));
 }
 
@@ -1857,6 +1876,12 @@ fn stored_login_cli(base_url: &str, home: &std::path::Path) -> Command {
         .env_remove("CLOUDTHINKER_TOKEN")
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home)
+        .envs(
+            cfg!(windows)
+                .then(|| credentials_path(home).parent().map(|dir| dir.to_path_buf()))
+                .flatten()
+                .map(|dir| ("CLOUDTHINKER_CONFIG_DIR", dir)),
+        )
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
         .timeout(Duration::from_secs(60));
     command
@@ -2154,8 +2179,6 @@ fn review_body(review_status: &str, verdict: &str, findings_count: i64) -> Strin
     )
 }
 
-// CA-RV-1 / status happy path: `status <URL>` prints the verdict + status +
-// findings count and exits 0.
 #[test]
 fn ca_rv_1_status_prints_summary_and_exits_0() {
     let api = MockApi::start(review_body("review_complete", "changes_requested", 1));
@@ -2223,8 +2246,6 @@ fn review_status_reads_recent_attempts() {
     );
 }
 
-// CA-RV-2: `findings <URL>` lists findings and exits 0 on a successful read
-// regardless of the review's own verdict (CA-RV-SP5).
 #[test]
 fn ca_rv_2_findings_lists_findings_and_exits_0() {
     let api = MockApi::start(review_body("in_review", "in_review", 1));
@@ -2235,7 +2256,6 @@ fn ca_rv_2_findings_lists_findings_and_exits_0() {
         .stdout(predicates::str::contains("possible SQL injection"));
 }
 
-// CA-RV-3 (success half): `watch <URL>` polls to a terminal review and exits 0.
 #[test]
 fn ca_rv_3_watch_terminal_review_complete_exits_0() {
     let api = MockApi::start(review_body("review_complete", "approved", 0));
@@ -2246,7 +2266,6 @@ fn ca_rv_3_watch_terminal_review_complete_exits_0() {
         .stdout(predicates::str::contains("approved"));
 }
 
-// CA-RV-3 (failed half): a FAILED review_status exits 1, not 0.
 #[test]
 fn ca_rv_3_watch_failed_review_status_exits_1() {
     let api = MockApi::start(review_body("failed", "failed", 0));
@@ -2256,9 +2275,6 @@ fn ca_rv_3_watch_failed_review_status_exits_1() {
         .code(1);
 }
 
-// CA-RV-SP1: an unparseable URL exits 2 with no request attempted — proven by
-// pointing at a closed port; a real request there would surface as a
-// transport failure (exit 1), not usage (exit 2).
 #[test]
 fn ca_rv_sp1_unparseable_url_is_usage_before_any_request() {
     let mut cmd = Command::cargo_bin("cloudthinker").unwrap();
@@ -2269,8 +2285,6 @@ fn ca_rv_sp1_unparseable_url_is_usage_before_any_request() {
         .code(2);
 }
 
-// CA-RV-SP4: legacy detail-only unknown coordinates keep their 404 status,
-// print the review-specific message, and exit 1.
 #[test]
 fn ca_rv_sp4_unknown_coordinates_prints_message_and_exits_1() {
     let api = MockApi::start_with_status(
@@ -2284,8 +2298,6 @@ fn ca_rv_sp4_unknown_coordinates_prints_message_and_exits_1() {
         .stderr(predicates::str::contains("no code review found"));
 }
 
-// CA-RV-SP6: `watch`'s client-side timeout prints a resume hint and exits 4;
-// a zero timeout elapses before the first poll, so no live review is needed.
 #[test]
 fn ca_rv_sp6_watch_timeout_prints_resume_hint_and_exits_4() {
     let api = MockApi::start(review_body("in_review", "in_review", 0));
@@ -2296,9 +2308,6 @@ fn ca_rv_sp6_watch_timeout_prints_resume_hint_and_exits_4() {
         .stderr(predicates::str::contains("review status"));
 }
 
-// CA-CLI-10: on success, stdout carries ONLY the answer text (pipeable); the
-// "submitted" progress line goes to stderr and names the cloud workspace, so a
-// user in a repo directory is never told the run saw their local files.
 #[test]
 fn ca_cli_10_stdout_is_answer_only() {
     let api = MockApi::start(status_body("succeeded", "the final answer", ""));
@@ -2315,7 +2324,6 @@ fn ca_cli_10_stdout_is_answer_only() {
         )));
 }
 
-// CA-CLI-10 (--json envelope): the JSON envelope carries the API field names.
 #[test]
 fn json_envelope_has_api_field_names() {
     let api = MockApi::start(status_body("succeeded", "hi there", ""));
@@ -2337,7 +2345,6 @@ fn json_envelope_has_api_field_names() {
     );
 }
 
-// CA-CLI-11: a FAILED run exits 1 with the reason on stderr.
 #[test]
 fn ca_cli_11_failed_run_exits_1() {
     let api = MockApi::start(status_body("failed", "", "provider_error"));
@@ -2359,12 +2366,62 @@ fn a_run_out_of_credits_says_so_and_names_billing() {
         .assert()
         .code(1)
         .stderr(predicates::str::contains(
-            "error: Your organization is out of credits. Add credits or turn on Pay-As-You-Go in Billing, then try again.",
+            "error: This workspace is out of credits. An organization owner can add credits in Billing, then try again.",
         ))
         .stderr(predicates::str::contains("quota_exceeded").not());
 }
 
-// CA-CLI-12: REQUIRED_APPROVAL exits 5 with the approval URL on stderr.
+#[test]
+fn a_failed_run_prints_the_servers_tailored_quota_message() {
+    let server_msg = "This month's Pay-As-You-Go budget is used. Ask an organization owner or admin to raise it in Billing, then try again.";
+    let body = serde_json::json!({
+        "id": RUN_ID,
+        "conversation_id": CONV_ID,
+        "status": "failed",
+        "answer": null,
+        "message": server_msg,
+        "failure_kind": "quota_exceeded",
+        "url": format!("https://app.example.com/c/{CONV_ID}"),
+        "created_at": "2026-07-20T00:00:00Z",
+        "started_at": null,
+        "ended_at": null,
+    })
+    .to_string();
+    let api = MockApi::start(body);
+    cli(&api.base_url)
+        .args(["chat", "-p", "hello"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(format!("error: {server_msg}")))
+        .stderr(predicates::str::contains("Add credits or turn on Pay-As-You-Go").not());
+}
+
+#[test]
+fn a_context_length_failure_keeps_mapped_reason_over_generic_server_message() {
+    let body = serde_json::json!({
+        "id": RUN_ID,
+        "conversation_id": CONV_ID,
+        "status": "failed",
+        "answer": null,
+        "message": "Error in background stream task",
+        "failure_kind": "context_length",
+        "url": format!("https://app.example.com/c/{CONV_ID}"),
+        "created_at": "2026-07-20T00:00:00Z",
+        "started_at": null,
+        "ended_at": null,
+    })
+    .to_string();
+    let api = MockApi::start(body);
+    cli(&api.base_url)
+        .args(["chat", "-p", "hello"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "error: The conversation is too long for the AI model. Start a new chat instead of continuing this one.",
+        ))
+        .stderr(predicates::str::contains("Error in background stream task").not());
+}
+
 #[test]
 fn ca_cli_12_required_approval_exits_5() {
     let api = RecordingApi::start(vec![
@@ -2478,6 +2535,29 @@ fn chat_terminal_records_each_decision_once_and_keeps_waiting() {
 
 #[cfg(unix)]
 #[test]
+fn chat_terminal_prints_the_server_line_when_approval_is_refused() {
+    let api = RecordingApi::start(vec![
+        ("202 Accepted", submitted_body()),
+        ("200 OK", status_body("required_approval", "", "")),
+        ("200 OK", chat_approval_body("first", true)),
+        (
+            "403 Forbidden",
+            serde_json::json!({
+                "detail": "Only members of the Platform approvers group can decide this request."
+            })
+            .to_string(),
+        ),
+    ]);
+    let (status, output) = chat_prompt_on_a_tty(&api, b"y\n");
+    assert_eq!(status, 5, "{output}");
+    assert!(
+        output.contains("Only members of the Platform approvers group can decide this request.")
+    );
+    assert!(output.contains("Ask someone with approval access to open the run."));
+}
+
+#[cfg(unix)]
+#[test]
 fn chat_terminal_leaves_browser_only_requests_for_the_browser() {
     let api = RecordingApi::start(vec![
         ("202 Accepted", submitted_body()),
@@ -2491,7 +2571,6 @@ fn chat_terminal_leaves_browser_only_requests_for_the_browser() {
     assert_eq!(api.requests().len(), 3);
 }
 
-// CA-CLI-16: `chat status` of a terminal run renders it and exits 0.
 #[test]
 fn ca_cli_16_status_of_terminal_run_exits_0() {
     let api = MockApi::start(status_body("succeeded", "cached answer", ""));
@@ -2557,7 +2636,6 @@ fn chat_uses_the_selected_saved_workspace_login_to_start_and_read_runs() {
     assert!(uuid::Uuid::parse_str(payload["idempotency_key"].as_str().unwrap()).is_ok());
 }
 
-// Usage: `chat` with neither a prompt nor `status` exits 2.
 #[test]
 fn chat_without_prompt_is_usage_error() {
     let mut cmd = Command::cargo_bin("cloudthinker").unwrap();
@@ -2652,8 +2730,31 @@ fn continue_unknown_id_reports_conversation_or_run_not_found() {
         .assert()
         .code(1)
         .stdout("")
-        .stderr(predicates::str::contains("conversation or run not found"));
+        .stderr(predicates::str::contains("conversation or run not found"))
+        .stderr(predicates::str::contains("cloudthinker whoami"))
+        .stderr(predicates::str::contains(
+            "cloudthinker workspace use <workspace>",
+        ));
     assert_eq!(api.requests().len(), 2);
+}
+
+#[test]
+fn chat_status_of_an_unknown_run_names_the_workspace_switch() {
+    let api = RecordingApi::start(vec![(
+        "404 Not Found",
+        serde_json::json!({"detail": "Run not found"}).to_string(),
+    )]);
+    cli(&api.base_url)
+        .args(["chat", "status", RUN_ID])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(predicates::str::contains(format!(
+            "run not found: {RUN_ID}"
+        )))
+        .stderr(predicates::str::contains(
+            "cloudthinker workspace use <workspace>",
+        ));
 }
 
 #[test]
@@ -2753,45 +2854,40 @@ fn chat_ls_json_and_empty_list_exit_zero() {
         ));
 }
 
-// ---------------------------------------------------------------------------
-// `update` self-update (CA-UP-*) — driven through axoupdater's test hooks:
-//   - AXOUPDATER_CONFIG_PATH  → where the install receipt is looked up
-//   - CLOUDTHINKER_CLI_INSTALLER_GHE_BASE_URL → the GitHub API base (mock)
-// The receipt's install_prefix must match the spawned binary's real location
-// (axoupdater verifies the exe came from the receipt before updating).
-// ---------------------------------------------------------------------------
-
-/// The axoupdater app name; must equal the receipt filename stem and the
-/// release-asset prefix the installer looks for.
 const UPDATE_APP: &str = "cloudthinker-cli";
+const INSTALLER: &str = if cfg!(windows) {
+    "cloudthinker-cli-installer.ps1"
+} else {
+    "cloudthinker-cli-installer.sh"
+};
+const REINSTALL: &str = if cfg!(windows) {
+    "powershell -ExecutionPolicy Bypass -c \"irm https://cloudthinker.io/install.ps1 | iex\""
+} else {
+    "curl -fsSL https://cloudthinker.io/install.sh | sh"
+};
 
 fn installer_path(tag: &str) -> String {
-    format!("{PUBLIC_RELEASE_PATH}/download/{tag}/{UPDATE_APP}-installer.sh")
+    format!("{PUBLIC_RELEASE_PATH}/download/{tag}/{INSTALLER}")
 }
 
 fn installer_signature(tag: &str, script: &str) -> String {
     support::release_signature::sign(
         script.as_bytes(),
-        &format!("cloudthinker-release {tag} {UPDATE_APP}-installer.sh"),
+        &format!("cloudthinker-release {tag} {INSTALLER}"),
     )
 }
 
-/// Release JSON for one GitHub API release object, with the installer asset
-/// pointing back at the mock server.
 fn release_object(mock_base: &str, tag: &str, prerelease: bool) -> String {
     let installer = installer_path(tag);
     format!(
-        r#"{{"tag_name":"{tag}","name":"{tag}","url":"{mock_base}/releases/{tag}","assets":[{{"name":"{UPDATE_APP}-installer.sh","url":"{mock_base}{installer}","browser_download_url":"{mock_base}{installer}"}},{{"name":"{UPDATE_APP}-installer.sh.minisig","url":"{mock_base}{installer}.minisig","browser_download_url":"{mock_base}{installer}.minisig"}}],"prerelease":{prerelease}}}"#
+        r#"{{"tag_name":"{tag}","name":"{tag}","url":"{mock_base}/releases/{tag}","assets":[{{"name":"{INSTALLER}","url":"{mock_base}{installer}","browser_download_url":"{mock_base}{installer}"}},{{"name":"{INSTALLER}.minisig","url":"{mock_base}{installer}.minisig","browser_download_url":"{mock_base}{installer}.minisig"}}],"prerelease":{prerelease}}}"#
     )
 }
 
-/// Release JSON for the GitHub API `releases/latest` endpoint: the newest
-/// stable release.
 fn release_body(mock_base: &str, tag: &str) -> String {
     release_object(mock_base, tag, false)
 }
 
-/// Release-list JSON for the GitHub API `/releases` endpoint.
 fn releases_list_body(mock_base: &str, releases: &[(&str, bool)]) -> String {
     let items: Vec<String> = releases
         .iter()
@@ -2800,9 +2896,6 @@ fn releases_list_body(mock_base: &str, releases: &[(&str, bool)]) -> String {
     format!("[{}]", items.join(","))
 }
 
-/// Writes a cargo-dist install receipt for the spawned binary's real location
-/// and returns its directory (to pass as AXOUPDATER_CONFIG_PATH). `tag` makes
-/// the directory unique per test so parallel runs never clobber each other.
 fn write_receipt(tag: &str, version: &str, install_prefix: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "ct-update-receipt-{}-{tag}-{}",
@@ -2810,6 +2903,7 @@ fn write_receipt(tag: &str, version: &str, install_prefix: &str) -> std::path::P
         version.replace('.', "_")
     ));
     std::fs::create_dir_all(&dir).unwrap();
+    let install_prefix = install_prefix.replace('\\', "\\\\");
     let receipt = format!(
         r#"{{"binaries":["cloudthinker"],"install_prefix":"{install_prefix}","provider":{{"source":"cargo-dist","version":"0.32.0"}},"source":{{"release_type":"github","owner":"cloudthinker-ai","name":"{UPDATE_APP}","app_name":"{UPDATE_APP}"}},"version":"{version}"}}"#
     );
@@ -2817,8 +2911,6 @@ fn write_receipt(tag: &str, version: &str, install_prefix: &str) -> std::path::P
     dir
 }
 
-/// The real install prefix the exe-matches-receipt check expects: the parent
-/// of the built binary, canonicalized (axoupdater canonicalizes both sides).
 fn real_install_prefix() -> String {
     let bin = assert_cmd::cargo::cargo_bin("cloudthinker");
     bin.parent()
@@ -2830,9 +2922,6 @@ fn real_install_prefix() -> String {
         .to_string()
 }
 
-/// Canned server for `update` tests: serves the releases API under /api/v3
-/// (axoupdater's GHE base-url override appends that prefix) and the installer
-/// script the updater downloads and executes.
 struct MockReleases {
     base_url: String,
     stop: Arc<AtomicBool>,
@@ -2900,9 +2989,6 @@ impl SignedAdvisory {
 }
 
 impl MockReleases {
-    /// One stable release, no prerelease: the release list and
-    /// `releases/latest` both resolve to it, so either update strategy sees
-    /// the same single release.
     fn start(tag: &str, installer_script: String) -> Self {
         let assets = [ReleaseInstaller::signed(tag, false, installer_script)];
         Self::start_with_assets(assets, None)
@@ -2984,8 +3070,6 @@ impl MockReleases {
         }
     }
 
-    /// `installer_script` is served as the release's installer; give it a
-    /// side effect (e.g. touch a marker) to prove it actually executed.
     fn serve(
         mut self,
         route: impl Fn(&str) -> (String, String, &'static str) + Send + 'static,
@@ -3027,7 +3111,6 @@ impl Drop for MockReleases {
     }
 }
 
-/// Spawn the real binary with the axoupdater test hooks pointed at the mock.
 fn update_cli(receipt_dir: &std::path::Path, releases: &MockReleases, marker: &str) -> Command {
     update_cli_at(receipt_dir, &releases.base_url, marker)
 }
@@ -3044,8 +3127,6 @@ fn update_cli_at(receipt_dir: &std::path::Path, release_base: &str, marker: &str
     cmd
 }
 
-/// Fake installer: writes a marker file whose path arrives via env, so tests
-/// can prove the updater downloaded AND executed the installer.
 const INSTALLER_NOISE: &str = "installing to /home/dev/.local/bin";
 
 fn marker_installer_script() -> String {
@@ -3100,10 +3181,10 @@ async fn ca_up_19_the_installer_link_works_when_the_release_api_is_limited() {
 
     let server = MockServer::start().await;
     limit_release_api(&server, 403, 0).await;
-    let installer = format!("{PUBLIC_RELEASE_PATH}/download/v0.13.10/{UPDATE_APP}-installer.sh");
+    let installer = format!("{PUBLIC_RELEASE_PATH}/download/v0.13.10/{INSTALLER}");
     Mock::given(method("HEAD"))
         .and(path(format!(
-            "{PUBLIC_RELEASE_PATH}/latest/download/{UPDATE_APP}-installer.sh"
+            "{PUBLIC_RELEASE_PATH}/latest/download/{INSTALLER}"
         )))
         .respond_with(ResponseTemplate::new(302).insert_header("Location", installer.as_str()))
         .expect(1)
@@ -3144,9 +3225,9 @@ async fn ca_up_20_rate_limits_show_one_recovery_command() {
             .collect();
         assert_eq!(
             lines,
-            [
-                "error: GitHub is limiting update checks from your network. Run: curl -fsSL https://cloudthinker.io/install.sh | sh"
-            ]
+            [format!(
+                "error: GitHub is limiting update checks from your network. Run: {REINSTALL}"
+            )]
         );
     }
 }
@@ -3171,7 +3252,7 @@ async fn ca_up_21_startup_and_update_find_the_same_prerelease_without_the_api() 
         .expect(2)
         .mount(&server)
         .await;
-    let installer = format!("{PUBLIC_RELEASE_PATH}/download/v{version}/{UPDATE_APP}-installer.sh");
+    let installer = format!("{PUBLIC_RELEASE_PATH}/download/v{version}/{INSTALLER}");
     Mock::given(method("HEAD"))
         .and(path(installer.as_str()))
         .respond_with(ResponseTemplate::new(200))
@@ -3213,7 +3294,7 @@ fn ca_up_22_invalid_signatures_refuse_without_running_the_installer() {
     let valid_signature = installer_signature(&tag, &script);
     let other_key = support::release_signature::sign_with_other_key(
         script.as_bytes(),
-        &format!("cloudthinker-release {tag} {UPDATE_APP}-installer.sh"),
+        &format!("cloudthinker-release {tag} {INSTALLER}"),
     );
     let other_version = installer_signature(&format!("{tag}-dev.1"), &script);
     let cases = [
@@ -3593,8 +3674,6 @@ fn verify_release_fixture(version: &str, asset: &std::path::Path) -> assert_cmd:
         .assert()
 }
 
-// CA-UP-1: an update is available → the installer runs and the outcome line
-// lands on stdout, exit 0.
 #[test]
 fn ca_up_1_update_available_installs_and_exits_0() {
     let marker = marker_path("up1");
@@ -3615,8 +3694,6 @@ fn ca_up_1_update_available_installs_and_exits_0() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-15: the installer runs silently, but a failed install still shows
-// what the installer said.
 #[test]
 fn ca_up_15_a_failed_install_shows_the_installer_output() {
     let marker = marker_path("up15");
@@ -3635,7 +3712,6 @@ fn ca_up_15_a_failed_install_shows_the_installer_output() {
         .stderr(predicates::str::contains("disk is full"));
 }
 
-// CA-UP-2: already on the latest release → no installer run, exit 0.
 #[test]
 fn ca_up_2_already_up_to_date_exits_0() {
     let marker = marker_path("up2");
@@ -3655,8 +3731,6 @@ fn ca_up_2_already_up_to_date_exits_0() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-3: no install receipt → refuse with the manual reinstall command,
-// exit 1, nothing on stdout.
 #[test]
 fn ca_up_3_missing_receipt_refuses_without_stdout() {
     let marker = marker_path("up3");
@@ -3674,14 +3748,11 @@ fn ca_up_3_missing_receipt_refuses_without_stdout() {
         .stderr(predicates::str::contains(
             "cannot self-update this installation",
         ))
-        .stderr(predicates::str::contains(
-            "curl -fsSL https://cloudthinker.io/install.sh | sh",
-        ));
+        .stderr(predicates::str::contains(REINSTALL));
     assert!(!std::path::Path::new(&marker).exists());
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-4: `--json` on an update prints exactly one envelope, exit 0.
 #[test]
 fn ca_up_4_json_update_available_emits_envelope() {
     let marker = marker_path("up4");
@@ -3706,7 +3777,6 @@ fn ca_up_4_json_update_available_emits_envelope() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-5: `--json` when already current reports updated:false, exit 0.
 #[test]
 fn ca_up_5_json_up_to_date_emits_envelope() {
     let marker = marker_path("up5");
@@ -3728,7 +3798,6 @@ fn ca_up_5_json_up_to_date_emits_envelope() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-6: `--force` reinstalls the same version, exit 0.
 #[test]
 fn ca_up_6_force_reinstalls_when_up_to_date() {
     let marker = marker_path("up6");
@@ -3748,8 +3817,6 @@ fn ca_up_6_force_reinstalls_when_up_to_date() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-7: a binary that does not match the receipt (different install
-// prefix) is refused instead of misreported as up to date.
 #[test]
 fn ca_up_7_exe_mismatch_refuses() {
     let marker = marker_path("up7");
@@ -3769,9 +3836,6 @@ fn ca_up_7_exe_mismatch_refuses() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-8: axoupdater env overrides present at runtime are surfaced on
-// stderr — a shared/CI environment gets a warning instead of a silent
-// redirect of where the receipt is read and where the installer is fetched.
 #[test]
 fn ca_up_8_env_overrides_warn_on_stderr() {
     let marker = marker_path("up8");
@@ -3917,7 +3981,6 @@ fn workspace_from_the_environment_still_conflicts_with_the_token_variable() {
         ));
 }
 
-// A CI template that expands an unset variable leaves it empty; that is "not set".
 #[test]
 fn a_blank_workspace_variable_counts_as_unset() {
     let api = MockApi::start(WHOAMI_BODY.into());
@@ -3942,21 +4005,10 @@ fn a_blank_workspace_flag_is_refused_by_name() {
         ));
 }
 
-// ---------------------------------------------------------------------------
-// Start-up release offer (CA-UP-9/10) — `agent` runs `update::offer_on_start`
-// before anything else, and that check only speaks on a TTY, so these drive
-// the real binary through a pty. `CLOUDTHINKER_AGENT_BIN` keeps the run inside
-// the stub once the check is done.
-// ---------------------------------------------------------------------------
-
-/// This binary's version, the one the offer compares a release against.
 const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Upper bound on what a pty run may return, so a child that never stops
-/// writing fails the test instead of growing the harness without limit.
 const MAX_PTY_OUTPUT: u64 = 64 * 1024;
 
-/// A release tag strictly newer than `RUNNING_VERSION`, whatever it is today.
 fn newer_tag() -> String {
     let major: u64 = RUNNING_VERSION
         .split('.')
@@ -3968,9 +4020,6 @@ fn newer_tag() -> String {
     format!("v{major}.0.0")
 }
 
-/// Run `cloudthinker agent` on a pty against both mocks and return everything
-/// it wrote to the terminal. `n` is queued on stdin so an offer is declined
-/// rather than installed; when no offer appears the byte is simply never read.
 #[cfg(unix)]
 fn agent_on_a_tty(
     api: &MockApi,
@@ -4036,8 +4085,6 @@ fn read_cache(home: &std::path::Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(cache_file(home)).unwrap()).unwrap()
 }
 
-/// Run `binary` with `args` on a pty against both mocks, queue `answer` on
-/// stdin for the offer prompt, and return everything it wrote to the terminal.
 #[cfg(unix)]
 fn binary_on_a_tty(
     binary: &std::path::Path,
@@ -4112,9 +4159,6 @@ fn binary_on_a_tty(
     String::from_utf8_lossy(&output).replace("\r\n", "\n")
 }
 
-// CA-UP-9: a genuinely newer release is offered on the terminal, naming both
-// versions and the dev channel the local origin resolves to, and declining it
-// still starts the session.
 #[cfg(unix)]
 #[test]
 fn ca_up_9_a_newer_release_is_offered_and_declining_still_starts_the_agent() {
@@ -4177,8 +4221,6 @@ fn agent_help_prints_without_a_release_offer_or_the_agent() {
     );
 }
 
-/// A private copy of the built binary that a fake installer may replace, plus
-/// the receipt that claims it. The real install location must stay untouched.
 #[cfg(unix)]
 fn installed_copy(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("ct-installed-copy-{}-{tag}", std::process::id()));
@@ -4195,9 +4237,6 @@ fn installed_copy(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     (binary, receipt_dir)
 }
 
-/// Fake installer that does what the real one does to the binary: writes the
-/// new release beside it and renames it over the old path. The "release" is a
-/// script that reports the argv and the update-check opt-out it received.
 #[cfg(unix)]
 fn replacing_installer_script(binary: &std::path::Path) -> String {
     let path = binary.to_str().unwrap();
@@ -4214,10 +4253,6 @@ fn replacing_installer_script(binary: &std::path::Path) -> String {
     )
 }
 
-// CA-UP-11: accepting the offer hands this start to the binary the installer
-// just wrote, with the original arguments, and that binary skips a second
-// check. The old process must not carry on: it would run the old agent bundle,
-// and on macOS its first Keychain read fails once its on-disk code changed.
 #[cfg(unix)]
 #[test]
 fn ca_up_11_an_accepted_offer_continues_in_the_installed_binary() {
@@ -4264,10 +4299,6 @@ fn ca_up_11_an_accepted_offer_continues_in_the_installed_binary() {
     let _ = std::fs::remove_dir_all(binary.parent().unwrap());
 }
 
-// CA-UP-10: the release the user is already running is not offered back to
-// them. `query_new_version` reports the latest release and compares nothing,
-// so without our own comparison this prompts "0.5.0 is available (you have
-// 0.5.0)" on every single start.
 #[cfg(unix)]
 #[test]
 fn ca_up_10_the_running_release_is_never_offered_back() {
@@ -4386,8 +4417,6 @@ fn ca_up_18_a_skipped_version_stays_quiet_until_a_newer_one_ships() {
     );
 }
 
-// CA-UP-12: from the production origin the updater skips a newer prerelease
-// and installs the newest stable instead.
 #[test]
 fn ca_up_12_prod_origin_skips_a_newer_prerelease() {
     let marker = marker_path("up12");
@@ -4409,8 +4438,6 @@ fn ca_up_12_prod_origin_skips_a_newer_prerelease() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-13: from a dev origin the updater takes the prerelease — the newest
-// release overall — and the run still exits 0.
 #[test]
 fn ca_up_13_dev_origin_follows_the_prerelease() {
     let marker = marker_path("up13");
@@ -4439,8 +4466,6 @@ fn ca_up_13_dev_origin_follows_the_prerelease() {
     let _ = std::fs::remove_file(&marker);
 }
 
-// CA-UP-14: after promotion the stable tag outruns the dev build the user is
-// on, so a dev-origin install is pulled up to stable.
 #[test]
 fn ca_up_14_promotion_pulls_a_dev_user_up_to_stable() {
     let marker = marker_path("up14");
@@ -4680,7 +4705,9 @@ fn ca_wo_22_outpost_archive_of_an_unknown_name_is_a_usage_error() {
         .assert()
         .code(2)
         .stdout("")
-        .stderr(predicates::str::contains("outpost not found"));
+        .stderr(predicates::str::contains(
+            "outpost not found. List self-hosted sandboxes with `cloudthinker worker outpost ls`.",
+        ));
 }
 
 #[test]
@@ -5581,7 +5608,7 @@ fn approvals_keep_the_public_api_resource_and_errors_keep_the_exit_contract() {
     cli(&forbidden.base_url)
         .args(["approvals", "watch", APPROVAL_ID])
         .assert()
-        .code(3);
+        .code(7);
     let broken = MockApi::start("{\"items\": 7}".into());
     cli(&broken.base_url)
         .args(["approvals", "list"])
@@ -5609,8 +5636,6 @@ fn public_get(operation_id: &str) -> serde_json::Value {
     })
 }
 
-/// Production still serves the 1.0.0 public spec, which names the permission
-/// `x-scope`; the same CLI must read it beside the `x-permission` spec.
 #[test]
 fn api_check_reads_a_spec_that_names_the_permission_x_scope() {
     let root = tempfile::tempdir().unwrap();
@@ -6862,7 +6887,6 @@ fn run_connections(api: &RoutedApi, args: &[&str]) -> (Option<i32>, String, Stri
     )
 }
 
-// CA-CLI-22: `connections list` shows installed builtin and MCP rows and leaves catalog templates out.
 #[test]
 fn ca_cli_22_list_shows_installed_connections_only() {
     let api = RoutedApi::start(standard_workspace());
@@ -6883,7 +6907,6 @@ fn ca_cli_22_list_shows_installed_connections_only() {
     assert!(stdout.contains(&format!("{AWS_ID}\tbuiltin\taws\taws-prod\tconnected")));
 }
 
-// CA-CLI-23: an empty workspace says "No connections." and points at connect-url.
 #[test]
 fn ca_cli_23_empty_list_points_at_connect_url() {
     let api = RoutedApi::start(workspace_routes(
@@ -6899,7 +6922,6 @@ fn ca_cli_23_empty_list_points_at_connect_url() {
     assert!(stderr.contains("cloudthinker connections connect-url <prefix>"));
 }
 
-// CA-CLI-24: a target that matches several connections lists their ids and sends no further request.
 #[test]
 fn ca_cli_24_ambiguous_target_lists_candidates() {
     let api = routed(
@@ -6933,7 +6955,6 @@ fn ca_cli_24_ambiguous_target_lists_candidates() {
     assert_eq!(api.count(&builtin_test_route(AWS_SECOND_ID)), 1);
 }
 
-// CA-CLI-25: an unknown target, or one the server reports missing (another workspace), says no connection matches.
 #[test]
 fn ca_cli_25_unknown_target_hints_at_workspace() {
     let api = routed(
@@ -6954,7 +6975,6 @@ fn ca_cli_25_unknown_target_hints_at_workspace() {
     }
 }
 
-// CA-CLI-26: `show --json` never prints credentials, env, config, tools, or MCP headers.
 #[test]
 fn ca_cli_26_show_json_omits_credentials() {
     let mut detail = builtin_row(AWS_ID, "aws", Some("aws-prod"), true);
@@ -6989,7 +7009,6 @@ fn ca_cli_26_show_json_omits_credentials() {
     assert_eq!(shown["locations"][0]["value"], "us-east-1");
 }
 
-// CA-CLI-27: `status` without --wait exits 1 on a failed phase and 0 while running or after success.
 #[test]
 fn ca_cli_27_status_exit_follows_the_phase() {
     for (phase, expected) in [("failed", 1), ("running_script", 0), ("succeeded", 0)] {
@@ -7017,7 +7036,6 @@ fn ca_cli_27_status_exit_follows_the_phase() {
     }
 }
 
-// CA-CLI-28: `status --wait` polls until the test succeeds.
 #[test]
 fn ca_cli_28_wait_polls_until_success() {
     let route = builtin_test_route(AWS_ID);
@@ -7036,7 +7054,6 @@ fn ca_cli_28_wait_polls_until_success() {
     assert_eq!(api.count(&route), 2);
 }
 
-// CA-CLI-29: a wait that ends failed, timed out, or cancelled exits 1 with the reason on stderr.
 #[test]
 fn ca_cli_29_wait_failure_reports_the_reason() {
     for (phase, reason) in [
@@ -7102,7 +7119,6 @@ fn ca_cli_29_wait_failure_reports_the_reason() {
     assert_eq!(test["last_error"], "401 from https://mcp.example.com");
 }
 
-// CA-CLI-30: an expired --timeout exits 4 and prints the resume command.
 #[test]
 fn ca_cli_30_wait_timeout_prints_resume_hint() {
     let api = routed(
@@ -7125,7 +7141,6 @@ fn ca_cli_30_wait_timeout_prints_resume_hint() {
     );
 }
 
-// CA-CLI-31: Ctrl-C during a wait stops cleanly with exit 130 and the resume command.
 #[cfg(unix)]
 #[test]
 fn ca_cli_31_ctrl_c_stops_the_wait() {
@@ -7169,7 +7184,6 @@ fn ca_cli_31_ctrl_c_stops_the_wait() {
     );
 }
 
-// CA-CLI-32: a retry the server forbids exits 3 with its reason and the admin hint.
 #[test]
 fn ca_cli_32_retry_forbidden_asks_an_admin() {
     let api = routed(
@@ -7177,15 +7191,15 @@ fn ca_cli_32_retry_forbidden_asks_an_admin() {
         vec![(
             format!("POST /api/v1/builtin-connection/{AWS_ID}/retry"),
             "403 Forbidden",
-            r#"{"detail":"Missing permission: connectors:edit"}"#.into(),
+            r#"{"error":{"code":"insufficient_permissions","message":"You don't have permission to do that. Ask a workspace admin."}}"#.into(),
         )],
     );
 
     let (code, _, stderr) = run_connections(&api, &["retry", "aws-prod"]);
 
-    assert_eq!(code, Some(3), "{stderr}");
+    assert_eq!(code, Some(7), "{stderr}");
     assert!(
-        stderr.contains("Missing permission: connectors:edit"),
+        stderr.contains("You don't have permission to do that."),
         "{stderr}"
     );
     assert!(
@@ -7196,7 +7210,6 @@ fn ca_cli_32_retry_forbidden_asks_an_admin() {
     );
 }
 
-// CA-CLI-33: a retry while a test runs says it is already testing and how to follow it.
 #[test]
 fn ca_cli_33_retry_conflict_points_at_status_wait() {
     let api = routed(
@@ -7218,7 +7231,6 @@ fn ca_cli_33_retry_conflict_points_at_status_wait() {
     );
 }
 
-// CA-CLI-34: `retry` on an MCP connection is a usage error and sends no POST.
 #[test]
 fn ca_cli_34_retry_rejects_mcp_without_a_request() {
     let api = RoutedApi::start(standard_workspace());
@@ -7230,7 +7242,6 @@ fn ca_cli_34_retry_rejects_mcp_without_a_request() {
     assert_eq!(api.methods("POST"), 0);
 }
 
-// CA-CLI-35: `retry` on an OAuth connection points at connect-url and sends no POST.
 #[test]
 fn ca_cli_35_retry_on_oauth_points_at_reconnect() {
     let api = RoutedApi::start(workspace_routes(&[oauth_row(GITHUB_ID, "github")], &[]));
@@ -7256,7 +7267,6 @@ fn connect_routes() -> RoutedApi {
     )
 }
 
-// CA-CLI-36: `connect-url` prints the connectors page for a known prefix and rejects a bad or unknown one.
 #[test]
 fn ca_cli_36_connect_url_builds_the_install_link() {
     let api = connect_routes();
@@ -7285,7 +7295,6 @@ fn ca_cli_36_connect_url_builds_the_install_link() {
     assert!(stderr.contains("`azure`"), "{stderr}");
 }
 
-// CA-CLI-37: `--skill connections` prints offline and every connections subcommand explains itself.
 #[test]
 fn ca_cli_37_connections_skill_and_help() {
     let expected = std::fs::read(
@@ -7374,7 +7383,6 @@ fn connect_url_with_opener(api: &RoutedApi, opener_exit: i32, ssh: bool) -> (Str
     (String::from_utf8(output.stdout).unwrap(), opened)
 }
 
-// CA-CLI-38: on a desktop connect-url opens the page and prints it; over SSH it only prints; a failed open is ignored.
 #[cfg(target_os = "linux")]
 #[test]
 fn ca_cli_38_connect_url_opens_only_where_login_would() {
@@ -7403,7 +7411,6 @@ fn ca_cli_38_connect_url_opens_only_where_login_would() {
     assert_eq!(opened.trim(), url);
 }
 
-// CA-CLI-39: `connect-url --wait` waits for a new connection of that prefix, then follows its test.
 #[test]
 fn ca_cli_39_connect_url_wait_follows_the_new_connection() {
     let existing = builtin_row(AWS_ID, "aws", Some("aws-prod"), true);
@@ -7527,7 +7534,6 @@ fn ca_cli_39_connect_url_wait_follows_the_new_connection() {
     );
 }
 
-// CA-CLI-40: unknown server values decode and render raw
 #[test]
 fn ca_cli_40_unknown_server_values_render_raw() {
     let mut row = builtin_row(AWS_ID, "aws", Some("aws-prod"), true);
@@ -7582,7 +7588,6 @@ fn ca_cli_40_unknown_server_values_render_raw() {
     let mut hostile = builtin_row(AWS_ID, "aws", Some("aws-prod"), true);
     hostile["status"] = "pau\u{1b}[31msed\u{7}".into();
     let mut unset = builtin_row(AWS_SECOND_ID, "aws", Some("aws-dev"), true);
-    // The API now requires a status string. An unknown string still passes through.
     unset["status"] = "unknown".into();
     let mut unset_detail = unset.clone();
     unset_detail["locations"] = serde_json::json!([]);
@@ -7649,7 +7654,6 @@ fn disconnect_accepted(mut connection: serde_json::Value) -> String {
     .to_string()
 }
 
-// CA-CLI-41: `disconnect --yes` deletes a built-in or MCP connection once, and without --yes off a terminal it refuses before any request.
 #[test]
 fn ca_cli_41_disconnect_needs_yes_off_a_terminal() {
     let builtin_delete = format!("DELETE /api/v1/builtin-connection/{AWS_ID}");
@@ -7726,7 +7730,6 @@ fn ca_cli_41_disconnect_needs_yes_off_a_terminal() {
     assert_eq!(api.methods("DELETE"), 2);
 }
 
-// CA-CLI-42: a disconnect the server forbids exits 3, one it blocks exits 1 with its reason, and a vanished target says no connection matches.
 #[test]
 fn ca_cli_42_disconnect_reports_server_refusals() {
     let api = routed(
@@ -7742,7 +7745,7 @@ fn ca_cli_42_disconnect_reports_server_refusals() {
             (
                 format!("DELETE /api/v1/builtin-connection/{AWS_ID}"),
                 "403 Forbidden",
-                r#"{"detail":"Missing permission: connectors:edit"}"#.into(),
+                r#"{"error":{"code":"insufficient_permissions","message":"You don't have permission to do that. Ask a workspace admin."}}"#.into(),
             ),
             (
                 format!("DELETE /api/v1/builtin-connection/{GITHUB_ID}"),
@@ -7758,10 +7761,10 @@ fn ca_cli_42_disconnect_reports_server_refusals() {
     );
 
     let (code, stdout, stderr) = run_connections(&api, &["disconnect", "aws-prod", "--yes"]);
-    assert_eq!(code, Some(3), "{stderr}");
+    assert_eq!(code, Some(7), "{stderr}");
     assert!(stdout.is_empty());
     assert!(
-        stderr.contains("Missing permission: connectors:edit"),
+        stderr.contains("You don't have permission to do that."),
         "{stderr}"
     );
     assert!(
@@ -7780,7 +7783,6 @@ fn ca_cli_42_disconnect_reports_server_refusals() {
     assert!(stderr.contains("no connection matches"), "{stderr}");
 }
 
-// CA-CLI-43: `disconnect --yes` on an ambiguous prefix (exit 2) or a catalog-only prefix (exit 1) sends no DELETE.
 #[test]
 fn ca_cli_43_disconnect_without_one_match_sends_no_delete() {
     let api = RoutedApi::start(workspace_routes(
@@ -8166,6 +8168,52 @@ fn doctor_contract_worker_doctor_json_shape_and_failure_exit() {
     assert!(checks[2].get("fix").is_none());
     assert_eq!(checks[3]["status"], "fail");
     assert_eq!(checks[4]["status"], "pass");
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_doctor_keeps_the_server_reason_for_a_rejected_credential() {
+    let api = RoutedApi::start(vec![(
+        "GET /api/v1/executor-workers/credential".into(),
+        "401 Unauthorized",
+        r#"{"error":{"code":"EXECUTOR_WORKER_UNAUTHORIZED","message":"This worker was revoked by a workspace admin."}}"#.into(),
+    )]);
+    let home = doctor_home();
+    let workdir = home.path().join("served");
+    std::fs::create_dir_all(&workdir).unwrap();
+
+    let (_, report, stderr) = doctor_json(
+        doctor_cli(&api.base_url, home.path())
+            .env("CLOUDTHINKER_WORKER_TOKEN", "worker-token")
+            .args([
+                "worker",
+                "doctor",
+                "--json",
+                "--outpost",
+                "00000000-0000-0000-0000-0000000000aa",
+                "--workdir",
+                workdir.to_str().unwrap(),
+            ]),
+    );
+
+    let credential = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "credential")
+        .unwrap();
+    assert_eq!(credential["status"], "fail", "{stderr}");
+    assert_eq!(
+        credential["detail"],
+        "The server rejected the credential: This worker was revoked by a workspace admin."
+    );
+    assert!(
+        credential["fix"]
+            .as_str()
+            .unwrap()
+            .starts_with("Ask a workspace admin for a new registration reference"),
+        "{credential}"
+    );
 }
 
 #[test]
@@ -8765,4 +8813,759 @@ fn cyber_git_peer_lifecycle_guardrails_dedup_no_verify_and_restore() {
     let board_text = String::from_utf8_lossy(&board_out.get_output().stdout);
     assert!(board_text.contains("GET /api/users/{id}"));
     assert!(board_text.contains("Confirmed IDOR"));
+}
+
+fn utf16le_bom(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+fn utf8_bom(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend(text.as_bytes());
+    bytes
+}
+
+const WINDOWS_AUTOMATION: &str =
+    "---\r\ntitle: Nightly audit\r\nenabled: true\r\n---\r\nCheck cluster health\r\n";
+
+#[test]
+fn automation_test_reads_windows_encoded_markdown_files() {
+    for bytes in [
+        utf16le_bom(WINDOWS_AUTOMATION),
+        utf8_bom(WINDOWS_AUTOMATION),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("nightly.md");
+        std::fs::write(&file, bytes).unwrap();
+        let api = RecordingApi::start(vec![("200 OK", WHOAMI_BODY.into())]);
+        cli(&api.base_url)
+            .args(["automation", "test"])
+            .arg(&file)
+            .assert()
+            .stderr(predicates::str::contains(
+                "Testing local automation \"Nightly audit\"",
+            ));
+    }
+}
+
+#[test]
+fn text_inputs_reject_non_text_files_with_a_save_as_utf8_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("binary.env");
+    std::fs::write(&file, [0x80, 0x81, 0x82, 0x00]).unwrap();
+    let api = RecordingApi::start(Vec::new());
+    for args in [["vault", "import"], ["policy", "import"]] {
+        cli(&api.base_url)
+            .args(args)
+            .arg(&file)
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains("save it as UTF-8"));
+    }
+}
+
+#[test]
+fn vault_import_reads_windows_encoded_env_files() {
+    let list = r#"{"data":[]}"#;
+    for bytes in [
+        utf16le_bom("API_KEY=one\r\nOTHER=two\r\n"),
+        utf8_bom("API_KEY=one\r\nOTHER=two\r\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".env");
+        std::fs::write(&file, bytes).unwrap();
+        let api = RecordingApi::start(vec![
+            ("200 OK", WHOAMI_BODY.into()),
+            ("200 OK", list.into()),
+        ]);
+        cli(&api.base_url)
+            .args(["vault", "import", "--dry-run"])
+            .arg(&file)
+            .assert()
+            .success()
+            .stdout(predicates::str::contains("+ API_KEY"))
+            .stdout(predicates::str::contains("+ OTHER"));
+    }
+}
+
+#[test]
+fn policy_import_sends_windows_encoded_files_as_plain_text() {
+    for bytes in [
+        utf16le_bom("version: 1\r\nrules: []\r\n"),
+        utf8_bom("version: 1\r\nrules: []\r\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("policy.yaml");
+        std::fs::write(&file, bytes).unwrap();
+        let api = RecordingApi::start(vec![("400 Bad Request", "{}".into())]);
+        cli(&api.base_url)
+            .args(["policy", "import"])
+            .arg(&file)
+            .assert()
+            .failure();
+        let sent = api.requests().join("\n");
+        assert!(sent.contains("version: 1"), "{sent}");
+        assert!(!sent.contains('\u{feff}') && !sent.contains('\0'), "{sent}");
+    }
+}
+
+#[test]
+fn automation_export_avoids_windows_reserved_file_names() {
+    let tasks = r#"{"data":[{"id":"33333333-3333-4333-8333-333333333333","title":"con","context":"Check","enable":true,"schedule":"0 2 * * *"}],"meta":{"total_items":1}}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let api = RecordingApi::start(vec![("200 OK", tasks.into())]);
+    cli(&api.base_url)
+        .args(["automation", "export", "--dir"])
+        .arg(&out)
+        .assert()
+        .success();
+    assert!(out.join("automation-con.md").is_file());
+    assert!(!out.join("con.md").exists());
+}
+
+async fn refusing_public_api(response: wiremock::ResponseTemplate) -> (Option<i32>, String) {
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/public/v1/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "token_id": RUN_ID, "user_id": CONV_ID, "client": "cli", "role": "VIEWER",
+            "workspace_ids": [RUN_ID], "expires_at": null
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/public/v1/workspaces/"))
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    let output = cli(&server.uri())
+        .args(["approvals", "list"])
+        .output()
+        .unwrap();
+    assert!(output.stdout.is_empty());
+    (
+        output.status.code(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn public_api_rate_limits_show_how_long_to_wait() {
+    let (code, stderr) = refusing_public_api(
+        wiremock::ResponseTemplate::new(429)
+            .insert_header("Retry-After", "120")
+            .set_body_json(serde_json::json!({"error": {"code": "rate_limited", "message": "Too many requests."}})),
+    )
+    .await;
+
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("wait 120 s and try again"), "{stderr}");
+}
+
+#[tokio::test]
+async fn public_api_failures_without_a_json_body_still_say_what_to_do() {
+    for (status, exit, line) in [
+        (
+            500,
+            1,
+            "CloudThinker had a server error (HTTP 500); try again in a minute.",
+        ),
+        (
+            502,
+            1,
+            "CloudThinker had a server error (HTTP 502); try again in a minute.",
+        ),
+        (403, 7, "The server refused this request (403)."),
+    ] {
+        let (code, stderr) = refusing_public_api(
+            wiremock::ResponseTemplate::new(status)
+                .insert_header("X-Request-Id", "req-7")
+                .set_body_string("upstream failure"),
+        )
+        .await;
+
+        assert_eq!(code, Some(exit), "{stderr}");
+        assert!(stderr.contains(line), "{stderr}");
+        assert!(stderr.contains("(request id: req-7)"), "{stderr}");
+    }
+}
+
+#[tokio::test]
+async fn public_api_calls_to_a_lost_workspace_exit_as_workspace_access_denied() {
+    for (status, body) in [
+        (
+            404,
+            serde_json::json!({"error": {"code": "workspace_not_found", "message": "The workspace does not exist, or this token cannot reach it."}}),
+        ),
+        (
+            403,
+            serde_json::json!({"error": {"code": "forbidden", "message": "No access to workspace"}}),
+        ),
+    ] {
+        let (code, stderr) =
+            refusing_public_api(wiremock::ResponseTemplate::new(status).set_body_json(body)).await;
+
+        assert_eq!(code, Some(3), "{stderr}");
+        assert!(
+            stderr.contains("Ask a workspace admin to add you"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("--workspace"), "{stderr}");
+    }
+
+    let (code, stderr) = refusing_public_api(wiremock::ResponseTemplate::new(404).set_body_json(
+        serde_json::json!({"error": {"code": "approval_not_found", "message": "No such approval."}}),
+    ))
+    .await;
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("No such approval."), "{stderr}");
+}
+
+#[test]
+fn an_unreachable_server_is_named_when_the_public_spec_cannot_load() {
+    let home = doctor_home();
+    let port = closed_port();
+
+    doctor_cli(&format!("http://127.0.0.1:{port}"), home.path())
+        .args(["api", "--list"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("127.0.0.1"))
+        .stderr(predicates::str::contains("error sending request").not());
+}
+
+#[test]
+fn a_server_500_is_a_server_error_and_not_a_cli_crash() {
+    let home = doctor_home();
+    let api = RoutedApi::start(vec![(
+        "GET /api/v1/cli/whoami".into(),
+        "500 Internal Server Error",
+        "{}".into(),
+    )]);
+
+    let output = doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .arg("whoami")
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("CloudThinker had a server error (HTTP 500); try again in a minute."),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.to_lowercase().contains("crash report sent"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("doctor --report"), "{stderr}");
+    assert!(
+        !api.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|route| route.contains("cli-report")),
+    );
+}
+
+#[test]
+fn a_proxy_redirect_is_not_a_cli_crash() {
+    let home = doctor_home();
+    let api = RoutedApi::start(vec![(
+        "GET /api/public/v1/openapi.json".into(),
+        "302 Found",
+        String::new(),
+    )]);
+
+    let output = doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .args(["api", "--list"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("the server answered 302"), "{stderr}");
+    assert!(stderr.contains("Check --url"), "{stderr}");
+    assert!(!stderr.contains("malformed response"), "{stderr}");
+    assert!(!stderr.contains("doctor --report"), "{stderr}");
+    assert!(
+        !api.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|route| route.contains("cli-report")),
+    );
+}
+
+#[test]
+fn a_retryable_5xx_message_keeps_the_try_again_step() {
+    let whoami = |body: &str| {
+        let api = MockApi::start_with_status("503 Service Unavailable", body.into());
+        let output = cli(&api.base_url).arg("whoami").output().unwrap();
+        String::from_utf8(output.stderr).unwrap()
+    };
+
+    let stderr = whoami(
+        r#"{"error":{"code":"dependency_unavailable","message":"The sign-in service is down.","retryable":true}}"#,
+    );
+    assert!(
+        stderr.contains(
+            "The sign-in service is down. Try again in a minute. [code: dependency_unavailable]"
+        ),
+        "{stderr}"
+    );
+
+    let stderr = whoami(
+        r#"{"error":{"code":"dependency_unavailable","message":"The service is down. Try again later.","retryable":true}}"#,
+    );
+    assert!(!stderr.contains("in a minute"), "{stderr}");
+
+    let stderr = whoami(
+        r#"{"error":{"code":"feature_off","message":"This is turned off.","retryable":false}}"#,
+    );
+    assert!(!stderr.contains("Try again"), "{stderr}");
+}
+
+async fn module_failure(
+    args: &[&str],
+    response: wiremock::ResponseTemplate,
+) -> (Option<i32>, String) {
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/cli/whoami"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(WHOAMI_BODY, "application/json"))
+        .mount(&server)
+        .await;
+    Mock::given(path_regex("/(credentials|automations)"))
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    let output = cli(&server.uri()).args(args).output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn vault_and_automation_failures_use_the_shared_recovery_lines() {
+    for args in [["vault", "ls"], ["automation", "ls"]] {
+        let (code, stderr) = module_failure(
+            &args,
+            wiremock::ResponseTemplate::new(429).insert_header("Retry-After", "90"),
+        )
+        .await;
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(
+            stderr.contains("wait 90 s and try again"),
+            "{args:?}: {stderr}"
+        );
+
+        let (code, stderr) = module_failure(
+            &args,
+            wiremock::ResponseTemplate::new(500).set_body_string("oops"),
+        )
+        .await;
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(
+            stderr.contains("CloudThinker had a server error (HTTP 500); try again in a minute."),
+            "{args:?}: {stderr}"
+        );
+
+        let (code, stderr) = module_failure(
+            &args,
+            wiremock::ResponseTemplate::new(400).set_body_json(
+                serde_json::json!({"error": {"code": "bad", "message": "The search text is too long."}}),
+            ),
+        )
+        .await;
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(
+            stderr.contains("The search text is too long."),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_used_registration_reference_says_how_to_get_a_new_one() {
+    let home = tempfile::tempdir().unwrap();
+    let workdir = tempfile::tempdir().unwrap();
+    let api = RecordingApi::start(vec![(
+        "409 Conflict",
+        r#"{"error":{"code":"EXECUTOR_REGISTRATION_INVALID","message":"The execution binding is unavailable."},"request_id":"req-9"}"#.into(),
+    )]);
+
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "start", "--register", "used-ref", "--workdir"])
+        .arg(workdir.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    for part in [
+        "expired or was already used",
+        "Settings > Sandboxes",
+        "ask a workspace admin",
+        "cloudthinker worker start --register <reference> --workdir <folder>",
+        "(request req-9)",
+    ] {
+        assert!(stderr.contains(part), "{part} missing from {stderr}");
+    }
+    assert!(!stderr.contains("execution binding"), "{stderr}");
+}
+
+#[cfg(unix)]
+fn worker_credential_check(status: &'static str, body: &str) -> serde_json::Value {
+    let api = RoutedApi::start(vec![(
+        "GET /api/v1/executor-workers/credential".into(),
+        status,
+        body.into(),
+    )]);
+    let home = doctor_home();
+    let (_, report, stderr) = doctor_json(
+        doctor_cli(&api.base_url, home.path())
+            .env("CLOUDTHINKER_WORKER_TOKEN", "worker-token")
+            .args(["worker", "doctor", "--json", "--outpost", OUTPOST_ID]),
+    );
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "credential")
+        .unwrap_or_else(|| panic!("no credential check: {stderr}"))
+        .clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_doctor_sends_an_ip_refusal_to_the_allowlist_and_not_to_a_new_registration() {
+    let check = worker_credential_check(
+        "401 Unauthorized",
+        r#"{"error":{"code":"EXECUTOR_WORKER_UNAUTHORIZED","message":"This machine connected from 10.0.0.9, which is not in its IP allowlist.","context":{"reason":"ip_not_allowed","client_ip":"10.0.0.9"}}}"#,
+    );
+
+    assert_eq!(check["status"], "fail");
+    assert!(
+        check["detail"].as_str().unwrap().contains("10.0.0.9"),
+        "{check}"
+    );
+    let fix = check["fix"].as_str().unwrap();
+    assert!(fix.contains("IP allowlist"), "{fix}");
+    assert!(!fix.contains("registration"), "{fix}");
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_doctor_does_not_blame_the_network_when_environments_are_off() {
+    let check = worker_credential_check(
+        "403 Forbidden",
+        r#"{"error":{"code":"EXECUTOR_OUTPOSTS_DISABLED","message":"Self-hosted sandboxes are turned off for this organization. Ask an organization owner to turn them on."}}"#,
+    );
+
+    assert_eq!(
+        check["detail"],
+        "Self-hosted sandboxes are turned off for this organization. Ask an organization owner to turn them on."
+    );
+    assert!(!check.to_string().contains("network"), "{check}");
+}
+
+#[test]
+fn archiving_a_busy_environment_lists_what_still_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({"error": {
+        "code": "EXECUTOR_ASSIGNMENTS_ACTIVE",
+        "message": "This worker still has work attached. Stop it before removing the worker.",
+        "context": {"removal_status": {
+            "target_id": OUTPOST_ID, "can_remove": false, "blocker_count": 3, "offset": 0, "limit": 20,
+            "blockers": [
+                {"title": "Nightly audit", "state": "running", "restricted": false},
+                {"restricted": true},
+                {"restricted": true}
+            ]
+        }}
+    }});
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        (
+            "200 OK",
+            format!("[{}]", outpost_json("build", Some(OUTPOST_ID))),
+        ),
+        ("409 Conflict", body.to_string()),
+    ]);
+
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "outpost", "archive", "build"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    for part in [
+        "\"Nightly audit\" (running)",
+        "2 more",
+        "ask a workspace admin",
+    ] {
+        assert!(stderr.contains(part), "{part} missing from {stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_start_without_a_credential_names_the_command_that_creates_one() {
+    let home = tempfile::tempdir().unwrap();
+    let workdir = tempfile::tempdir().unwrap();
+    let start = |token: Option<&str>, outpost: Option<&str>| {
+        let mut command = worker_cli("http://127.0.0.1:1", home.path());
+        command
+            .args(["worker", "start", "--workdir"])
+            .arg(workdir.path());
+        if let Some(token) = token {
+            command.env("CLOUDTHINKER_WORKER_TOKEN", token);
+        }
+        if let Some(outpost) = outpost {
+            command.args(["--outpost", outpost]);
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+
+    let (code, stderr) = start(None, None);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("cloudthinker worker outpost create <name>"),
+        "{stderr}"
+    );
+
+    let (code, stderr) = start(Some("worker-token"), Some("build"));
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("cloudthinker worker outpost ls --json"),
+        "{stderr}"
+    );
+
+    let (code, stderr) = start(Some("  "), Some(OUTPOST_ID));
+    assert_eq!(code, Some(3), "{stderr}");
+    assert!(
+        stderr.contains("CLOUDTHINKER_WORKER_TOKEN is empty"),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_another_worker_serves_says_how_to_stop_that_worker() {
+    use fs2::FileExt as _;
+    use sha2::{Digest, Sha256};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = private_dir(&root.path().join("home"));
+    let workdir = private_dir(&root.path().join("work"))
+        .canonicalize()
+        .unwrap();
+    store_worker_credential(&home, OUTPOST_ID);
+    let state = worker_state_dir(&home, SERVICE_ORIGIN);
+    let served = private_dir(&state.parent().unwrap().join("served"));
+    let lock_path = served.join(format!(
+        "{:x}.lock",
+        Sha256::digest(workdir.as_os_str().as_encoded_bytes())
+    ));
+    let lock = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&lock_path)
+            .unwrap()
+    };
+    lock.lock_exclusive().unwrap();
+
+    worker_cli(SERVICE_ORIGIN, &home)
+        .args(["worker", "start", "--outpost", OUTPOST_ID, "--workdir"])
+        .arg(&workdir)
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("a worker already serves"))
+        .stderr(predicates::str::contains(
+            "cloudthinker worker service stop",
+        ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_worker_service_names_the_install_command() {
+    let root = tempfile::tempdir().unwrap();
+    let home = private_dir(&root.path().join("home"));
+    let workdir = private_dir(&root.path().join("work"));
+    let bin = fake_service_manager(root.path(), &root.path().join("manager.log"));
+    store_worker_credential(&home, OUTPOST_ID);
+
+    service_cli(&home, &bin)
+        .args(["start", "--outpost", OUTPOST_ID, "--workdir"])
+        .arg(&workdir)
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains(format!(
+            "cloudthinker worker service install --outpost {OUTPOST_ID} --workdir"
+        )));
+
+    for (verb, nothing) in [
+        ("stop", "there is nothing to stop"),
+        ("uninstall", "there is nothing to uninstall"),
+    ] {
+        service_cli(&home, &bin)
+            .args([verb, "--outpost", OUTPOST_ID, "--workdir"])
+            .arg(&workdir)
+            .assert()
+            .code(2)
+            .stderr(predicates::str::contains(nothing))
+            .stderr(predicates::str::contains("worker service install").not());
+    }
+}
+
+#[test]
+fn a_refused_model_sign_in_names_the_organization_key_and_support() {
+    let api = MockApi::start(status_body("failed", "", "authentication"));
+
+    let output = cli(&api.base_url)
+        .args(["chat", "-p", "hello"])
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("organization owner"), "{stderr}");
+    assert!(stderr.contains("Organization settings > BYOK"), "{stderr}");
+    assert!(!stderr.contains("workspace admin"), "{stderr}");
+}
+
+#[test]
+fn doctor_names_the_next_step_for_a_server_error_and_a_lost_workspace() {
+    let identity = |status: &'static str, body: &str| {
+        let home = doctor_home();
+        let api = RoutedApi::start(vec![
+            (
+                "GET /api/v1/utils/health-check/".into(),
+                "200 OK",
+                "true".into(),
+            ),
+            ("GET /api/v1/cli/whoami".into(), status, body.into()),
+        ]);
+        let (_, report, _) =
+            doctor_json(doctor_cli(&api.base_url, home.path()).args(["doctor", "--json"]));
+        top_check(&report, "identity").clone()
+    };
+
+    let check = identity("500 Internal Server Error", "{}");
+    assert!(check.to_string().contains("server error"), "{check}");
+    assert!(check.to_string().contains("a minute"), "{check}");
+
+    let check = identity(
+        "403 Forbidden",
+        r#"{"error":{"code":"forbidden","message":"No access to workspace"}}"#,
+    );
+    assert!(
+        check
+            .to_string()
+            .contains("Ask a workspace admin to add you"),
+        "{check}"
+    );
+    assert_eq!(check["cause"], "auth");
+
+    let check = identity(
+        "403 Forbidden",
+        r#"{"error":{"code":"forbidden","message":"Viewers cannot use the command line."}}"#,
+    );
+    let summary = check["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("Server's reason: Viewers cannot use the command line."),
+        "{summary}"
+    );
+    let action = check["action"].as_str().unwrap();
+    assert!(
+        action.contains("ask a workspace admin to change it"),
+        "{action}"
+    );
+    assert!(!action.contains("whoami"), "{action}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_known_jwt_flaw_hint_names_a_command_this_cli_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("peer-git");
+    let git = |args: &[&str]| {
+        cli("http://127.0.0.1:1")
+            .args(["cyber", "git"])
+            .args(args)
+            .arg("--root")
+            .arg(&root)
+            .arg("--json")
+            .output()
+            .unwrap()
+    };
+    let joined: serde_json::Value =
+        serde_json::from_slice(&git(&["join", "--worker", "peer-a"]).stdout).unwrap();
+    let worktree = std::path::PathBuf::from(joined["worktree"].as_str().unwrap());
+    let findings = worktree.join("findings/peer-a");
+    std::fs::create_dir_all(&findings).unwrap();
+    std::fs::write(
+        findings.join("jwt.json"),
+        format!(
+            r#"{{"endpoint":"GET /api/me","vuln_class":"CWE-347","title":"JWT signature not checked","severity":"critical","status":"confirmed","summary":"Forged token accepted","evidence_sha256":"{}","witness_verified":true}}"#,
+            "a".repeat(64)
+        ),
+    )
+    .unwrap();
+    for args in [&["add", "."][..], &["commit", "-m", "jwt"][..]] {
+        let done = std::process::Command::new("git")
+            .current_dir(&worktree)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+
+    let output = git(&[
+        "check-novelty",
+        "--endpoint",
+        "GET /api/orders",
+        "--vuln-class",
+        "CWE-347",
+    ]);
+    let novelty: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        novelty["reason"], "already_confirmed_global_jwt_flaw",
+        "{novelty}"
+    );
+    let next = novelty["next_action"].as_str().unwrap();
+    assert!(!next.contains("diff-probe"), "{next}");
+    assert!(
+        next.contains(
+            "cyber git check-novelty --endpoint <endpoint> --vuln-class CWE-639 --auth-context <low-privilege identity>"
+        ),
+        "{next}"
+    );
 }

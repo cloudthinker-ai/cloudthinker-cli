@@ -550,7 +550,13 @@ fn installer_command(path: &Path) -> Command {
 fn installer_command(path: &Path) -> Command {
     let mut command = Command::new("powershell");
     command
-        .args(["-ExecutionPolicy", "ByPass", "-File"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "ByPass",
+            "-File",
+        ])
         .arg(path)
         .env_remove("PSModulePath");
     command
@@ -572,6 +578,9 @@ fn installer_output(command: &mut Command) -> std::io::Result<Output> {
     if matches!(&result, Ok(output) if output.status.success()) {
         self_replace::self_delete_at(&backup)?;
     } else {
+        if exe.exists() {
+            std::fs::remove_file(&exe)?;
+        }
         std::fs::rename(&backup, &exe)?;
     }
     result

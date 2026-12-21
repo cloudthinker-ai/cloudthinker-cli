@@ -1,14 +1,3 @@
-//! Access-token refresh with process and interprocess serialization.
-//!
-//! LOAD-BEARING: the backend runs rotating refresh-token *family* reuse
-//! detection — two processes refreshing the same token concurrently trips it and
-//! revokes the whole family (a random logout). Two guards prevent that:
-//!   * process-local single-flight (a `tokio::Mutex`) serialises refreshes;
-//!   * an origin-scoped file lock serialises separate CLI processes;
-//!   * a guarded store reload re-reads credentials under both locks — if the stored
-//!     access token already differs from the one that 401'd, another process
-//!     rotated it, so we adopt that token and skip the network entirely.
-
 use std::sync::Arc;
 
 use chrono::Duration as ChronoDuration;
@@ -18,7 +7,6 @@ use crate::client::login_command;
 use crate::error::{CtError, CtResult};
 use crate::retry::with_retries;
 
-/// Proactively refresh when the access token is within this window of expiry.
 pub const PROACTIVE_REFRESH_SKEW_SECS: i64 = 60;
 
 const REFRESH_ATTEMPTS: u32 = 3;
@@ -26,9 +14,7 @@ const REFRESH_ATTEMPTS: u32 = 3;
 pub struct RefreshCoordinator {
     base_url: String,
     store: Arc<dyn TokenStore>,
-    // Serialises refreshes in this process (single-flight).
     lock: tokio::sync::Mutex<()>,
-    // Anonymous client: the refresh token travels in the body, no auth header.
     http: reqwest::Client,
 }
 
@@ -42,12 +28,6 @@ impl RefreshCoordinator {
         }
     }
 
-    /// Refresh the access token that just failed (`stale_access`).
-    ///
-    /// Guards against refresh-token-family reuse detection: under the lock we
-    /// re-read the store, and if it already holds a newer access token we adopt
-    /// it WITHOUT a network call. Exactly one process performs the network
-    /// rotation; the rest converge on its result.
     pub async fn refresh(&self, stale_access: &str) -> CtResult<StoredToken> {
         let _guard = self.lock.lock().await;
         let store_lock = acquire_credential_lock(self.store.clone()).await?;
@@ -58,7 +38,6 @@ impl RefreshCoordinator {
             .load_locked(&store_lock)?
             .ok_or_else(|| CtError::Auth(format!("no stored credentials; run `{login}`")))?;
 
-        // Guarded disk reload: someone else already rotated — adopt, skip network.
         if current.access_token != stale_access {
             return Ok(current);
         }
@@ -151,7 +130,6 @@ impl RefreshCoordinator {
         Ok(switched)
     }
 
-    /// The skew window used for proactive refresh, as a `chrono::Duration`.
     pub fn proactive_skew() -> ChronoDuration {
         ChronoDuration::seconds(PROACTIVE_REFRESH_SKEW_SECS)
     }
@@ -165,8 +143,6 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    // CA-CLI-7: independent coordinators model separate CLI processes. Their
-    // shared origin lock ensures the stale token reaches the network once.
     #[tokio::test]
     async fn ca_cli_7_concurrent_refresh_hits_network_once() {
         let server = MockServer::start().await;
@@ -211,11 +187,8 @@ mod tests {
             let rotated = handle.await.unwrap().unwrap();
             assert_eq!(rotated.access_token, "new-access");
         }
-        // `.expect(1)` is verified on server drop.
     }
 
-    // CA-CLI-8: the store already holds a newer token (another process rotated);
-    // refresh adopts it and makes ZERO network calls.
     #[tokio::test]
     async fn ca_cli_8_adopts_external_rotation_without_network() {
         let server = MockServer::start().await;
@@ -234,8 +207,6 @@ mod tests {
         assert_eq!(store.save_count(), 0, "adoption must not re-save");
     }
 
-    // CA-CLI-9: a legacy detail-only rejection still surfaces as an auth error
-    // so the CLI tells the user to log in again.
     #[tokio::test]
     async fn ca_cli_9_refresh_rejection_maps_to_auth() {
         let server = MockServer::start().await;

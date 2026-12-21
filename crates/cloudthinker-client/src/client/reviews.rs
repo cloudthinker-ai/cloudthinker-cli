@@ -185,8 +185,6 @@ impl From<cloudthinker_api::types::LoupeReadinessResponse> for LoupeReadiness {
     }
 }
 
-/// Terminal + non-terminal review states, serialized with the API's wire
-/// values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewStatus {
@@ -199,8 +197,6 @@ pub enum ReviewStatus {
 }
 
 impl ReviewStatus {
-    /// True once the review has reached a state that will not change on its
-    /// own (`review_complete`, `filtered`, `failed`, or `stopped`).
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -223,8 +219,6 @@ impl From<cloudthinker_api::types::ReviewStatus> for ReviewStatus {
     }
 }
 
-/// The review's overall verdict — advisory display, never drives the exit
-/// code (only `ReviewStatus::Failed` does, CA-RV-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewVerdict {
@@ -252,7 +246,6 @@ impl From<cloudthinker_api::types::CodeReviewOverviewVerdict> for ReviewVerdict 
     }
 }
 
-/// Unresolved finding counts per severity (mirrors the review-summary panel).
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct ReviewSeverityCounts {
     pub critical: i64,
@@ -272,7 +265,6 @@ impl From<cloudthinker_api::types::CodeReviewSeverityCounts> for ReviewSeverityC
     }
 }
 
-/// A single finding on the reviewed merge request.
 #[derive(Debug, Clone, Serialize)]
 pub struct ReviewFinding {
     pub severity: String,
@@ -296,8 +288,6 @@ impl From<cloudthinker_api::types::CodeReviewDetailFinding> for ReviewFinding {
     }
 }
 
-/// Rank a severity string worst-first for sorting (`findings`, CA-RV-2); an
-/// unrecognized value sorts last rather than panicking.
 fn severity_rank(severity: &str) -> u8 {
     match severity {
         "critical" => 0,
@@ -308,7 +298,6 @@ fn severity_rank(severity: &str) -> u8 {
     }
 }
 
-/// A resolved review detail (`GET /code-review/merge-requests/lookup`).
 #[derive(Debug, Clone)]
 pub struct ReviewView {
     pub attempt_history: Option<cloudthinker_api::types::ReviewAttemptHistory>,
@@ -321,7 +310,6 @@ pub struct ReviewView {
     pub repository_path: Option<String>,
     pub provider: String,
     pub severity_counts: ReviewSeverityCounts,
-    /// Worst-severity-first (CA-RV-2).
     pub findings: Vec<ReviewFinding>,
 }
 
@@ -500,9 +488,6 @@ impl CtClient {
         Ok(response.into())
     }
 
-    /// Resolve MR coordinates (parsed client-side from a pasted URL) to their
-    /// tracked review detail. Unknown coordinates surface as
-    /// `CtError::Api { status: 404, .. }`.
     pub async fn lookup_review(&self, coords: &MrCoordinates) -> CtResult<ReviewView> {
         self.lookup_review_detail(coords, None).await
     }

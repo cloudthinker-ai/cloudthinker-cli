@@ -634,8 +634,10 @@ mod tests {
         Mock::given(method("DELETE"))
             .and(path(format!("/api/v1/mcp-connection/{denied}")))
             .respond_with(
-                ResponseTemplate::new(403)
-                    .set_body_json(serde_json::json!({"detail": "Permission denied"})),
+                ResponseTemplate::new(403).set_body_json(serde_json::json!({"error": {
+                    "code": "insufficient_permissions",
+                    "message": "You don't have permission to do that. Ask a workspace admin."
+                }})),
             )
             .expect(1)
             .mount(&server)
@@ -658,7 +660,7 @@ mod tests {
         );
         assert_eq!(accepted.disconnect_phase.label(), "draining");
         assert!(
-            matches!(error, CtError::Api { status: 403, ref detail } if detail.as_deref().is_some_and(|detail| detail.contains("Server said: Permission denied"))),
+            matches!(error, CtError::Api { status: 403, ref detail } if detail.as_deref().is_some_and(|detail| detail.starts_with("You don't have permission to do that. Ask a workspace admin."))),
             "{error:?}"
         );
     }

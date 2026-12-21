@@ -34,7 +34,16 @@ export const CONNECTION_SKILL_LINE = [
 
 const CYBER_OPERATING_GUIDANCE = "For Cyber work, read `cloudthinker --skill cyber`, use `ct_workflow` for staged execution, and bind each run to this session's conversation id.";
 export const FINISH_GUIDANCE = "Finish the task before you end your turn. When you say you will take a step, take it in the same reply with a tool call. End your turn only when the work is done and checked, or when you need the user's decision; then name the concrete blocker or question.";
-const LOCAL_SEARCH_GUIDANCE = "For local shell searches, use `rg` for file contents and `fd` for file and directory names. Scope searches to the relevant paths and keep ignore rules enabled. Use `grep` or `find` for these searches only if the corresponding preferred command is unavailable. Before falling back, confirm unavailability with `command -v rg` or `command -v fd`; an empty search result is not unavailability.";
+function usesPowerShell(runtime: CloudThinkerRuntime): boolean {
+	if (process.platform !== "win32") return false;
+	const active = runtime.pi.getActiveTools();
+	return active.includes("powershell") && !active.includes("bash");
+}
+
+function localSearchGuidance(runtime: CloudThinkerRuntime): string {
+	const probe = usesPowerShell(runtime) ? "Get-Command rg` or `Get-Command fd" : "command -v rg` or `command -v fd";
+	return `For local shell searches, use \`rg\` for file contents and \`fd\` for file and directory names. Scope searches to the relevant paths and keep ignore rules enabled. Use \`grep\` or \`find\` for these searches only if the corresponding preferred command is unavailable. Before falling back, confirm unavailability with \`${probe}\`; an empty search result is not unavailability.`;
+}
 
 export function sandboxLayout(runtime: CloudThinkerRuntime): string {
 	if (!runtime.session) return "";
@@ -43,7 +52,7 @@ export function sandboxLayout(runtime: CloudThinkerRuntime): string {
 
 export function buildPromptBlock(runtime: CloudThinkerRuntime): string {
 	if (!runtime.cloudEnabled) {
-		return `<cloudthinker>\nYou are the \`cloudthinker agent\` running in the developer's terminal. Cloud is off, so workspace tools and CloudThinker delegation are unavailable; local tools remain available. The user can enable Cloud with /cloud on.\n${FINISH_GUIDANCE}\n${LOCAL_SEARCH_GUIDANCE}\n</cloudthinker>`;
+		return `<cloudthinker>\nYou are the \`cloudthinker agent\` running in the developer's terminal. Cloud is off, so workspace tools and CloudThinker delegation are unavailable; local tools remain available. The user can enable Cloud with /cloud on.\n${FINISH_GUIDANCE}\n${localSearchGuidance(runtime)}\n</cloudthinker>`;
 	}
 	const lines: string[] = [];
 	if (runtime.identity) {
@@ -56,11 +65,11 @@ export function buildPromptBlock(runtime: CloudThinkerRuntime): string {
 	lines.push(
 		"You are the `cloudthinker agent` running in the developer's terminal. The bundled pi documentation applies.",
 		"You work in exactly two environments:",
-		"1. This machine: the developer's own computer and the current directory. Local tools (bash, read, write, edit, grep, find, ls) run here. It holds NO cloud credential, and you never ask the user for one.",
+		`1. This machine: the developer's own computer and the current directory. Local tools (${usesPowerShell(runtime) ? "powershell" : "bash"}, read, write, edit, grep, find, ls) run here. It holds NO cloud credential, and you never ask the user for one.`,
 		`2. The workspace machine: CloudThinker's machine in the cloud that the workspace owns. Only ${CT_SANDBOX_READ} and ${CT_SANDBOX_WRITE} run there, with a workspace Connection's credential injected for the run; the credential never leaves the cloud and never reaches this machine.${sandboxLayout(runtime)}`,
 		`Local tools use this machine's filesystem; workspace tools use the cloud filesystem. Paths returned by an API are not necessarily local files or mounts.`,
 		FINISH_GUIDANCE,
-		LOCAL_SEARCH_GUIDANCE,
+		localSearchGuidance(runtime),
 		MENTION_GUIDANCE,
 		`Connected workspace Connections: ${neutralizeBlockTags(runtime.connectedPrefixes.join(", ")) || "none"}. A Connection is a credential the workspace machine can use, not a third environment.`,
 	);

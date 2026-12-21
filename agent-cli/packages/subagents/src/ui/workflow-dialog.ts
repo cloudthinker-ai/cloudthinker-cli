@@ -1,45 +1,3 @@
-/**
- * workflow-dialog.ts — the `/agents → Workflows` two-pane inspector.
- *
- * ```
- *  review-changes
- *  Review changed files across dimensions              3/7 agents · 1m12s
- *
- *  ╭ Phases ──────────┬ Verify · 1 agent ──────────────────────────────╮
- *  │ ❯ ✔ Review   3/3 │ ❯ ◌ verify:auth.ts · attempt 2 · waiting 8s    │
- *  │   2 Verify   1/2 │                                                │
- *  │   3 Report       │                                                │
- *  ╰──────────────────┴────────────────────────────────────────────────╯
- *  ↑↓ select · ⏎ open · f filter · x stop · esc close · c convo
- * ```
- *
- * Opening an agent swaps the panes: that phase's agents move left and the
- * right becomes the agent's Prompt / Activity / Outcome detail.
- *
- * A phase with no agents yet shows its number and nothing else. The single-pane
- * layout this replaced spelled that out as "Not started yet"; the left pane is
- * too narrow to hold the words, and a numbered row with no count says it.
- *
- * **The glyphs are not the card's glyphs.** `workflow-card.ts` keys off the raw
- * entry `state`; this file keys off the *derived* `displayState(entry, active)`
- * and splits cases the card cannot see — skipped, blocked, queued and
- * interrupted all render as a plain ✘ or ⟳ inline but are distinct here. `◌`
- * (U+25CC) appears only in this file, and a running row animates a spinner where
- * the card draws a static `⟳`.
- *
- * **The phases pane is stranger still**: a phase that has not finished shows
- * *its number*, not a glyph. That is deliberate, recovered behaviour.
- *
- * **The layout is pure.** `layoutWorkflowDialog` returns coloured segments and
- * `handleWorkflowDialogKey` maps a keypress to the next state plus an optional
- * action; neither touches a theme, a terminal, or the workflow runtime. The
- * `WorkflowDialog` component is the thin shell that wires those to `ctx.ui`, and
- * the runtime side arrives as an injected `WorkflowDialogActions`.
- *
- * All state derivation lives in `src/workflow/progress.ts`; this file only
- * arranges what that module returns.
- */
-
 import {
   type Component,
   matchesKey,
@@ -78,50 +36,24 @@ import {
 } from "./workflow-card.ts";
 import { windowRange } from "./window.ts";
 
-/** Fallback width when the caller does not know the terminal's. */
 const DEFAULT_WIDTH = 80;
 
 
-/** Inner width of the left pane at any comfortable terminal size. */
 const LEFT_PANE_WIDTH = 18;
 
-/**
- * Most rows the frame will ever draw between its top and bottom edges.
- *
- * A cap, not a height: the box sizes itself to what it holds, and this is where
- * it stops growing so a 200-agent fan-out scrolls inside the pane instead of
- * pasting 200 rows into the conversation.
- */
 export const DEFAULT_PANE_BODY_ROWS = 22;
-/**
- * Fewest rows the frame will draw.
- *
- * Below this a pane stops reading as a pane, and the box would resize on
- * nearly every keypress — most phases hold a handful of agents, so a floor here
- * absorbs the ordinary movement and leaves the height alone.
- */
 export const MIN_PANE_BODY_ROWS = 6;
-/** Prompt lines shown before `expand` is offered. */
 export const PROMPT_COLLAPSED_LINES = 4;
-/** Spinner cadence. Unlike the card's 1s header tick, this row really animates. */
 export const WORKFLOW_DIALOG_SPINNER_MS = 80;
 
-/* ------------------------------------------------------------------------- *
- * Glyphs
- * ------------------------------------------------------------------------- */
 
 export interface WorkflowDialogGlyphs {
   tick: string;
   cross: string;
-  /** `◌` — queued or interrupted. The card has no row that draws this. */
   queued: string;
-  /** `figures.pointer` — the selected row in either pane. */
   pointer: string;
-  /** Marks whichever pane currently owns j/k. */
   focus: string;
-  /** Running rows cycle these. */
   spinner: readonly string[];
-  /** The pane frame: corners, edges and the tee where the two panes meet. */
   box: {
     topLeft: string;
     topRight: string;
@@ -132,9 +64,7 @@ export interface WorkflowDialogGlyphs {
     topTee: string;
     bottomTee: string;
   };
-  /** Trailing marker on a title the pane was too narrow to hold. */
   ellipsis: string;
-  /** How the footer names the arrow keys and Enter. */
   upDown: string;
   enter: string;
 }
@@ -161,7 +91,6 @@ export const UNICODE_DIALOG_GLYPHS: WorkflowDialogGlyphs = {
   enter: "⏎",
 };
 
-/** The ASCII tier, one column per glyph so the panes stay aligned either way. */
 export const ASCII_DIALOG_GLYPHS: WorkflowDialogGlyphs = {
   tick: ASCII_GLYPHS.tick,
   cross: ASCII_GLYPHS.cross,
@@ -184,12 +113,6 @@ export const ASCII_DIALOG_GLYPHS: WorkflowDialogGlyphs = {
   enter: "enter",
 };
 
-/**
- * The recovered dialog mapping — keyed on the *display* state.
- *
- * Claude Code's `permission` colour has no pi equivalent; a blocked agent is
- * waiting on the user, so it maps to `warning` (selection maps to `accent`).
- */
 export function dialogRowGlyph(
   state: WorkflowDisplayState,
   glyphs: WorkflowDialogGlyphs,
@@ -212,14 +135,7 @@ export function dialogRowGlyph(
   }
 }
 
-/* ------------------------------------------------------------------------- *
- * Verbatim copy
- * ------------------------------------------------------------------------- */
 
-/**
- * Claude Code's own strings. Kept together and named so a reader can see at a
- * glance which surface each belongs to, and so none drifts under an edit.
- */
 export const WORKFLOW_DIALOG_COPY = {
   waitingForSlot: "Waiting for an agent slot.",
   availableOnceStarted: "Available once the agent starts.",
@@ -232,25 +148,11 @@ export const WORKFLOW_DIALOG_COPY = {
   noAgents: "No agents",
 } as const;
 
-/* ------------------------------------------------------------------------- *
- * State
- * ------------------------------------------------------------------------- */
 
-/**
- * Which of the two drill-down levels is showing.
- *
- * `phases` is the overview — phases on the left, the selected phase's agents on
- * the right. `agent` is the subview reached by opening one: the same phase's
- * agents move to the left pane and the right pane becomes that agent's detail.
- * The panes never change count, only what they hold, which is what makes the
- * frame stay put as you drill in and back out.
- */
 export type WorkflowDialogLevel = "phases" | "agent";
 
-/** `all`, or exactly one display state. */
 export type WorkflowDialogFilter = "all" | WorkflowDisplayState;
 
-/** The order `f` cycles through. */
 export const WORKFLOW_DIALOG_FILTERS: readonly WorkflowDialogFilter[] = [
   "all",
   "running",
@@ -263,7 +165,6 @@ export const WORKFLOW_DIALOG_FILTERS: readonly WorkflowDialogFilter[] = [
 ];
 
 export interface WorkflowDialogState {
-  /** Raw selection; `clampedPhase` is what actually renders. */
   selectedPhase: number;
   selectedAgent: number;
   level: WorkflowDialogLevel;
@@ -281,53 +182,29 @@ export function initialWorkflowDialogState(initialPhaseIndex = 0): WorkflowDialo
   };
 }
 
-/** Everything the dialog reads about a run, so it can be driven from a stub. */
 export interface WorkflowDialogSource {
   progress: readonly WorkflowEntry[];
   task: WorkflowCardTask;
   meta?: WorkflowMeta;
-  /** Agents the runtime has scheduled, which can exceed those that reported. */
   agentCount?: number;
 }
 
 export interface WorkflowDialogInput extends WorkflowDialogSource {
   state: WorkflowDialogState;
-  /**
-   * Which actions the caller actually wired. Absent keys default to available,
-   * so layout tests and read-only callers keep the full footer; a caller that
-   * wires only some actions passes the map so the hints stay truthful.
-   */
   available?: Partial<Record<keyof WorkflowDialogActions, boolean>>;
   now?: number;
-  /** The *terminal* width; the content width is derived from it. */
   width?: number;
   ascii?: boolean;
   spinnerFrame?: number;
-  /**
-   * Most rows the frame may use, overriding {@link DEFAULT_PANE_BODY_ROWS}.
-   *
-   * The frame still sizes to its content and still respects
-   * {@link MIN_PANE_BODY_ROWS}; this only moves the ceiling.
-   */
   bodyRows?: number;
 }
 
-/** The actions the dialog needs from the workflow runtime, injected. */
 export interface WorkflowDialogActions {
   onKill?(): void;
   onPause?(): void;
   onResume?(): void;
-  /** `index` is the entry's stable `index`, not its row position. */
   onSkipAgent?(index: number): void;
   onRetryAgent?(index: number): void;
-  /**
-   * Open the selected agent's conversation.
-   *
-   * `recordId` is the manager's id for the child, which the entry carries once
-   * the host has reported one — the dialog knows nothing about sessions, so
-   * what happens to an id whose record has since been swept is the caller's to
-   * say. The only key here that shows something rather than changing the run.
-   */
   onOpenAgent?(recordId: string): void;
 }
 
@@ -344,15 +221,12 @@ export interface ResolvedWorkflowDialog {
   groups: PhaseGroup[];
   clampedPhase: number;
   clampedAgent: number;
-  /** The selected phase's agents, after the state filter. */
   visibleAgents: WorkflowAgentEntry[];
   selectedEntry: WorkflowAgentEntry | undefined;
-  /** False once the run stops — which is what turns live agents "interrupted". */
   workflowActive: boolean;
   paused: boolean;
 }
 
-/** Content width. The 6 columns are the dialog's border and padding. */
 export function workflowDialogContentWidth(terminalWidth: number): number {
   return Math.max(12, terminalWidth - 6);
 }
@@ -360,13 +234,6 @@ export function workflowDialogContentWidth(terminalWidth: number): number {
 const clampIndex = (index: number, length: number) =>
   length === 0 ? 0 : Math.min(Math.max(0, Math.trunc(index)), length - 1);
 
-/**
- * Settle the selection against the data actually present.
- *
- * Selection is stored raw and clamped on read, so a phase finishing (and its
- * agents dropping out of a filtered view) never leaves the cursor pointing past
- * the end — the same trick `fleet-list.ts` plays, minus the mutation.
- */
 export function resolveWorkflowDialog(input: WorkflowDialogInput): ResolvedWorkflowDialog {
   const groups = buildPhaseGroups(input.progress, input.meta?.phases);
   const workflowActive = input.task.status === "running" || input.task.status === "paused";
@@ -389,18 +256,7 @@ export function resolveWorkflowDialog(input: WorkflowDialogInput): ResolvedWorkf
   };
 }
 
-/* ------------------------------------------------------------------------- *
- * Row pieces
- * ------------------------------------------------------------------------- */
 
-/**
- * The `·`-separated annotations between an agent's label and its stats.
- *
- * These say *why* a row looks the way it does — a retry and its cause, a cache
- * hit replayed from the resume journal, how long a queued agent has been
- * waiting. The stat tail (agentType, model, tokens, tool calls, duration) is the
- * card's and is appended after.
- */
 export function subStatusAnnotations(
   entry: WorkflowAgentEntry,
   state: WorkflowDisplayState,
@@ -421,7 +277,6 @@ export function subStatusAnnotations(
 
 const lineWidth = (line: WorkflowCardLine) => line.reduce((sum, s) => sum + visibleWidth(s.text), 0);
 
-/** Place `right` flush to `width`, cutting `left` first so the stats survive. */
 function rightAlign(left: WorkflowCardLine, right: WorkflowCardLine, width: number): WorkflowCardLine {
   const rightWidth = lineWidth(right);
   const clampedLeft = clampLine(left, Math.max(0, width - rightWidth - 1));
@@ -429,52 +284,27 @@ function rightAlign(left: WorkflowCardLine, right: WorkflowCardLine, width: numb
   return clampLine([...clampedLeft, { text: " ".repeat(gap) }, ...right], width);
 }
 
-/* ------------------------------------------------------------------------- *
- * The pane frame
- * ------------------------------------------------------------------------- */
 
-/**
- * Inner width of the left pane.
- *
- * Fixed rather than proportional at usable terminal sizes: the left pane holds
- * short labels (a phase title, an agent label) and the right pane holds
- * everything that actually needs room, so giving the left a share of a wide
- * terminal would only pad it. It gives way on a narrow one.
- */
 export function leftPaneWidth(width: number): number {
-  // The two cells share everything except the three border columns, and the
-  // right one must keep at least a column — so the left is capped by what it
-  // can take without squeezing the right out and tearing the frame.
   const available = Math.max(2, width - 3);
   return Math.max(1, Math.min(LEFT_PANE_WIDTH, Math.floor(available / 3), available - 1));
 }
 
-/** Fill a title out to the cell width with rule, so the corners stay put. */
 function padTitle(line: WorkflowCardLine, width: number, horizontal: string): WorkflowCardLine {
   const gap = Math.max(0, width - lineWidth(line));
   return gap > 0 ? [...line, { text: horizontal.repeat(gap), color: "dim" }] : line;
 }
 
-/** One pane row, padded to exactly `width` so the frame stays vertical. */
 function padCell(line: WorkflowCardLine, width: number): WorkflowCardLine {
   const clamped = clampLine(line, width);
   const gap = Math.max(0, width - lineWidth(clamped));
   return gap > 0 ? [...clamped, { text: " ".repeat(gap) }] : clamped;
 }
 
-/** A title as it sits in the frame's top edge: ` Title ` then rule to `width`. */
 function frameTitle(title: string, width: number, glyphs: WorkflowDialogGlyphs): WorkflowCardSegment[] {
   const room = Math.max(0, width - 2);
-  // Truncated with the marker rather than simply cut: `Discover · 1 ag…` has to
-  // read as "there was more", not as a title that happens to end oddly. Pi's
-  // own truncation does the width arithmetic, including wide characters; its
-  // ellipsis arrives wrapped in resets, which are stripped for the same reason
-  // `clampLine` strips them — the layout stays plain text until it is themed.
   const shown = stripTerminalSequences(truncateToWidth(title, room, glyphs.ellipsis));
   const rule = Math.max(0, width - visibleWidth(shown) - 2);
-  // Clamped as well as computed: at a terminal narrow enough that `room` hits
-  // zero the marker alone is already wider than the cell, and a title that
-  // overflows tears the frame open on every row below it.
   return clampLine(
     [
       { text: " ", color: "dim" },
@@ -485,13 +315,6 @@ function frameTitle(title: string, width: number, glyphs: WorkflowDialogGlyphs):
   );
 }
 
-/**
- * Draw the two panes into one framed block.
- *
- * Both columns are padded to `bodyRows` so the frame is the same height however
- * much either side holds — a box that grew and shrank as you moved the
- * selection would make the whole dialog jump.
- */
 function paneFrame(options: {
   leftTitle: string;
   rightTitle: string;
@@ -535,21 +358,15 @@ function paneFrame(options: {
   return lines;
 }
 
-/* ------------------------------------------------------------------------- *
- * Detail sections
- * ------------------------------------------------------------------------- */
 
-/** Split a preview into lines, treating an empty preview as absent. */
 const previewLines = (preview: string | undefined) => (preview ? preview.split("\n") : []);
 
-/** What the Activity body says. There is a count of tool calls, never a list. */
 function activityBody(entry: WorkflowAgentEntry, state: WorkflowDisplayState): string {
   if (state === "queued") return WORKFLOW_DIALOG_COPY.availableOnceStarted;
   if ((entry.toolCalls ?? 0) > 0) return WORKFLOW_DIALOG_COPY.noTranscript;
   return isLive(entry) ? WORKFLOW_DIALOG_COPY.noToolCallsYet : WORKFLOW_DIALOG_COPY.noToolCalls;
 }
 
-/** What the Outcome body says, which is a different sentence for every state. */
 function outcomeBody(entry: WorkflowAgentEntry, state: WorkflowDisplayState): string {
   switch (state) {
     case "skipped":
@@ -568,18 +385,7 @@ function outcomeBody(entry: WorkflowAgentEntry, state: WorkflowDisplayState): st
   }
 }
 
-/* ------------------------------------------------------------------------- *
- * Layout
- * ------------------------------------------------------------------------- */
 
-/**
- * Which of the per-agent actions the selected row can currently take.
- *
- * The window for both is the one in which the agent's `agent()` call is still
- * unanswered. Skip covers that whole window; retry needs a child to stop and
- * start again, so it begins only once one exists. Once the call has settled its
- * value is already the script's, and there is nothing either key could change.
- */
 export function agentActions(
   entry: WorkflowAgentEntry | undefined,
   workflowActive: boolean,
@@ -589,7 +395,6 @@ export function agentActions(
   return { skip: state === "queued" || state === "running", retry: state === "running" };
 }
 
-/** Status word the detail pane leads with, one per display state. */
 function statusWord(state: WorkflowDisplayState): string {
   switch (state) {
     case "done": return "Completed";
@@ -602,7 +407,6 @@ function statusWord(state: WorkflowDisplayState): string {
   }
 }
 
-/** `Prompt · 5 lines · ⏎ expand` — a detail heading and its dim suffixes. */
 function detailHeading(title: string, suffixes: readonly string[], width: number): WorkflowCardLine {
   const line: WorkflowCardLine = [{ text: " " }, { text: title, color: "muted", bold: true }];
   for (const suffix of suffixes) {
@@ -611,11 +415,9 @@ function detailHeading(title: string, suffixes: readonly string[], width: number
   return clampLine(line, width);
 }
 
-/** A detail body line, indented under its heading. */
 const detailBody = (text: string, width: number): WorkflowCardLine =>
   clampLine([{ text: `   ${text}`, color: "dim" }], width);
 
-/** The row for one agent, as it appears in whichever pane is listing agents. */
 function agentRow(options: {
   entry: WorkflowAgentEntry;
   selected: boolean;
@@ -636,8 +438,6 @@ function agentRow(options: {
     { text: " " },
     { text: entry.label, color: selected ? "accent" : undefined },
   ];
-  // The narrow pane holds the label and nothing else; there is no room for a
-  // stat tail, and clamping one would just spend columns on a truncated word.
   if (options.compact) return clampLine(head, width);
 
   const model = formatModel(entry);
@@ -645,40 +445,25 @@ function agentRow(options: {
   for (const part of [...subStatusAnnotations(entry, display, options.now), ...rowStatSegments(entry)]) {
     head.push({ text: " · ", color: "dim" }, { text: part, color: "dim" });
   }
-  // The duration sits flush right, so a column of rows reads as a column of
-  // durations rather than as ragged text.
   const duration = entry.durationMs ? [{ text: `${formatDuration(entry.durationMs)} `, color: "dim" as const }] : [];
   return duration.length > 0 ? rightAlign(head, duration, width) : clampLine(head, width);
 }
 
-/** The agent row's dot-separated tail. The model is not in it — it leads. */
 function rowStatSegments(entry: WorkflowAgentEntry): string[] {
   return entry.tokens ? [`${formatCompactTokens(entry.tokens)} tok`] : [];
 }
 
-/**
- * Build the dialog.
- *
- * Two panes side by side inside one frame, and two levels of depth: phases with
- * the selected phase's agents beside them, then — on opening one — those agents
- * with the selected agent's detail beside them. The frame is a fixed height so
- * the dialog does not jump as the selection moves through runs of very
- * different sizes.
- */
 export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLine[] {
   const glyphs = input.ascii ? ASCII_DIALOG_GLYPHS : UNICODE_DIALOG_GLYPHS;
   const width = workflowDialogContentWidth(input.width ?? DEFAULT_WIDTH);
   const now = input.now ?? Date.now();
   const view = resolveWorkflowDialog(input);
   const { state } = input;
-  // What the panes may *hold*; the frame's actual height is settled below, once
-  // there is something to measure.
   const capacity = Math.max(MIN_PANE_BODY_ROWS, input.bodyRows ?? DEFAULT_PANE_BODY_ROWS);
   const spinnerFrame = input.spinnerFrame ?? 0;
 
   const lines: WorkflowCardLine[] = [];
 
-  // ---- Header: the run's name, then its description with the stats flush right.
   const head = header(input.task, input.meta, view.groups, input.agentCount ?? 0, now);
   lines.push(clampLine([{ text: " " }, { text: head.name, color: "toolTitle", bold: true }], width));
   lines.push(
@@ -696,7 +481,6 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
   const inPhases = state.level === "phases";
   const entry = view.selectedEntry;
 
-  // ---- The pane listing phases, shown only at the overview level.
   const phaseRows: WorkflowCardLine[] = [];
   const digits = String(view.groups.length).length;
   const phases = windowRange(view.clampedPhase, view.groups.length, capacity);
@@ -708,8 +492,6 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
       : group!.status === "done" ? "success"
       : group!.status === "failed" ? "error"
       : "dim";
-    // An unfinished phase shows its number where a finished one shows a glyph —
-    // so the list doubles as a numbered plan of the run.
     const glyph =
       group!.status === "done" ? glyphs.tick
       : group!.status === "failed" ? glyphs.cross
@@ -730,8 +512,6 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
     );
   }
 
-  // ---- The pane listing this phase's agents. It is the right pane at the
-  // overview level and the left pane in the subview, so it is built once.
   const agentPaneWidth = inPhases ? rightWidth : leftWidth;
   const agentRows: WorkflowCardLine[] = [];
   if (view.visibleAgents.length === 0) {
@@ -754,12 +534,9 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
     }
   }
 
-  // ---- The detail pane, in the subview only.
   const detailRows: WorkflowCardLine[] = [];
   if (!inPhases && entry) {
     const display = displayState(entry, view.workflowActive);
-    // Prefers the canonical `provider/model-id` here — two providers can serve
-    // models whose short names read alike, and this pane has the width for it.
     const model = formatModel(entry, { canonical: true });
     detailRows.push(
       clampLine(
@@ -772,13 +549,7 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
         rightWidth,
       ),
     );
-    // Rebuilt rather than filtered out of `agentStatSegments`: the model and the
-    // agent type are already on the line above, and the token count wants its
-    // unit here exactly as it has one in the row.
     const stats: string[] = [];
-    // The thinking level lives here rather than on the tight card row: it is
-    // per-agent configuration, which is what someone opening this pane came to
-    // see, and `thinking: medium` on every row of a fan-out would be noise.
     const thinking = formatThinking(entry);
     if (thinking) stats.push(thinking);
     if (entry.tokens) stats.push(`${formatCompactTokens(entry.tokens)} tok`);
@@ -802,7 +573,6 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
     } else {
       const shown = collapsed ? prompt.slice(0, PROMPT_COLLAPSED_LINES) : prompt;
       for (const text of shown) detailRows.push(detailBody(text, rightWidth));
-      // Named rather than silently cut: the reader has to know the prompt goes on.
       if (collapsed) {
         const hidden = prompt.length - PROMPT_COLLAPSED_LINES;
         detailRows.push(detailBody(`${glyphs.ellipsis} ${hidden} more line${hidden === 1 ? "" : "s"}`, rightWidth));
@@ -822,23 +592,17 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
 
     detailRows.push([]);
     detailRows.push(detailHeading("Outcome", [], rightWidth));
-    // Wrapped, not clamped: the outcome is the thing the reader came for, and
-    // cutting it at the pane edge would hide the half that matters.
     for (const text of wrapTextWithAnsi(outcomeBody(entry, display), Math.max(1, rightWidth - 4))) {
       detailRows.push(detailBody(text, rightWidth));
     }
   }
 
   const phaseTitle = view.groups[view.clampedPhase]?.title ?? "Phases";
-  // With a filter on, the count is of what survived it — so the title says
-  // which filter, rather than leaving "3 agents" looking like the whole phase.
   const shown = view.visibleAgents.length;
   const agentPaneTitle =
     state.filter === "all" ?
       `${phaseTitle} · ${shown} agent${shown === 1 ? "" : "s"}`
     : `${phaseTitle} · ${shown} ${state.filter}`;
-  // Indented one column, so the frame's left edge lines up under the name and
-  // the description rather than hanging off the edge of them.
   const leftRows = inPhases ? phaseRows : agentRows;
   const rightRows = inPhases ? agentRows : detailRows;
   lines.push(
@@ -848,20 +612,11 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
       leftRows,
       rightRows,
       width: width - 1,
-      // Tall enough for whichever pane holds more, and no taller. Both panes
-      // were built against `capacity`, so neither can exceed it and nothing
-      // measured here is ever cut by the frame it is sizing.
       bodyRows: Math.min(capacity, Math.max(MIN_PANE_BODY_ROWS, leftRows.length, rightRows.length)),
       glyphs,
     }).map(line => [{ text: " " }, ...line]),
   );
 
-  // ---- Key hints ----
-  // Only the actions the run can currently take, so the footer never advertises
-  // a key that does nothing. Gated on `available` as well as run state: a caller
-  // that wires only some of the actions must not get a footer advertising keys
-  // that do nothing. Omitting `available` entirely keeps every hint, which is
-  // what the layout tests want.
   const can = (action: keyof WorkflowDialogActions) => input.available?.[action] ?? true;
   const hints: string[] = [];
   if (inPhases) {
@@ -881,16 +636,7 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
   else if (view.workflowActive && can("onPause")) hints.push("p pause");
   if (view.workflowActive && can("onKill")) hints.push("x stop");
   hints.push(inPhases ? "esc close" : "esc back");
-  // Advertised at BOTH levels, because the key works at both: the selected row
-  // is the one marked in the agents pane either way. Gated on the entry having
-  // a record id, so a row whose child has not been issued one — a queued agent,
-  // a replayed one — does not promise a conversation that does not exist.
-  //
   // Last, and abbreviated, for one reason: the footer is clamped rather than
-  // wrapped, so whatever sits at the end is what an 80-column terminal drops.
-  // This is the only hint here that can be dropped without stranding the
-  // reader — every other key either moves the cursor, changes the run, or is
-  // the way out — so it is the one that goes over the edge first.
   if (view.selectedEntry?.recordId !== undefined && can("onOpenAgent")) {
     hints.push("c convo");
   }
@@ -899,35 +645,17 @@ export function layoutWorkflowDialog(input: WorkflowDialogInput): WorkflowCardLi
   return lines;
 }
 
-/* ------------------------------------------------------------------------- *
- * Keys
- * ------------------------------------------------------------------------- */
 
 const nextFilter = (filter: WorkflowDialogFilter): WorkflowDialogFilter =>
   WORKFLOW_DIALOG_FILTERS[(WORKFLOW_DIALOG_FILTERS.indexOf(filter) + 1) % WORKFLOW_DIALOG_FILTERS.length]!;
 
-/**
- * Map a keypress to the next state and, where the key is an action, what the
- * caller should do about it. Pure: `undefined` means "not ours".
- *
- * Movement clamps at both ends rather than wrapping — a long agent list should
- * not jump back to the top under a held `j`.
- */
 export function handleWorkflowDialogKey(
   data: string,
   state: WorkflowDialogState,
   view: ResolvedWorkflowDialog,
 ): { state: WorkflowDialogState; action?: WorkflowDialogAction } | undefined {
-  // Ctrl+C is the reflex for backing out of a full-screen overlay, so it closes
-  // outright from EITHER level — the conversation viewer's #255 fix, which this
-  // dialog is reached the same way as. Deliberately not folded into the `esc`
-  // branch below: stepping back a level on the reflex key still leaves the
-  // overlay on screen, which is the stuck feeling the key exists to avoid.
   if (matchesKey(data, "ctrl+c")) return { state, action: { kind: "cancel" } };
 
-  // Back one level before out of the dialog: `esc` in the subview returns to
-  // the overview, and only closes from there. Anything else would make a wrong
-  // turn cost the whole dialog.
   if (matchesKey(data, "escape") || matchesKey(data, "q")) {
     if (state.level === "agent") return { state: { ...state, level: "phases", promptExpanded: false } };
     return { state, action: { kind: "cancel" } };
@@ -942,19 +670,13 @@ export function handleWorkflowDialogKey(
     const delta = down ? 1 : -1;
     if (state.level === "phases") {
       const next = clampIndex(view.clampedPhase + delta, view.groups.length);
-      // Changing phase re-points the agent list at a different set of rows, so
-      // the old row index would be meaningless.
       return { state: next === view.clampedPhase ? state : { ...state, selectedPhase: next, selectedAgent: 0 } };
     }
     return { state: { ...state, selectedAgent: clampIndex(view.clampedAgent + delta, view.visibleAgents.length) } };
   }
 
-  // One key, two jobs, because the two levels are what it means at each: open
-  // the selected phase's agents, then expand the prompt of the one you opened.
   if (matchesKey(data, "enter") || matchesKey(data, "right")) {
     if (state.level === "phases") {
-      // Nothing to open, so nothing happens — entering an empty pane would
-      // strand the reader in a subview with no rows and no detail.
       if (view.visibleAgents.length === 0) return { state };
       return { state: { ...state, level: "agent", promptExpanded: false } };
     }
@@ -964,24 +686,16 @@ export function handleWorkflowDialogKey(
     return { state: { ...state, promptExpanded: !state.promptExpanded } };
   }
 
-  // The one key that opens something instead of changing the run, so unlike
-  // skip/retry it works at both levels and on a settled agent: reading what a
-  // finished child did is most of why anyone opens this dialog. A row with no
   // record id has no conversation to open, and falls through as unbound.
   if (matchesKey(data, "c")) {
     const recordId = view.selectedEntry?.recordId;
     return recordId === undefined ? undefined : { state, action: { kind: "open", recordId } };
   }
 
-  // The filter re-points the agent list, so it belongs to the level that shows
-  // the whole list rather than the one showing a single agent's detail.
   if (matchesKey(data, "f") && state.level === "phases") {
     return { state: { ...state, filter: nextFilter(state.filter), selectedAgent: 0 } };
   }
 
-  // Gated on the run being live, exactly as the footer's hints are. A settled
-  // run has nothing left to stop, and firing `kill` at one aborts a controller
-  // that is already done and reports a stop that never happened.
   if (matchesKey(data, "x")) return view.workflowActive ? { state, action: { kind: "kill" } } : undefined;
   if (matchesKey(data, "p")) {
     if (!view.workflowActive) return undefined;
@@ -998,17 +712,7 @@ export function handleWorkflowDialogKey(
   return undefined;
 }
 
-/* ------------------------------------------------------------------------- *
- * Rendering
- * ------------------------------------------------------------------------- */
 
-/**
- * The `/agents → Workflows` overlay.
- *
- * Deliberately thin: it owns the spinner timer and the theme, and delegates
- * everything else to the two pure functions above. `source` is re-read every
- * render so a live run updates in place without any subscription plumbing.
- */
 export class WorkflowDialog implements Component {
   private state: WorkflowDialogState;
   private spinnerFrame = 0;
@@ -1054,8 +758,6 @@ export class WorkflowDialog implements Component {
     const lines = layoutWorkflowDialog({
       ...this.source(),
       state: this.state,
-      // Derived from what was actually injected, so the footer advertises only
-      // the keys this dialog can service.
       available: {
         onKill: this.actions.onKill !== undefined,
         onPause: this.actions.onPause !== undefined,

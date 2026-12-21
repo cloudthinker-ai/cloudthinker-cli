@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Publish the monorepo's cli/ into the public source repo
-# github.com/cloudthinker-ai/cloudthinker-cli, whose release workflow publishes
-# the GitHub Releases on the same repo.
-#
-# The GitLab monorepo is the source of truth; this pushes a one-directional
-# snapshot so cargo-dist can cross-build + release it. Never edit the GitHub repo
-# by hand — it is a publish mirror.
-#
-# GitButler-safe: all work happens in a throwaway clone; the monorepo's own git is
-# only ever READ (rev-parse), never mutated.
-#
-# Requires: gh authenticated with an account that has push access to the repo
-# (e.g. `gh auth switch --user duc-cloudthinker`). Run: `make -C cli release-sync`.
 set -euo pipefail
 
 REPO="cloudthinker-ai/cloudthinker-cli"
@@ -47,7 +34,6 @@ if [ -e "$CLI_DIR/docs" ]; then
   exit 1
 fi
 
-# Preflight: the active gh account must be able to push to the release repo.
 push=$(gh api "/repos/$REPO" --jq '.permissions.push' 2>/dev/null || echo false)
 if [ "$push" != "true" ]; then
   echo "error: active gh account lacks push access to $REPO" >&2

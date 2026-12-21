@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# One-command customer pre-release: build the Linux CLI from the committed tree,
-# package it the way cargo-dist does, write a matching installer, smoke-test it,
-# and publish it as a GitHub pre-release with an unsigned installer. Use the direct install link.
-#
-#   cli/scripts/hotbuild v0.13.7-dev.3 [target...] [--dry-run]
-#
-# Targets default to the four Linux builds; gnu builds link against glibc 2.17.
-# The agent tarballs and the dist installer come from the latest stable release, so
-# the CLI uses the signed agent from that release; the installer gets this checkout's patch. Needs cargo-zigbuild, zig, gh, docker and xz.
 set -euo pipefail
 
 usage() {

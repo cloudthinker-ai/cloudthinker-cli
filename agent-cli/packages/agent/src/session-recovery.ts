@@ -16,13 +16,11 @@ interface RecoveryPrototype {
 }
 
 export function announceRemoteSession(session: SessionIdentity): void {
-	// Older remote clients can pass this private terminal sequence through unchanged.
 	process.stdout.write(`\x1b]6973;${session.getSessionId()}\x07`);
 }
 
 function recoveryCommand(session: SessionManager): string | undefined {
 	try {
-		// Pi normally skips empty sessions. Save one here so its printed ID can be reopened.
 		session.saveSession();
 		return formatResumeCommand(session);
 	} catch {
@@ -32,7 +30,7 @@ function recoveryCommand(session: SessionManager): string | undefined {
 
 function showRecovery(session: SessionManager, paused: boolean, remote: boolean): void {
 	const command = recoveryCommand(session);
-	if (remote) return; // The client prints after restoring the user's terminal.
+	if (remote) return;
 	const id = session.getSessionId();
 	const line = paused
 		? `Session ${id} paused. Return now with fg.${command ? ` Resume later with ${command}` : ""}`
@@ -40,7 +38,6 @@ function showRecovery(session: SessionManager, paused: boolean, remote: boolean)
 			? `Session ${id} saved. Resume with ${command}`
 			: `Session ${id} could not be saved. Start again with cloudthinker agent`;
 	try {
-		// Exit listeners run synchronously, and an SSH terminal may already be gone.
 		writeSync(2, `${line}\n`);
 	} catch {
 		// The terminal is no longer writable.

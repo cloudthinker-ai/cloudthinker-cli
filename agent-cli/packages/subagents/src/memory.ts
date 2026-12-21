@@ -1,37 +1,16 @@
-/**
- * memory.ts — Persistent agent memory: per-agent memory directories that persist across sessions.
- *
- * Memory scopes:
- *   - "user"    → getAgentDir()/agent-memory/{agent-name}/ (default ~/.pi/agent/agent-memory/, honors $PI_CODING_AGENT_DIR)
- *   - "project" → .pi/agent-memory/{agent-name}/
- *   - "local"   → .pi/agent-memory-local/{agent-name}/
- *
- * The user scope previously hardcoded ~/.pi/agent-memory/. That legacy location
- * is still honored (read + write) when it exists and the new location doesn't,
- * so existing memories aren't orphaned.
- */
-
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { MemoryScope } from "./types.ts";
 
-/** Maximum lines to read from MEMORY.md */
 const MAX_MEMORY_LINES = 200;
 
-/**
- * Returns true if a name contains characters not allowed in agent/skill names.
- * Uses a whitelist: only alphanumeric, hyphens, underscores, and dots (no leading dot).
- */
 export function isUnsafeName(name: string): boolean {
   if (!name || name.length > 128) return true;
   return !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name);
 }
 
-/**
- * Returns true if the given path is a symlink (defense against symlink attacks).
- */
 export function isSymlink(filePath: string): boolean {
   try {
     return lstatSync(filePath).isSymbolicLink();
@@ -40,10 +19,6 @@ export function isSymlink(filePath: string): boolean {
   }
 }
 
-/**
- * Safely read a file, rejecting symlinks.
- * Returns undefined if the file doesn't exist, is a symlink, or can't be read.
- */
 export function safeReadFile(filePath: string): string | undefined {
   if (!existsSync(filePath)) return undefined;
   if (isSymlink(filePath)) return undefined;
@@ -54,10 +29,6 @@ export function safeReadFile(filePath: string): string | undefined {
   }
 }
 
-/**
- * Resolve the memory directory path for a given agent + scope + cwd.
- * Throws if agentName contains path traversal characters.
- */
 export function resolveMemoryDir(agentName: string, scope: MemoryScope, cwd: string): string {
   if (isUnsafeName(agentName)) {
     throw new Error(`Unsafe agent name for memory directory: "${agentName}"`);
@@ -65,9 +36,6 @@ export function resolveMemoryDir(agentName: string, scope: MemoryScope, cwd: str
   switch (scope) {
     case "user": {
       const current = join(getAgentDir(), "agent-memory", agentName);
-      // Legacy location from when this path was hardcoded. Keep using it if it
-      // already holds this agent's memory and the new location hasn't been
-      // created yet — otherwise existing memories would be silently orphaned.
       const legacy = join(homedir(), ".pi", "agent-memory", agentName);
       if (!existsSync(current) && existsSync(legacy) && !isSymlink(legacy)) {
         return legacy;
@@ -81,13 +49,7 @@ export function resolveMemoryDir(agentName: string, scope: MemoryScope, cwd: str
   }
 }
 
-/**
- * Ensure the memory directory exists, creating it if needed.
- * Refuses to create directories if any component in the path is a symlink
- * to prevent symlink-based directory traversal attacks.
- */
 export function ensureMemoryDir(memoryDir: string): void {
-  // If the directory already exists, verify it's not a symlink
   if (existsSync(memoryDir)) {
     if (isSymlink(memoryDir)) {
       throw new Error(`Refusing to use symlinked memory directory: ${memoryDir}`);
@@ -97,12 +59,7 @@ export function ensureMemoryDir(memoryDir: string): void {
   mkdirSync(memoryDir, { recursive: true });
 }
 
-/**
- * Read the first N lines of MEMORY.md from the memory directory, if it exists.
- * Returns undefined if no MEMORY.md exists or if the path is a symlink.
- */
 export function readMemoryIndex(memoryDir: string): string | undefined {
-  // Reject symlinked memory directories
   if (isSymlink(memoryDir)) return undefined;
 
   const memoryFile = join(memoryDir, "MEMORY.md");
@@ -116,13 +73,8 @@ export function readMemoryIndex(memoryDir: string): string | undefined {
   return content;
 }
 
-/**
- * Build the memory block to inject into the agent's system prompt.
- * Also ensures the memory directory exists (creates it if needed).
- */
 export function buildMemoryBlock(agentName: string, scope: MemoryScope, cwd: string): string {
   const memoryDir = resolveMemoryDir(agentName, scope, cwd);
-  // Create the memory directory so the agent can immediately write to it
   ensureMemoryDir(memoryDir);
 
   const existingMemory = readMemoryIndex(memoryDir);
@@ -158,10 +110,6 @@ This memory persists across sessions. Use it to build up knowledge over time.`;
   return header + memoryContent + instructions;
 }
 
-/**
- * Build a read-only memory block for agents that lack write/edit tools.
- * Does NOT create the memory directory — agents can only consume existing memory.
- */
 export function buildReadOnlyMemoryBlock(agentName: string, scope: MemoryScope, cwd: string): string {
   const memoryDir = resolveMemoryDir(agentName, scope, cwd);
   const existingMemory = readMemoryIndex(memoryDir);

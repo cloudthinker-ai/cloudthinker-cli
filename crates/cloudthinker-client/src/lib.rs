@@ -1,9 +1,3 @@
-//! `cloudthinker-client` — the only hand-written crate that knows the wire.
-//!
-//! Everything the CLI needs to talk to CloudThinker: the typed `CtClient`, PKCE
-//! login, token storage/refresh, and the `CtError` taxonomy. Future TUI/MCP
-//! surfaces reuse this crate unchanged.
-
 mod agent_release;
 pub mod auth;
 pub mod automation_spec;
@@ -26,6 +20,7 @@ mod outposts;
 mod redact;
 pub use redact::Redactor;
 pub mod report;
+pub mod text_file;
 pub use outposts::OutpostStatus;
 mod retry;
 mod review_url;
