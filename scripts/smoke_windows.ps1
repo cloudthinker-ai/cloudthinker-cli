@@ -176,6 +176,7 @@ try {
     try {
         Remove-Item Env:CLOUDTHINKER_TOKEN -ErrorAction SilentlyContinue
         $msysBash = "C:\msys64\usr\bin\bash.exe"
+        $gitDirs = @($savedProgramFiles, $savedProgramFilesX86) | Where-Object { $_ } | ForEach-Object { Join-Path $_ "Git" } | Where-Object { Test-Path $_ }
         $cases = @(
             @{ name = "Git Bash"; shell = "bash"; expect = "shell=bash" },
             @{ name = "MSYS2 Bash"; shell = "bash"; expect = "shell=bash"; msys = $true },
@@ -184,15 +185,13 @@ try {
         )
         foreach ($case in $cases) {
             $env:Path = $savedPath
-            $env:ProgramFiles = $savedProgramFiles
-            ${env:ProgramFiles(x86)} = $savedProgramFilesX86
+            foreach ($dir in $gitDirs) { if (Test-Path "$dir.smoke-off") { Rename-Item "$dir.smoke-off" (Split-Path $dir -Leaf) } }
             if ($case.msys -and -not (Test-Path $msysBash)) {
                 Write-Host "agent turn: $($case.name) skipped, MSYS2 is not on this runner"
                 continue
             }
             if ($case.shell -eq "powershell" -or $case.msys) {
-                $env:ProgramFiles = $work
-                ${env:ProgramFiles(x86)} = $work
+                foreach ($dir in $gitDirs) { Rename-Item $dir "$(Split-Path $dir -Leaf).smoke-off" }
                 $env:Path = (($env:Path -split ';') | Where-Object {
                     $_ -and $_ -notmatch '\\(Git|msys64|cygwin64)\\' -and ($_ -match '\\System32$' -or -not (Test-Path (Join-Path $_ "bash.exe")))
                 }) -join ';'
@@ -210,6 +209,9 @@ try {
             }
             if ($LASTEXITCODE -ne 0 -or $answer -notmatch [regex]::Escape("smoke-agent-ok $($case.expect)")) {
                 $seen = (& where.exe bash.exe pwsh.exe powershell.exe 2>$null) -join ", "
+                $settings = Join-Path $env:USERPROFILE ".cloudthinker\agent\settings.json"
+                Write-Host "ProgramFiles=$env:ProgramFiles; Git Bash there: $(Test-Path (Join-Path $env:ProgramFiles 'Git\bin\bash.exe')); PATH=$env:Path"
+                if (Test-Path $settings) { Write-Host ("agent settings: " + (Get-Content -Raw $settings)) }
                 throw "agent turn in $($case.name) failed (exit $LASTEXITCODE; on PATH: $seen): $answer"
             }
             if ([System.IO.File]::ReadAllText($note) -cne "first`r`nstate=new`r`n") {
@@ -225,8 +227,7 @@ try {
             Write-Host "agent turn: saved login, $($case.name) command, background command, CRLF edit"
         }
         $env:Path = $savedPath
-        $env:ProgramFiles = $savedProgramFiles
-        ${env:ProgramFiles(x86)} = $savedProgramFilesX86
+        foreach ($dir in $gitDirs) { if (Test-Path "$dir.smoke-off") { Rename-Item "$dir.smoke-off" (Split-Path $dir -Leaf) } }
         New-Item -ItemType Directory -Force -Path (Join-Path $turn "src\deep") | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $turn "src\deep\App.cs"), "class App {}`r`n")
         $found = & {
@@ -241,8 +242,7 @@ try {
         Pop-Location
         $env:CLOUDTHINKER_TOKEN = "smoke"
         $env:Path = $savedPath
-        $env:ProgramFiles = $savedProgramFiles
-        ${env:ProgramFiles(x86)} = $savedProgramFilesX86
+        foreach ($dir in $gitDirs) { if (Test-Path "$dir.smoke-off") { Rename-Item "$dir.smoke-off" (Split-Path $dir -Leaf) } }
     }
 
     if ($env:SIGNED_RELEASE_TAG) {

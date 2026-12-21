@@ -60,7 +60,7 @@ export function isWslLauncher(path: string): boolean {
 function hasBash(shellPath: string | undefined): boolean {
 	try {
 		const { shell } = getShellConfig(shellPath);
-		return shellPath !== undefined || !isWslLauncher(shell);
+		return Boolean(shellPath) || !isWslLauncher(shell);
 	} catch {
 		return false;
 	}
