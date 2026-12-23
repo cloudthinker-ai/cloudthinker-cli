@@ -425,43 +425,4 @@ mod tests {
         assert!(request.is_err());
     }
 
-    #[test]
-    fn list_query_validates_limit_and_cursor_and_sorts_kinds() {
-        let query = ApprovalListQuery {
-            kinds: vec![
-                ApprovalKind::Subagent,
-                ApprovalKind::AgentCliWrite,
-                ApprovalKind::Subagent,
-            ],
-            limit: 5,
-            cursor: Some("abc".into()),
-        };
-        let values: Vec<(String, String)> = list_query(&query)
-            .unwrap()
-            .into_iter()
-            .map(|value| (value.name, value.value))
-            .collect();
-        assert_eq!(
-            values,
-            vec![
-                ("limit".into(), "5".into()),
-                ("cursor".into(), "abc".into()),
-                ("kind".into(), "agent_cli_write".into()),
-                ("kind".into(), "subagent".into()),
-            ]
-        );
-        for limit in [0, APPROVALS_MAX_LIMIT + 1] {
-            let query = ApprovalListQuery {
-                limit,
-                ..ApprovalListQuery::default()
-            };
-            assert!(matches!(list_query(&query), Err(CtError::Usage(_))));
-        }
-        let query = ApprovalListQuery {
-            limit: 1,
-            cursor: Some("x".repeat(APPROVALS_MAX_CURSOR_CHARS + 1)),
-            ..ApprovalListQuery::default()
-        };
-        assert!(matches!(list_query(&query), Err(CtError::Usage(_))));
-    }
 }

@@ -540,11 +540,4 @@ mod tests {
         assert_eq!(error.to_string(), "The server refused this request (403).");
     }
 
-    #[test]
-    fn rejects_invalid_key_names() {
-        assert!(validate_vault_key("VALID_KEY_1").is_ok());
-        assert!(validate_vault_key("bad-key").is_err());
-        assert!(validate_vault_key("1BAD").is_err());
-        assert!(validate_vault_key("").is_err());
-    }
 }

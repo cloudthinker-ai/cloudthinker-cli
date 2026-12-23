@@ -13,6 +13,10 @@
 		reverse_proxy {$BACKEND_UPSTREAM:backend:8000}
 	}
 
+	handle /ws/v1/docs/* {
+		reverse_proxy {$DOCS_SYNC_UPSTREAM:docs-sync:8090}
+	}
+
 	handle /ws/* {
 		reverse_proxy {$STREAM_GATEWAY_UPSTREAM:stream-gateway:8090}
 	}

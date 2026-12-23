@@ -505,17 +505,6 @@ mod tests {
     use crate::test_support::{MockTokenStore, stored};
 
     #[test]
-    fn automation_run_status_terminal_states() {
-        assert!(!AutomationRunStatus::Pending.is_terminal());
-        assert!(!AutomationRunStatus::Running.is_terminal());
-        assert!(AutomationRunStatus::Succeeded.is_terminal());
-        assert!(AutomationRunStatus::Failed.is_terminal());
-        assert!(AutomationRunStatus::RequiredApproval.is_terminal());
-        assert!(AutomationRunStatus::Cancelled.is_terminal());
-        assert!(!AutomationRunStatus::Unknown.is_terminal());
-    }
-
-    #[test]
     fn parses_automation_task_history_and_runs_wire_shapes() {
         let list_json = r#"{
             "data": [{

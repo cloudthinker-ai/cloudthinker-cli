@@ -71,6 +71,12 @@ pub struct PublicCall {
     pub all_pages: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationStatus {
+    pub id: String,
+    pub status: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]
 pub struct JsonDocument(serde_json::Value);
@@ -472,6 +478,16 @@ impl CtClient {
 impl JsonDocument {
     pub fn is_empty_object(&self) -> bool {
         self.0.as_object().is_some_and(serde_json::Map::is_empty)
+    }
+
+    pub fn operation_status(&self) -> Option<OperationStatus> {
+        let object = self.0.as_object()?;
+        let id = object.get("id")?.as_str()?;
+        let status = object.get("status")?.as_str()?;
+        Some(OperationStatus {
+            id: id.to_owned(),
+            status: status.to_owned(),
+        })
     }
 }
 

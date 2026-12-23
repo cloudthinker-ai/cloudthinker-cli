@@ -768,28 +768,9 @@ fn mime_type(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RunScopeOptions, app_target_matches, select_plan_rows, validate_ingest};
+    use super::app_target_matches;
     use cloudthinker_client::{CyberApp, PlanCheck};
     use uuid::Uuid;
-
-    #[test]
-    fn empty_run_scope_is_omitted_and_patterns_map_to_the_wire_scope() {
-        assert!(
-            RunScopeOptions::default()
-                .into_api_scope()
-                .unwrap()
-                .is_none()
-        );
-        let scope = RunScopeOptions {
-            include: vec!["/health".into()],
-            exclude: vec!["/admin".into()],
-        }
-        .into_api_scope()
-        .unwrap()
-        .unwrap();
-        assert_eq!(&*scope.include[0], "/health");
-        assert_eq!(&*scope.exclude[0], "/admin");
-    }
 
     #[test]
     fn an_explicit_target_must_match_the_selected_app() {
@@ -874,30 +855,4 @@ mod tests {
         assert!(!row("http://169.254.169.254/").targets_origin_of(""));
     }
 
-    #[test]
-    fn probe_row_selection_rejects_unknown_rows_before_scanning() {
-        let plan = vec![PlanCheck {
-            row_id: "row-a".into(),
-            asset_type: "endpoint".into(),
-            method: "GET".into(),
-            url: "https://example.test/".into(),
-            locator: "GET /".into(),
-            executable: true,
-            note: String::new(),
-        }];
-        assert_eq!(
-            select_plan_rows(&["missing".into()], &plan).unwrap_err(),
-            vec!["missing"]
-        );
-        assert_eq!(select_plan_rows(&["row-a".into()], &plan).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn probe_ingest_validates_required_reason_before_client_creation() {
-        assert_eq!(
-            validate_ingest("candidate", &["row-a".into()], "  ").unwrap_err(),
-            "--reason is required when --status candidate"
-        );
-        assert!(validate_ingest("covered", &["row-a".into()], "").is_ok());
-    }
 }

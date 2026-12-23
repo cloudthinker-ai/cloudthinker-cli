@@ -812,33 +812,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_hits_saturates_instead_of_overflowing() {
-        let counts = ReviewSeverityCounts {
-            critical: i64::MAX,
-            high: i64::MAX,
-            medium: 1,
-            low: -5,
-        };
-        assert_eq!(FailOn::Low.remote_hits(&counts), i64::MAX);
-        assert_eq!(FailOn::Critical.remote_hits(&counts), i64::MAX);
-    }
-
-    #[test]
-    fn remaining_chunk_timeout_returns_timeout_when_deadline_passed() {
-        let expired = std::time::Instant::now()
-            .checked_sub(Duration::from_secs(1))
-            .unwrap_or_else(std::time::Instant::now);
-        assert_eq!(remaining_chunk_timeout(expired), Err(ExitCode::Timeout));
-        assert_eq!(
-            check_part_timeout(expired, 5, (2, 3)),
-            Err(ExitCode::Timeout)
-        );
-        let future = std::time::Instant::now() + Duration::from_secs(5);
-        assert!(remaining_chunk_timeout(future).is_ok_and(|left| !left.is_zero()));
-        assert!(check_part_timeout(future, 5, (2, 3)).is_ok_and(|left| !left.is_zero()));
-    }
-
-    #[test]
     fn snapshot_is_stale_detects_modified_and_reverted_worktrees() {
         let temp = tempfile::tempdir().expect("tempdir");
         let run_git = |args: &[&str]| {

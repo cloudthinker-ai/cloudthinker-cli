@@ -6655,6 +6655,8 @@ pub mod types {
         pub issue_title: ::std::string::String,
         pub line_number: ::std::option::Option<i64>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub my_feedback: ::std::option::Option<bool>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub observed_head_sha: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub original_code: ::std::option::Option<::std::string::String>,
@@ -7719,6 +7721,12 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct ConnectionEnvVisibleWhen {
+        pub key: ::std::string::String,
+        pub value: ::std::string::String,
+    }
+
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     pub struct ConnectionLocation {
         pub key: ::std::string::String,
         pub value: ::std::string::String,
@@ -7836,6 +7844,8 @@ pub mod types {
         pub title: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub url: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub visible_when: ::std::option::Option<ConnectionEnvVisibleWhen>,
     }
 
     #[derive(
@@ -8205,7 +8215,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct ConversationTrace {
         pub captured_at: ::chrono::DateTime<::chrono::offset::Utc>,
         pub conversation_id: ::uuid::Uuid,
@@ -8217,7 +8226,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct ConversationTraceMessage {
         pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         pub finish_reason: ::std::option::Option<::std::string::String>,
@@ -8291,7 +8299,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct ConversationTraceSummary {
         pub credits: ::std::option::Option<f64>,
         pub failed_messages: i64,
@@ -8299,8 +8306,14 @@ pub mod types {
         pub messages_with_unknown_tokens: i64,
         pub messages_without_usage: i64,
         pub scope: ConversationTraceSummaryScope,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub subagent_usage: ::std::option::Option<ConversationTraceUsage>,
         pub tokens: ::std::option::Option<i64>,
         pub tool_calls: i64,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub total_credits: ::std::option::Option<f64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub total_tokens: ::std::option::Option<i64>,
     }
 
     #[derive(
@@ -8364,7 +8377,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct ConversationTraceTool {
         pub approval_status: ::std::option::Option<::std::string::String>,
         pub completed: bool,
@@ -8376,7 +8388,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct ConversationTraceTruncation {
         pub has_older_messages: bool,
         pub message_limit: i64,
@@ -8391,7 +8402,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct ConversationTraceUsage {
         pub credits: ::std::option::Option<f64>,
         pub records: i64,

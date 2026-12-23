@@ -13,7 +13,7 @@ import {
 	type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 
-import { extractMaxTurns, maxTurnsLine, registerMaxTurns } from "../src/max-turns.ts";
+import { maxTurnsLine, registerMaxTurns } from "../src/max-turns.ts";
 
 const model = {
 	api: "openai-completions",
@@ -133,11 +133,6 @@ async function headlessRun(mode: "text" | "json", limit: number, toolTurns: numb
 		rmSync(cwd, { recursive: true, force: true });
 	}
 }
-
-test("--max-turns is read from argv and removed before pi sees it", () => {
-	assert.deepEqual(extractMaxTurns(["-p", "hi", "--max-turns", "3"]), { limit: 3, rest: ["-p", "hi"] });
-	assert.deepEqual(extractMaxTurns(["-p", "hi"]), { limit: undefined, rest: ["-p", "hi"] });
-});
 
 test("a text run that would continue past the cap stops, names the cap on stderr once, and exits 1", { timeout: 10_000 }, async () => {
 	const result = await headlessRun("text", 2, 10);

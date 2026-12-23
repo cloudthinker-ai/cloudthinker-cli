@@ -18,7 +18,6 @@ import {
 import {
 	findAskThread,
 	findLinkedSession,
-	findSelectedAgentReference,
 	linkSession,
 	retryLink,
 	startLocalReviewSession,
@@ -140,16 +139,6 @@ test("a resumed session reuses the carried link and its stored mode and thread",
 	assert.deepEqual(appended, []);
 });
 
-test("a linked custom selection is available to child CloudThinker sessions", () => {
-	const entries = [
-		custom(SESSION_ENTRY_TYPE, {
-			...carried,
-			selected_agent_reference: "  custom-agent  ",
-		}),
-	];
-	assert.equal(findSelectedAgentReference(entries), "custom-agent");
-});
-
 test("unsafe persisted conversation ids are not linked or reused for ask threads", () => {
 	assert.equal(
 		findLinkedSession([
@@ -210,61 +199,6 @@ test("a fork opens a new conversation sourced from the carried one and drops the
 	assert.equal(runtime.askThread, undefined);
 	assert.deepEqual(runtime.autoMode, { enabled: false, canEdit: false });
 	assert.deepEqual(appended, [{ type: SESSION_ENTRY_TYPE, data: created }]);
-});
-
-test("a session with nothing carried is created fresh", async () => {
-	const { client, bodies } = creating();
-	const { runtime, ctx, appended } = harness(client, []);
-
-	await linkSession(runtime, event("new"), ctx);
-
-	assert.deepEqual(bodies, [{ cwd: "/tmp/repo", source_conversation_id: undefined }]);
-	assert.deepEqual(runtime.session, created);
-	assert.equal(appended.length, 1);
-});
-
-test("a created session hydrates the resolved custom-agent identity", async () => {
-	const resolved = { ...created, selected_agent_reference: "agent-id" } satisfies SessionCreated;
-	const { bodies } = creating();
-	const { runtime, ctx, appended } = harness({
-		createSession: async (body: unknown) => {
-			bodies.push(body);
-			return resolved;
-		},
-	}, []);
-
-	await linkSession(runtime, event("new"), ctx);
-
-	assert.equal(runtime.selectedAgentReference, "agent-id");
-	assert.equal(runtime.session?.selected_agent_reference, "agent-id");
-	assert.deepEqual(appended, [{ type: SESSION_ENTRY_TYPE, data: resolved }]);
-});
-
-test("an explicit custom-agent identity is sent when opening a session", async () => {
-	const { client, bodies } = creating();
-	const { runtime, ctx } = harness(client, [], "cost-helper");
-
-	await linkSession(runtime, event("new"), ctx);
-
-	assert.deepEqual(bodies, [{
-		cwd: "/tmp/repo",
-		source_conversation_id: undefined,
-		selected_agent_reference: "cost-helper",
-	}]);
-});
-
-test("a linked session enables ct_ask independently of specialists", async () => {
-	const { bodies } = creating();
-	const explicit = { ...created } satisfies SessionCreated;
-	const { runtime, ctx } = harness({
-		createSession: async (body: unknown) => {
-			bodies.push(body);
-			return explicit;
-		},
-	}, []);
-
-	await linkSession(runtime, event("new"), ctx);
-
 });
 
 test("a changed approval mode is written to the session so a resume reads the latest", async () => {

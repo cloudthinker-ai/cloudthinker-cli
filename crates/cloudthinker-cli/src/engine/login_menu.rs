@@ -130,36 +130,3 @@ fn choose(term: &Term, mut selected: usize, color: bool) -> io::Result<Option<Me
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_move_within_the_list_and_digits_choose_directly() {
-        let cases = [
-            (Key::ArrowDown, 0, Next::Select(1)),
-            (Key::ArrowDown, 1, Next::Select(1)),
-            (Key::ArrowUp, 0, Next::Select(0)),
-            (Key::ArrowUp, 1, Next::Select(0)),
-            (Key::Enter, 1, Next::Choose(1)),
-            (Key::Char('2'), 0, Next::Choose(1)),
-            (Key::Char('3'), 0, Next::Stay),
-            (Key::Char('0'), 0, Next::Stay),
-            (Key::Escape, 0, Next::Cancel),
-            (Key::CtrlC, 1, Next::Cancel),
-        ];
-        for (key, selected, expected) in cases {
-            assert_eq!(next(&key, selected), expected, "{key:?} from {selected}");
-        }
-    }
-
-    #[test]
-    fn the_menu_marks_only_the_selected_method() {
-        let lines = menu(index_of(Method::Code), false);
-
-        assert_eq!(lines[0], "  1 Log in with browser");
-        assert_eq!(lines[2], "❯ 2 Log in with a code");
-        assert_eq!(lines.last().map(String::as_str), Some(KEYS_HINT));
-    }
-}

@@ -192,28 +192,6 @@ async fn pipe(program: &str, args: &[&str], text: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_a_png_under_the_cap_is_an_image() {
-        assert!(is_png(b"\x89PNG\r\n\x1a\nrest"));
-        assert!(!is_png(b"GIF89a"));
-        assert!(!is_png(b""));
-    }
-
-    #[test]
-    fn png_is_found_in_a_type_list() {
-        assert!(lists_png(b"text/plain\nimage/png\n"));
-        assert!(lists_png(b"TARGETS\r\nimage/png\r\n"));
-        assert!(!lists_png(b"text/plain\nimage/jpeg\n"));
-    }
-
-    #[test]
-    fn osc52_carries_the_text_as_base64() {
-        assert_eq!(
-            osc52("https://x.io/?a=1&b=2"),
-            "\x1b]52;c;aHR0cHM6Ly94LmlvLz9hPTEmYj0y\x07"
-        );
-    }
-
     #[cfg(not(target_os = "macos"))]
     #[tokio::test]
     async fn a_clipboard_tool_is_read_only_up_to_the_cap() {

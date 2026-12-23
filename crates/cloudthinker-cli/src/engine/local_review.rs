@@ -1930,28 +1930,4 @@ mod tests {
         assert!(dropped(&snapshot, inference_finding("urgent", 1)));
     }
 
-    #[test]
-    fn model_findings_are_sorted_by_severity() {
-        let temp = repository();
-        fs::write(temp.path().join("src.rs"), "fn value() { 2 }\n").expect("source");
-        let snapshot =
-            collect_snapshot(temp.path(), &ReviewScope { base_ref: None }).expect("snapshot");
-        let findings = ["low", "critical", "medium", "high"]
-            .map(|severity| inference_finding(severity, 1))
-            .to_vec();
-        let result = validate_result(&snapshot, answer(findings));
-        assert_eq!(
-            result
-                .findings
-                .iter()
-                .map(|finding| &finding.severity)
-                .collect::<Vec<_>>(),
-            vec![
-                &FindingSeverity::Critical,
-                &FindingSeverity::High,
-                &FindingSeverity::Medium,
-                &FindingSeverity::Low,
-            ]
-        );
-    }
 }

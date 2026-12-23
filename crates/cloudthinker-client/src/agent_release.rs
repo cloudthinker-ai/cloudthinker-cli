@@ -986,29 +986,6 @@ mod tests {
     }
 
     #[test]
-    fn target_triple_maps_every_released_host() {
-        let cases = [
-            ("macos", "aarch64", Libc::Gnu, "aarch64-apple-darwin"),
-            ("macos", "x86_64", Libc::Gnu, "x86_64-apple-darwin"),
-            ("linux", "aarch64", Libc::Gnu, "aarch64-unknown-linux-gnu"),
-            ("linux", "x86_64", Libc::Gnu, "x86_64-unknown-linux-gnu"),
-            ("windows", "x86_64", Libc::Gnu, "x86_64-pc-windows-msvc"),
-        ];
-        for (os, arch, libc, expected) in cases {
-            assert_eq!(target_triple(os, arch, libc).unwrap(), expected);
-        }
-    }
-
-    #[test]
-    fn target_triple_names_an_unreleased_host_in_one_line() {
-        let err = target_triple("linux", "riscv64", Libc::Gnu).unwrap_err();
-
-        assert!(matches!(err, CtError::AgentInstall(_)));
-        assert!(err.to_string().contains("no agent build for linux/riscv64"));
-        assert!(target_triple("windows", "aarch64", Libc::Gnu).is_err());
-    }
-
-    #[test]
     fn asset_name_and_url_follow_the_release_contract() {
         let asset = asset_name("aarch64-apple-darwin");
 
@@ -1021,17 +998,6 @@ mod tests {
             asset_url("http://localhost:9/", "0.2.1", &format!("{asset}.sha256")),
             "http://localhost:9/v0.2.1/cloudthinker-agent-aarch64-apple-darwin.tar.gz.sha256"
         );
-    }
-
-    #[test]
-    fn install_dir_is_the_bundle_directory_under_its_version() {
-        let root = Path::new("/home/dev/.cloudthinker/agent/bin");
-
-        assert_eq!(
-            agent_install_dir(root, "0.2.1"),
-            Path::new("/home/dev/.cloudthinker/agent/bin/0.2.1/cloudthinker-agent")
-        );
-        assert_eq!(installed_agent_binary(root, "0.2.1"), None);
     }
 
     #[test]

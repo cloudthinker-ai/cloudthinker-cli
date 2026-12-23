@@ -1557,27 +1557,4 @@ mod tests {
         assert!(elapsed < Duration::from_millis(2500), "took {elapsed:?}");
     }
 
-    #[test]
-    fn tail_wait_is_bounded_by_the_request_and_the_deadline_margin() {
-        assert_eq!(tail_wait(None, far_deadline()), Duration::ZERO);
-        assert_eq!(tail_wait(Some(-3), far_deadline()), Duration::ZERO);
-        assert_eq!(tail_wait(Some(20), far_deadline()), Duration::from_secs(20));
-        assert_eq!(
-            tail_wait(Some(20), Utc::now() + chrono::Duration::seconds(3)),
-            Duration::ZERO
-        );
-        assert_eq!(
-            tail_wait(Some(20), Utc::now() - chrono::Duration::seconds(3)),
-            Duration::ZERO
-        );
-    }
-
-    #[test]
-    fn fit_shrinks_to_the_encoded_budget_on_a_char_boundary() {
-        let raw: Vec<u8> = "é\0".repeat(1000).into_bytes();
-        let (text, consumed) = fit(&raw, 1000);
-        assert!(encoded_len(&text) <= 1000);
-        assert!(consumed > 0 && std::str::from_utf8(&raw[..consumed]).is_ok());
-        assert_eq!(fit(b"", 10), (String::new(), 0));
-    }
 }

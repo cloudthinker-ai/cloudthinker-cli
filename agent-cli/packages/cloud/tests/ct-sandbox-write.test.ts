@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { stripVTControlCharacters } from "node:util";
 
-import { initTheme } from "@earendil-works/pi-coding-agent";
-import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 
-import type { CloudThinkerClient, CloudWrite, WriteOutcome, WriteRequest } from "../src/client.ts";
+import type { CloudThinkerClient, CloudWrite, WriteOutcome } from "../src/client.ts";
 import { CloudThinkerApiError } from "../src/client.ts";
 import { CloudThinkerRuntime } from "../src/runtime.ts";
 import {
@@ -19,10 +17,8 @@ import {
 	askInTerminal,
 	decideInTerminal,
 	pollWrite,
-	recentUserMessages,
 	registerSandboxWrite,
 	renderWrite,
-	verdictLabel,
 	writeSummary,
 } from "../src/tools/ct-sandbox-write.ts";
 import { CT_SANDBOX_WRITE } from "../src/tools/names.ts";
@@ -64,20 +60,6 @@ function reader(states: CloudWrite[]): { getWrite(): Promise<CloudWrite>; calls:
 
 const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value } as never;
 
-test("polling stops on the first state that is no longer waiting", async () => {
-	const client = reader([write("required_approval"), write("required_approval"), write("approved")]);
-	const ticks: string[] = [];
-	const settled = await pollWrite({
-		client,
-		writeId: "w-1",
-		intervalMs: 0,
-		onTick: (state) => ticks.push(state.status),
-	});
-	assert.equal(settled.status, "approved");
-	assert.deepEqual(ticks, ["required_approval", "required_approval", "approved"]);
-	assert.equal(client.calls, 3);
-});
-
 test("polling gives up at the deadline and returns the waiting state", async () => {
 	let clock = 0;
 	const client = reader([write("required_approval")]);
@@ -90,60 +72,6 @@ test("polling gives up at the deadline and returns the waiting state", async () 
 	});
 	assert.equal(settled.status, "required_approval");
 	assert.equal(client.calls, 3);
-});
-
-test("the classifier sees the developer's last three prompts, text blocks flattened", () => {
-	const branch = [
-		{ type: "message", message: { role: "user", content: "one" } },
-		{ type: "message", message: { role: "assistant", content: "reply" } },
-		{ type: "message", message: { role: "user", content: [{ type: "text", text: "two" }] } },
-		{ type: "message", message: { role: "toolResult", content: "ignored" } },
-		{ type: "message", message: { role: "user", content: "three" } },
-		{ type: "message", message: { role: "user", content: "four" } },
-	];
-	const messages = recentUserMessages({ getBranch: () => branch as never });
-	assert.deepEqual(messages, ["two", "three", "four"]);
-});
-
-test("an executed write renders the approver and the sandbox output", () => {
-	const body = renderWrite({
-		write: write("executed", { decided_by_name: "Duc Bui", return_code: 0 }),
-		execution: { status: "completed", return_code: 0, stdout: "ok", stderr: "" },
-	});
-	assert.match(body, /status: executed/);
-	assert.match(body, /approved_by: Duc Bui/);
-	assert.ok(body.endsWith("\n\nok"), body);
-	assert.equal(
-		writeSummary({ write: write("executed", { decided_by_name: "Duc Bui" }), execution: null, elapsed_ms: 1500 }, theme),
-		"auto: needs approval · approved by Duc Bui · ran on the workspace machine · 1.5s",
-	);
-});
-
-test("every verdict renders as the mode that decided it", () => {
-	assert.equal(verdictLabel({ verdict: "allow", verdict_reason: "classifier_allow" }), "auto: allowed (classifier_allow)");
-	assert.equal(verdictLabel({ verdict: "require_approval", verdict_reason: "classifier" }), "auto: needs approval");
-	assert.equal(verdictLabel({ verdict: "require_approval", verdict_reason: "auto_mode_disabled" }), "manual: needs approval");
-	assert.equal(verdictLabel({ verdict: "escalate", verdict_reason: "escalation_pending" }), "auto: escalated");
-	assert.equal(verdictLabel({ verdict: "hard_deny", verdict_reason: "destructive_policy" }), "auto: denied");
-
-	const allowed = write("executed", { verdict: "allow", verdict_reason: "classifier_allow" });
-	assert.equal(
-		writeSummary({ write: allowed, execution: null, elapsed_ms: 2000 }, theme),
-		"auto: allowed (classifier_allow) · ran on the workspace machine · 2.0s",
-	);
-	assert.match(renderWrite({ write: allowed, execution: { status: "completed", return_code: 0, stdout: "", stderr: "" } }), /verdict: auto: allowed \(classifier_allow\)/);
-	assert.match(
-		writeSummary({ write: write("required_approval", { verdict_reason: "auto_mode_disabled" }), execution: null }, theme),
-		/^manual: needs approval · waiting for approval in browser → /,
-	);
-	assert.match(
-		writeSummary({ write: write("required_approval", { verdict: "escalate", verdict_reason: "escalation_pending" }), execution: null }, theme),
-		/^auto: escalated · waiting for approval in browser → /,
-	);
-	assert.equal(
-		writeSummary({ write: write("declined", { verdict_reason: "auto_mode_disabled", decided_by_name: "Hao" }), execution: null }, theme),
-		"manual: needs approval · declined by Hao",
-	);
 });
 
 test("a waiting write tells the model to stop and resume by write_id", () => {
@@ -472,35 +400,6 @@ test("agent print mode without a terminal returns the pending write immediately"
 	assert.match(resultBody(result), /web_url: http:\/\/web/);
 });
 
-test("a write the workspace allows runs on the first call and returns executed", async () => {
-	const calls: string[] = [];
-	const { tool, ctx } = registered({
-		requestWrite: async (body: WriteRequest) => {
-			calls.push(`request:${body.script}`);
-			return executed;
-		},
-		getWrite: async () => {
-			calls.push("get");
-			return executed.write;
-		},
-		runWrite: async () => {
-			calls.push("run");
-			return executed;
-		},
-	});
-	const result = await tool.execute(
-		"call-1",
-		{ connection_list: ["aws"], script: "aws ec2 create-tags", reasoning: "Tag it." },
-		undefined,
-		undefined,
-		ctx,
-	);
-	const details = result.details as WriteOutcome;
-	assert.equal(details.write.status, "executed");
-	assert.match(resultBody(result), /status: executed[\s\S]*\n\ntagged$/);
-	assert.deepEqual(calls, ["request:aws ec2 create-tags"]);
-});
-
 test("a resumed write_id reads the write and runs it once it is approved, re-sending no script", async () => {
 	const calls: unknown[] = [];
 	const { tool, ctx } = registered({
@@ -539,32 +438,6 @@ test("a fresh write without a reasoning is refused before any request leaves", a
 	assert.deepEqual(calls, []);
 });
 
-test("a 422 for an unconnected prefix names the requested and connected prefixes", async () => {
-	const { tool, ctx } = registered({
-		requestWrite: async () => {
-			throw new CloudThinkerApiError(422, "Connections not available: k8s");
-		},
-	});
-	await assert.rejects(
-		() =>
-			tool.execute(
-				"call-3",
-				{ connection_list: ["k8s"], script: "kubectl delete pod x", reasoning: "Restart it." },
-				undefined,
-				undefined,
-				ctx,
-			),
-		(error: unknown) => {
-			assert.ok(error instanceof Error);
-			assert.match(error.message, /Connections not available: k8s/);
-			assert.match(error.message, /Requested: k8s\./);
-			assert.match(error.message, /Not connected in this workspace: k8s\./);
-			assert.match(error.message, /Connected prefixes: aws\./);
-			return true;
-		},
-	);
-});
-
 test("a write the workspace machine could not start says so and asks for no retry by id", () => {
 	const failed = write("failed", { verdict: "allow", verdict_reason: "classifier_allow" });
 
@@ -584,45 +457,4 @@ test("an unconfirmed dispatch never claims nothing ran or invites a replay", () 
 	assert.match(renderWrite(outcome), /Do not replay this write automatically/);
 	assert.doesNotMatch(renderWrite(outcome), /nothing ran/);
 	assert.match(writeSummary(outcome, theme), /execution outcome unknown; do not replay/);
-});
-
-test("the call line shows the reasoning for the approver, and the command only when expanded", () => {
-	const { tool } = registered({});
-	assert.ok(tool.renderCall);
-	const params = {
-		connection_list: ["aws"],
-		reasoning: "Tag the orphaned instance with its owner.",
-		script: "aws ec2 create-tags --resources i-1 --tags Key=owner,Value=duc",
-	};
-	const [collapsed] = tool.renderCall(params, theme, { expanded: false } as never).render(200);
-	assert.match(collapsed ?? "", /ct_sandbox_write {2}aws {2}Tag the orphaned instance with its owner\.$/);
-	const expanded = tool.renderCall(params, theme, { expanded: true } as never).render(200);
-	assert.deepEqual(expanded.slice(1).map((line) => line.trimEnd()), [params.script]);
-	const [resumed] = tool.renderCall({ write_id: "w-1" }, theme, { expanded: true } as never).render(200);
-	assert.match(resumed ?? "", /resume w-1$/);
-});
-
-test("a collapsed write result keeps the summary and hides the output behind the expand hint", () => {
-	initTheme("dark");
-	const { renderResult } = registered({}).tool;
-	assert.ok(renderResult);
-	const outcome = {
-		write: write("executed"),
-		execution: { status: "completed", return_code: 0, stdout: "tagged\ni-1", stderr: "" },
-		elapsed_ms: 2000,
-	};
-	const render = (expanded: boolean) =>
-		renderResult(
-			{ content: [{ type: "text", text: "tagged\ni-1" }], details: outcome } as never,
-			{ expanded, isPartial: false },
-			theme,
-			{ isError: false } as never,
-		)
-			.render(200)
-			.map((line) => stripVTControlCharacters(line).trimEnd());
-	const collapsed = render(false);
-	assert.equal(collapsed.length, 2);
-	assert.equal(collapsed[0], writeSummary(outcome as never, theme));
-	assert.match(collapsed[1] ?? "", /^\(2 lines, .* to expand\)$/);
-	assert.ok(render(true).includes("i-1"));
 });

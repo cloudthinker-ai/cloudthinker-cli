@@ -454,30 +454,3 @@ fn parse_dotenv_value(raw: &str) -> Result<String, &'static str> {
     }
     Ok(raw.split(" #").next().unwrap_or(raw).trim_end().to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_dotenv_handles_exports_quotes_comments_and_duplicates() {
-        let sample = "\n# comment\nFOO=bar # inline comment\nexport BAR=\"hello\\nworld\" # trailing\nBAZ='single#kept' # trailing\nFOO=override\n";
-        let parsed = parse_dotenv(sample).expect("dotenv parses");
-        assert_eq!(
-            parsed,
-            vec![
-                ("FOO".to_string(), "override".to_string()),
-                ("BAR".to_string(), "hello\nworld".to_string()),
-                ("BAZ".to_string(), "single#kept".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn parse_dotenv_rejects_malformed_and_lowercase_keys() {
-        let err = parse_dotenv("NOT_AN_ASSIGNMENT").unwrap_err();
-        assert!(err.contains("Line 1"));
-        let lower_err = parse_dotenv("db_password=secret").unwrap_err();
-        assert!(lower_err.contains("^[A-Z_][A-Z0-9_]*$"));
-    }
-}

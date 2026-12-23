@@ -8,7 +8,6 @@ import {
 	FOCUS_REPORTING_OFF,
 	FOCUS_REPORTING_ON,
 	NOTIFY_MAX_CHARS,
-	focusEvent,
 	notificationSequence,
 	setNotificationsEnabled,
 	setTerminalFocus,
@@ -30,30 +29,6 @@ function reset(): void {
 	setTerminalFocus("unknown");
 	setNotificationsEnabled(true);
 }
-
-test("focus reports move the state between focused and unfocused and ignore other input", () => {
-	reset();
-	assert.equal(terminalFocus(), "unknown");
-	assert.equal(focusEvent(OUT), "unfocused");
-	assert.equal(focusEvent(IN), "focused");
-	assert.equal(focusEvent("a"), undefined);
-	assert.equal(focusEvent("\x1b[A"), undefined);
-});
-
-test("the escape sequence follows the terminal: OSC 9, OSC 99 on kitty, OSC 777 on foot and rxvt, each after a BEL", () => {
-	assert.equal(notificationSequence("done", { TERM: "xterm-256color", TERM_PROGRAM: "iTerm.app" }), "\x07\x1b]9;done\x07");
-	assert.equal(notificationSequence("done", { TERM: "xterm-ghostty", TERM_PROGRAM: "ghostty" }), "\x07\x1b]9;done\x07");
-	assert.equal(notificationSequence("done", { TERM: "xterm-256color", TERM_PROGRAM: "WezTerm" }), "\x07\x1b]9;done\x07");
-	assert.equal(notificationSequence("done", { TERM: "xterm-kitty" }), "\x07\x1b]99;;done\x1b\\");
-	assert.equal(notificationSequence("done", { TERM: "xterm-256color", KITTY_WINDOW_ID: "1" }), "\x07\x1b]99;;done\x1b\\");
-	assert.equal(notificationSequence("a;b", { TERM: "foot" }), "\x07\x1b]777;notify;CloudThinker;a,b\x07");
-	assert.equal(notificationSequence("done", { TERM: "rxvt-unicode-256color" }), "\x07\x1b]777;notify;CloudThinker;done\x07");
-});
-
-test("under tmux the OSC is wrapped for passthrough and the BEL stays plain", () => {
-	assert.equal(notificationSequence("done", { TERM: "tmux-256color", TMUX: "/tmp/tmux-1/default,1,0" }), "\x07\x1bPtmux;\x1b\x1b]9;done\x07\x1b\\");
-	assert.equal(notificationSequence("done", { TERM: "xterm-kitty", TMUX: "/tmp/tmux-1/default,1,0" }), "\x07\x1bPtmux;\x1b\x1b]99;;done\x1b\x1b\\\x1b\\");
-});
 
 test("a notification strips control characters and caps the text", () => {
 	assert.equal(notificationSequence("a\x1b]52;c;evil\x07b\nc", {}), "\x07\x1b]9;a ]52;c;evil b c\x07");

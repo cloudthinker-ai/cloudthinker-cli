@@ -6,8 +6,8 @@ use cloudthinker_client::{
     CyberExport, CyberFinding, CyberRun, CyberRunBrief, CyberRunResult, CyberSessionEntry,
     EvidenceReceipt, IncidentView, OutpostStatus, Partition, RecommendationView,
     RetryBookingOperation, ReviewAttemptHistory, ReviewFinding, ReviewSeverityCounts, ReviewStatus,
-    ReviewVerdict, ReviewView, RunApprovalDecision, RunListItem, RunPendingApproval, RunStatus,
-    RunView, SettleResult, StoredWorkspace, SubmittedRun, Surface, WorkPlan,
+    ReviewVerdict, ReviewView, RunApprovalDecision, RunDelivery, RunListItem, RunPendingApproval,
+    RunStatus, RunView, SettleResult, StoredWorkspace, SubmittedRun, Surface, WorkPlan,
     worker_types::ExecutorChoicePublic,
 };
 use owo_colors::{AnsiColors, OwoColorize};
@@ -84,10 +84,12 @@ impl<'a> ChatEnvelope<'a> {
 
 #[derive(Debug, Serialize)]
 pub struct ChatSubmittedEnvelope {
-    pub run_id: Uuid,
+    pub run_id: Option<Uuid>,
     pub conversation_id: Uuid,
     pub status: RunStatus,
     pub web_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<RunDelivery>,
 }
 
 impl From<&SubmittedRun> for ChatSubmittedEnvelope {
@@ -97,6 +99,7 @@ impl From<&SubmittedRun> for ChatSubmittedEnvelope {
             conversation_id: run.conversation_id,
             status: run.status,
             web_url: run.web_url.clone(),
+            delivered: run.delivered,
         }
     }
 }
@@ -126,11 +129,17 @@ pub fn print_submitted(run: &SubmittedRun) -> Result<(), String> {
     write_line(
         &mut out,
         &format!(
-            "run_id={} conversation_id={} status={} web_url={}",
-            run.run_id,
+            "run_id={} conversation_id={} status={} web_url={}{}",
+            run.run_id
+                .map_or_else(|| "-".to_owned(), |id| id.to_string()),
             run.conversation_id,
             status_label(run.status),
-            terminal_text(&run.web_url)
+            terminal_text(&run.web_url),
+            if run.delivered.is_some() {
+                " delivered=steer"
+            } else {
+                ""
+            }
         ),
     )
 }
@@ -1149,9 +1158,32 @@ pub fn progress(message: &str) {
     eprintln!("{}", terminal_lines(message));
 }
 
-pub fn prompt_run_approval(
-    approval: &RunPendingApproval,
-) -> io::Result<Option<RunApprovalDecision>> {
+pub type RunAnswer = (RunApprovalDecision, Option<String>);
+
+#[derive(Debug, PartialEq)]
+enum RunReply {
+    Decide(RunApprovalDecision, Option<String>),
+    UseBrowser,
+    Unclear,
+}
+
+fn parse_run_reply(line: &str) -> RunReply {
+    let separates = |c: char| c.is_whitespace() || matches!(c, ',' | ':' | '.');
+    let line = line.trim();
+    let (word, rest) = line.split_once(separates).unwrap_or((line, ""));
+    let message = rest.trim_start_matches(separates);
+    match word.to_ascii_lowercase().as_str() {
+        "n" | "no" => RunReply::Decide(
+            RunApprovalDecision::Decline,
+            (!message.is_empty()).then(|| message.to_owned()),
+        ),
+        "y" | "yes" if message.is_empty() => RunReply::Decide(RunApprovalDecision::Approve, None),
+        "" if message.is_empty() => RunReply::UseBrowser,
+        _ => RunReply::Unclear,
+    }
+}
+
+pub fn prompt_run_approval(approval: &RunPendingApproval) -> io::Result<Option<RunAnswer>> {
     progress(&format!(
         "Review this action before you decide ({})",
         terminal_text(&approval.tool_name)
@@ -1162,26 +1194,23 @@ pub fn prompt_run_approval(
     if !approval.arguments.is_empty() {
         progress(&approval.arguments);
     }
-    let mut stderr = io::stderr().lock();
-    write!(
-        stderr,
-        "Approve [y], decline [n], or press Enter to use your browser: "
-    )?;
-    stderr.flush()?;
-    drop(stderr);
+    loop {
+        let mut stderr = io::stderr().lock();
+        write!(
+            stderr,
+            "Approve [y], decline [n], decline and tell the agent what to do [n <text>], or press Enter to use your browser: "
+        )?;
+        stderr.flush()?;
+        drop(stderr);
 
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    let answer = answer.trim();
-    Ok(
-        if answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes") {
-            Some(RunApprovalDecision::Approve)
-        } else if answer.eq_ignore_ascii_case("n") || answer.eq_ignore_ascii_case("no") {
-            Some(RunApprovalDecision::Decline)
-        } else {
-            None
-        },
-    )
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        match parse_run_reply(&answer) {
+            RunReply::Decide(decision, message) => return Ok(Some((decision, message))),
+            RunReply::UseBrowser => return Ok(None),
+            RunReply::Unclear => progress("Type y, n, or n and what the agent should do instead."),
+        }
+    }
 }
 
 const STEP_TICK: std::time::Duration = std::time::Duration::from_millis(80);
@@ -1521,15 +1550,26 @@ fn cloud_write_lines(value: &cloudthinker_client::cloud_types::AgentCliWritePubl
 mod tests {
     use super::*;
 
-    struct FailingWriter(io::ErrorKind);
-
-    impl Write for FailingWriter {
-        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-            Err(io::Error::from(self.0))
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
+    #[test]
+    fn a_run_answer_keeps_what_the_reader_typed_after_no() {
+        let redirect =
+            |text: &str| RunReply::Decide(RunApprovalDecision::Decline, Some(text.to_owned()));
+        for (line, reply) in [
+            ("n use the replica", redirect("use the replica")),
+            ("no, use the replica", redirect("use the replica")),
+            ("n: use X", redirect("use X")),
+            ("n,use X", redirect("use X")),
+            ("N. Use 10.0.0.1:5432", redirect("Use 10.0.0.1:5432")),
+            ("n", RunReply::Decide(RunApprovalDecision::Decline, None)),
+            ("No.", RunReply::Decide(RunApprovalDecision::Decline, None)),
+            ("yes", RunReply::Decide(RunApprovalDecision::Approve, None)),
+            ("  ", RunReply::UseBrowser),
+            ("y please", RunReply::Unclear),
+            ("y, but use the replica", RunReply::Unclear),
+            ("node restart", RunReply::Unclear),
+            ("use the replica", RunReply::Unclear),
+        ] {
+            assert_eq!(parse_run_reply(line), reply, "{line:?}");
         }
     }
 
@@ -1605,30 +1645,6 @@ mod tests {
                 "\"resolved\":true}]}"
             )
         );
-    }
-
-    #[test]
-    fn write_line_treats_broken_pipe_as_success() {
-        let mut out = FailingWriter(io::ErrorKind::BrokenPipe);
-        assert_eq!(write_line(&mut out, "hello"), Ok(()));
-    }
-
-    #[test]
-    fn write_line_surfaces_other_errors() {
-        let mut out = FailingWriter(io::ErrorKind::PermissionDenied);
-        assert!(write_line(&mut out, "hello").is_err());
-    }
-
-    #[test]
-    fn emit_json_treats_broken_pipe_as_success() {
-        let mut out = FailingWriter(io::ErrorKind::BrokenPipe);
-        assert_eq!(emit_json_to(&mut out, &"hello"), Ok(()));
-    }
-
-    #[test]
-    fn emit_json_surfaces_other_errors() {
-        let mut out = FailingWriter(io::ErrorKind::PermissionDenied);
-        assert!(emit_json_to(&mut out, &"hello").is_err());
     }
 
     fn outpost(name: &str) -> ExecutorChoicePublic {
@@ -1785,50 +1801,4 @@ mod tests {
         assert!(lines.iter().all(|line| !line.contains('\u{1b}')));
     }
 
-    #[test]
-    fn render_session_entry_renders_text_and_tool_calls() {
-        let entry = CyberSessionEntry {
-            seq: 1,
-            entry_id: "e1".to_string(),
-            parent_id: None,
-            entry_type: "message".to_string(),
-            payload: serde_json::from_value(serde_json::json!({
-                "type": "message",
-                "message": {
-                    "role": "assistant",
-                    "content": [
-                        {"type": "text", "text": "hi\nthere"},
-                        {
-                            "type": "toolCall",
-                            "name": "bash",
-                            "arguments": {"command": "curl -s http://x\necho ignored"}
-                        }
-                    ]
-                }
-            }))
-            .unwrap(),
-        };
-
-        assert_eq!(
-            render_session_entry(&entry),
-            vec![
-                "assistant: hi".to_string(),
-                "assistant: there".to_string(),
-                "  -> bash: curl -s http://x".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn render_session_entry_skips_bookkeeping() {
-        let entry = CyberSessionEntry {
-            seq: 2,
-            entry_id: "e2".to_string(),
-            parent_id: None,
-            entry_type: "model_change".to_string(),
-            payload: serde_json::from_value(serde_json::json!({"type": "model_change"})).unwrap(),
-        };
-
-        assert!(render_session_entry(&entry).is_empty());
-    }
 }

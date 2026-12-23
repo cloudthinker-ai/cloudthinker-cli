@@ -1,3 +1,10 @@
+## [0.13.17]
+
+- `chat -p --continue` now adds your message to a reply that is already running, instead of failing with `stream_already_active`. `--when-busy fail` stops with `conversation_busy` and names the active run (APT-6150).
+- At an approval prompt, `n <text>` declines the action and tells the agent what to do instead. Scripts can run `chat decline <run-uuid> --reason <text>` (APT-6150).
+- `cloudthinker chat --stream` reads AG-UI and older CloudThinker replies, shows each tool once, and stops reconnecting when the agent reports a terminal error.
+- `chat trace` no longer fails with "malformed response" when the server sends a field this version does not know.
+
 ## [0.13.16]
 
 - Also ships the unpublished 0.13.15: native Windows support for `cloudthinker agent` and every command.

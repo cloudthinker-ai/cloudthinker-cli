@@ -65,6 +65,10 @@ impl CtError {
         matches!(self, CtError::Transport(_))
     }
 
+    pub fn has_code(&self, code: &str) -> bool {
+        matches!(self, CtError::Api { detail: Some(detail), .. } if detail.contains(&code_tag(code)))
+    }
+
     pub fn is_retryable(&self) -> bool {
         match self {
             CtError::Transport(_) => true,
@@ -304,10 +308,14 @@ pub(crate) fn reference_suffix(detail: &str) -> &str {
         .map_or("", |start| &detail[start..])
 }
 
+fn code_tag(code: &str) -> String {
+    format!("[code: {code}]")
+}
+
 fn with_error_code(message: Option<String>, code: Option<&str>) -> Option<String> {
     match (message, code) {
-        (Some(message), Some(code)) => Some(format!("{message} [code: {code}]")),
-        (None, Some(code)) => Some(format!("Request failed [code: {code}]")),
+        (Some(message), Some(code)) => Some(format!("{message} {}", code_tag(code))),
+        (None, Some(code)) => Some(format!("Request failed {}", code_tag(code))),
         (message, None) => message,
     }
 }

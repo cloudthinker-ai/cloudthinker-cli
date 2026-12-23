@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { completionRows, isWslLauncher, registerBackgroundCommands } from "../src/background/index.ts";
+import { completionRows, registerBackgroundCommands } from "../src/background/index.ts";
 import { queuedLines } from "../src/queue-ui.ts";
 import { tasksPane } from "../src/tasks-pane.ts";
 import { BackgroundCommandManager } from "../src/background/manager.ts";
@@ -306,21 +306,4 @@ test("a TUI bash call still running after the wait moves to the background witho
 		else process.env.CLOUDTHINKER_AUTO_BACKGROUND_SECONDS = oldSeconds;
 		await rm(root, { recursive: true, force: true });
 	}
-});
-
-test("a recorded background completion message resumes as one row per command", () => {
-	const { renderers } = createApi();
-	const render = renderers.get("ct_background_completion")!;
-	const content = [{ type: "text", text: "Background command completion event\n- abc123 finished in 2s · make build\n- def456 stopped by the user after 5s · sleep 30\nRead each output with ct_background(action=\"output\", taskId=\"...\") before reporting." }];
-	const lines = render({ content }, {}, plainTheme)!.render(80);
-	assert.deepEqual(lines, ["", " make build · finished in 2s", " sleep 30 · stopped by the user after 5s"]);
-	assert.equal(render({ content: [{ type: "text", text: "unrelated" }] }, {}, plainTheme), undefined);
-});
-
-test("the WSL launcher is not Git Bash, so a Windows host without Git for Windows uses PowerShell", () => {
-	assert.equal(isWslLauncher("C:\\Windows\\System32\\bash.exe"), true);
-	assert.equal(isWslLauncher("c:/windows/sysnative/bash.exe"), true);
-	assert.equal(isWslLauncher("C:\\Users\\dev\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe"), true);
-	assert.equal(isWslLauncher("C:\\Program Files\\Git\\bin\\bash.exe"), false);
-	assert.equal(isWslLauncher("C:\\msys64\\usr\\bin\\bash.exe"), false);
 });

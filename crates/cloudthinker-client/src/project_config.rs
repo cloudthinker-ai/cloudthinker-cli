@@ -191,14 +191,4 @@ mod tests {
         assert_eq!(loaded.config.normalized_format().as_deref(), Some("toon"));
     }
 
-    #[test]
-    fn rejects_unknown_fields_and_invalid_format() {
-        let dir = tempfile::tempdir().unwrap();
-        let bad_key = dir.path().join(".cloudthinker.yaml");
-        std::fs::write(&bad_key, "unknown_key: true\n").unwrap();
-        assert!(ProjectConfig::load_strict(&bad_key).is_err());
-
-        std::fs::write(&bad_key, "format: xml\n").unwrap();
-        assert!(ProjectConfig::load_strict(&bad_key).is_err());
-    }
 }

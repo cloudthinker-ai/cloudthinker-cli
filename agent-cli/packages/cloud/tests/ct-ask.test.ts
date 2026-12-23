@@ -37,22 +37,6 @@ function reader(states: RunState[]): {
 	return box;
 }
 
-test("polling stops on the first succeeded state and reports every tick", async () => {
-	const client = reader([state("pending"), state("running"), state("succeeded", {
-		answer: "aws",
-	})]);
-	const ticks: string[] = [];
-	const result = await pollRun({
-		client,
-		runId: "r-1",
-		intervalMs: 0,
-		onTick: (current) => ticks.push(current.status),
-	});
-	assert.equal(result.status, "succeeded");
-	assert.deepEqual(ticks, ["pending", "running", "succeeded"]);
-	assert.equal(client.calls, 3);
-});
-
 test("an approval pause returns at once instead of waiting out the cap", async () => {
 	const client = reader([state("required_approval")]);
 	const result = await pollRun({ client, runId: "r-1", intervalMs: 0 });

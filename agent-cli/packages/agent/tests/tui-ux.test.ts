@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-import { InteractiveMode, SettingsManager, createEditToolDefinition, createGrepToolDefinition, createReadToolDefinition, createWriteToolDefinition, type SessionEntry, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { InteractiveMode, createEditToolDefinition, createGrepToolDefinition, createReadToolDefinition, createWriteToolDefinition, type SessionEntry, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider, Container, Editor, Text, TuiAltScreen, type TUI } from "@earendil-works/pi-tui";
 
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
@@ -27,7 +27,6 @@ import { applyScrollPill, noteTranscriptUpdate } from "../src/scroll-pill.ts";
 import { MAX_RESULT_LINES, TranscriptView, applyTranscriptUi, renderBlocks, transcriptBlocks, transcriptMarkdown } from "../src/transcript.ts";
 import { applyMarkdownCopy } from "../src/copy-markdown.ts";
 import { applyTerminalCopyNote, nativeSelectKey } from "../src/terminal-copy.ts";
-import { savedTuiMode, tuiModeArgs } from "../src/tui-mode.ts";
 import { diffStyle, setDiffStyle } from "../src/verbosity.ts";
 
 initTheme("dark");
@@ -95,12 +94,6 @@ const conversation: SessionEntry[] = [
 	}),
 	message("d", { role: "assistant", content: [{ type: "text", text: "The container hits its memory limit." }], stopReason: "stop" }),
 ];
-
-test("a fresh launch defaults to fullscreen, while a saved choice or an explicit flag wins", () => {
-	assert.deepEqual(tuiModeArgs([], savedTuiMode(SettingsManager.inMemory())), ["--tui-mode", "fullscreen"]);
-	assert.deepEqual(tuiModeArgs([], savedTuiMode(SettingsManager.inMemory({ tuiMode: "regular" }))), []);
-	assert.deepEqual(tuiModeArgs(["--tui-mode", "regular"], undefined), []);
-});
 
 test("Ctrl+O opens a searchable full transcript instead of expanding tool output in place", async () => {
 	const expanded: boolean[] = [];

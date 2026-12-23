@@ -790,6 +790,32 @@ fn ca_cli_trace_01_10_11_15_json_preserves_nulls_and_recorded_failure_exits_zero
 }
 
 #[test]
+fn ca_cli_trace_accepts_fields_added_by_a_newer_server() {
+    let known = trace_body();
+    let mut newer = known.clone();
+    for place in [
+        "",
+        "/messages/0",
+        "/messages/0/usage",
+        "/messages/0/tools/0",
+        "/summary",
+        "/truncation",
+    ] {
+        newer.pointer_mut(place).unwrap()["added_later"] = serde_json::json!({"value": 1});
+    }
+    let api = RecordingApi::start(vec![("200 OK", newer.to_string())]);
+    let output = cli(&api.base_url)
+        .args(["chat", "trace", CONV_ID, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        known
+    );
+}
+
+#[test]
 fn ca_cli_trace_01_09_11_human_output_is_safe_and_names_window_facts() {
     let mut body = trace_body();
     body["messages"][0]["text"] = "你好 🦀\ntext\u{1b}[31m\u{202e}".into();
@@ -2533,6 +2559,146 @@ fn chat_terminal_records_each_decision_once_and_keeps_waiting() {
     );
 }
 
+fn posted_decisions(api: &RecordingApi) -> Vec<String> {
+    let decision_path = format!("POST /api/v1/agent-cli/runs/{RUN_ID}/decision ");
+    api.requests()
+        .iter()
+        .filter(|request| request.starts_with(&decision_path))
+        .map(|request| request.split("\r\n\r\n").nth(1).unwrap().to_owned())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn chat_terminal_declines_and_tells_the_agent_what_to_do() {
+    let api = RecordingApi::start(vec![
+        ("202 Accepted", submitted_body()),
+        ("200 OK", status_body("required_approval", "", "")),
+        ("200 OK", chat_approval_body("first", true)),
+        (
+            "202 Accepted",
+            serde_json::json!({"run_id": RUN_ID, "decision": "decline"}).to_string(),
+        ),
+        ("200 OK", status_body("succeeded", "Used the database.", "")),
+    ]);
+    let (status, output) = chat_prompt_on_a_tty(&api, b"n Use the connected database.\n");
+    assert_eq!(status, 0, "{output}");
+    assert!(output.contains("Used the database."));
+    assert_eq!(
+        posted_decisions(&api),
+        [
+            r#"{"tool_call_id":"first","decision":"decline","message":"Use the connected database."}"#
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn chat_terminal_says_why_a_message_was_refused_and_asks_again() {
+    let refusal = "Detected credentials in your message. Redact them.";
+    let api = RecordingApi::start(vec![
+        ("202 Accepted", submitted_body()),
+        ("200 OK", status_body("required_approval", "", "")),
+        ("200 OK", chat_approval_body("first", true)),
+        (
+            "422 Unprocessable Entity",
+            serde_json::json!({"detail": refusal}).to_string(),
+        ),
+        ("200 OK", status_body("required_approval", "", "")),
+        ("200 OK", chat_approval_body("first", true)),
+        (
+            "202 Accepted",
+            serde_json::json!({"run_id": RUN_ID, "decision": "decline"}).to_string(),
+        ),
+        ("200 OK", status_body("succeeded", "Used the database.", "")),
+    ]);
+    let (status, output) =
+        chat_prompt_on_a_tty(&api, b"n use token abc\nn use the connected database\n");
+    assert_eq!(status, 0, "{output}");
+    assert!(output.contains(refusal), "{output}");
+    assert_eq!(
+        posted_decisions(&api),
+        [
+            r#"{"tool_call_id":"first","decision":"decline","message":"use token abc"}"#,
+            r#"{"tool_call_id":"first","decision":"decline","message":"use the connected database"}"#,
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn chat_terminal_says_why_the_agent_cannot_take_a_message_now() {
+    let refusal = "A shared agent is answering.";
+    for (status_line, polls) in [("409 Conflict", 1), ("404 Not Found", 0)] {
+        let mut responses = vec![
+            ("202 Accepted", submitted_body()),
+            ("200 OK", status_body("required_approval", "", "")),
+            ("200 OK", chat_approval_body("first", true)),
+            (
+                status_line,
+                serde_json::json!({"detail": refusal}).to_string(),
+            ),
+        ];
+        for _ in 0..polls {
+            responses.push(("200 OK", status_body("required_approval", "", "")));
+            responses.push(("200 OK", chat_approval_body("first", true)));
+        }
+        let api = RecordingApi::start(responses);
+        let (status, output) = chat_prompt_on_a_tty(&api, b"n use the replica\n");
+        assert_eq!(status, 5, "{output}");
+        assert!(output.contains(refusal), "{output}");
+    }
+}
+
+#[test]
+fn chat_decline_sends_the_reason_to_the_agent() {
+    let api = RecordingApi::start(vec![
+        ("200 OK", chat_approval_body("first", true)),
+        (
+            "202 Accepted",
+            serde_json::json!({"run_id": RUN_ID, "decision": "decline"}).to_string(),
+        ),
+    ]);
+    cli(&api.base_url)
+        .args(["chat", "decline", RUN_ID])
+        .args(["--reason", "Use the connected database."])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Declined."));
+    assert_eq!(
+        posted_decisions(&api),
+        [
+            r#"{"tool_call_id":"first","decision":"decline","message":"Use the connected database."}"#
+        ],
+    );
+}
+
+#[test]
+fn chat_decline_leaves_a_run_alone_when_nothing_can_be_declined_here() {
+    let idle = serde_json::json!({
+        "run_id": RUN_ID,
+        "status": "running",
+        "web_url": null,
+        "pending": null,
+    });
+    for (body, code, line) in [
+        (idle.to_string(), 1, "is not waiting on an approval"),
+        (
+            chat_approval_body("browser-only", false),
+            5,
+            "can only be decided in the browser",
+        ),
+    ] {
+        let api = RecordingApi::start(vec![("200 OK", body)]);
+        cli(&api.base_url)
+            .args(["chat", "decline", RUN_ID])
+            .assert()
+            .code(code)
+            .stderr(predicates::str::contains(line));
+        assert!(posted_decisions(&api).is_empty());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn chat_terminal_prints_the_server_line_when_approval_is_refused() {
@@ -2711,6 +2877,159 @@ fn continue_conversation_id_falls_through_404_then_submits_it() {
         "GET /api/public/v1/workspaces/{RUN_ID}/chat/runs/{CONV_ID} "
     )));
     assert!(requests[1].contains(&format!(r#""conversation_id":"{CONV_ID}""#)));
+}
+
+#[test]
+fn a_busy_continue_follows_the_run_it_joined() {
+    let api = RecordingApi::start(vec![
+        (
+            "404 Not Found",
+            serde_json::json!({"detail": "Run not found"}).to_string(),
+        ),
+        (
+            "201 Created",
+            serde_json::json!({
+                "id": RUN_ID,
+                "conversation_id": CONV_ID,
+                "status": "running",
+                "url": format!("https://app.example.com/c/{CONV_ID}"),
+                "delivered": "steer",
+            })
+            .to_string(),
+        ),
+        ("200 OK", status_body("succeeded", "redirected answer", "")),
+    ]);
+    cli(&api.base_url)
+        .args(["chat", "-p", "use staging", "--continue", CONV_ID])
+        .assert()
+        .success()
+        .stdout("redirected answer\n")
+        .stderr(predicates::str::contains(format!(
+            "Delivered to run {RUN_ID}"
+        )));
+    let requests = api.requests();
+    assert!(!requests[1].contains("when_busy"));
+    assert!(requests[2].starts_with(&format!(
+        "GET /api/public/v1/workspaces/{RUN_ID}/chat/runs/{RUN_ID} "
+    )));
+}
+
+#[test]
+fn a_busy_continue_that_must_fail_names_the_active_run() {
+    let reason = format!(
+        "A reply is still running in this conversation (run {RUN_ID}). Follow it with `cloudthinker chat status {RUN_ID} --wait`."
+    );
+    let api = RecordingApi::start(vec![
+        (
+            "404 Not Found",
+            serde_json::json!({"detail": "Run not found"}).to_string(),
+        ),
+        (
+            "409 Conflict",
+            serde_json::json!({"error": {
+                "code": "conversation_busy",
+                "message": reason,
+                "retryable": false,
+            }})
+            .to_string(),
+        ),
+    ]);
+    cli(&api.base_url)
+        .args([
+            "chat",
+            "-p",
+            "use staging",
+            "--continue",
+            CONV_ID,
+            "--when-busy",
+            "fail",
+        ])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(format!("error: {reason} [code: conversation_busy]\n"));
+    let requests = api.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].contains(r#""when_busy":"fail""#));
+}
+
+#[test]
+fn another_conflict_on_a_continue_keeps_its_own_code() {
+    let api = RecordingApi::start(vec![
+        (
+            "404 Not Found",
+            serde_json::json!({"detail": "Run not found"}).to_string(),
+        ),
+        (
+            "409 Conflict",
+            serde_json::json!({"error": {
+                "code": "idempotency_running",
+                "message": "The first request with this key is still running.",
+                "retryable": false,
+            }})
+            .to_string(),
+        ),
+    ]);
+    cli(&api.base_url)
+        .args(["chat", "-p", "use staging", "--continue", CONV_ID])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(predicates::str::contains("[code: idempotency_running]"))
+        .stderr(predicates::str::contains("conversation_busy").not());
+}
+
+#[test]
+fn a_busy_continue_into_a_browser_reply_points_to_the_browser() {
+    let url = format!("https://app.example.com/c/{CONV_ID}");
+    for (json, no_wait) in [(false, false), (true, false), (false, true), (true, true)] {
+        let home = tempfile::tempdir().unwrap();
+        let api = RecordingApi::start(vec![
+            (
+                "404 Not Found",
+                serde_json::json!({"detail": "Run not found"}).to_string(),
+            ),
+            (
+                "202 Accepted",
+                serde_json::json!({
+                    "run_id": null,
+                    "conversation_id": CONV_ID,
+                    "status": "running",
+                    "web_url": url,
+                    "delivered": "steer",
+                })
+                .to_string(),
+            ),
+        ]);
+        seed_credentials(
+            home.path(),
+            &api.base_url,
+            Some(PROD_WORKSPACE),
+            &[(PROD_WORKSPACE, "Prod", FAR_FUTURE)],
+        );
+        let mut command = stored_login_cli(&api.base_url, home.path());
+        command.args(["chat", "-p", "use staging", "--continue", CONV_ID]);
+        if json {
+            command.arg("--json");
+        }
+        if no_wait {
+            command.arg("--no-wait");
+        }
+        let finished = command
+            .assert()
+            .code(8)
+            .stderr(predicates::str::contains(url.as_str()));
+        if json {
+            finished
+                .stdout(predicates::str::contains(r#""run_id": null"#))
+                .stdout(predicates::str::contains(r#""delivered": "steer""#));
+        } else {
+            finished.stdout("");
+        }
+        let requests = api.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].contains(r#""when_busy":"steer""#));
+    }
 }
 
 #[test]
@@ -4935,6 +5254,73 @@ fn submit_body() -> String {
 }
 
 #[test]
+fn chat_stream_preserves_cli_events_across_wire_formats() {
+    let api = RecordingApi::start(vec![
+        ("202 Accepted", submit_body()),
+        (
+            "200 OK",
+            concat!(
+                "data: {\"type\":\"CUSTOM\",\"name\":\"ct.run.pending\",\"value\":{}}\n\n",
+                "data: {\"type\":\"TEXT_MESSAGE_CHUNK\",\"role\":\"user\",\"delta\":\"User question\"}\n\n",
+                "data: {\"type\":\"TOOL_CALL_START\",\"toolCallId\":\"call-1\",\"toolCallName\":\"read_logs\"}\n\n",
+                "data: {\"type\":\"TOOL_CALL_END\",\"toolCallId\":\"call-1\"}\n\n",
+                "data: {\"type\":\"CUSTOM\",\"name\":\"ct.tool.updated\",\"value\":{\"id\":\"call-1\"}}\n\n",
+                "data: {\"type\":\"text\",\"content\":\"Xin \"}\n\n",
+                "data: {\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"chào\",\"messageId\":\"m\"}\n\n",
+                "data: {\"type\":\"CUSTOM\",\"name\":\"ct.run.stopped\",\"value\":{\"stopped_by_user_id\":\"u\",\"stopped_at\":\"2026-12-22T03:00:00Z\"}}\n\n",
+                "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"t\",\"runId\":\"r\",\"outcome\":{\"type\":\"cancelled\"}}\n\n",
+            )
+            .into(),
+        ),
+        ("200 OK", status_body("cancelled", "Xin chào", "")),
+    ]);
+    let output = cli(&api.base_url)
+        .args(["chat", "-p", "hello", "--stream", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 5);
+    assert_eq!(
+        lines[0],
+        serde_json::json!({"type":"tool_start","name":"read_logs"})
+    );
+    assert_eq!(lines[1]["content"], "Xin ");
+    assert_eq!(lines[2]["content"], "chào");
+    assert_eq!(lines[3]["type"], "complete");
+    assert_eq!(lines[4]["status"], "cancelled");
+    assert_eq!(api.requests().len(), 3);
+}
+
+#[test]
+fn chat_stream_reports_ag_ui_failure_once_without_reconnecting() {
+    let api = RecordingApi::start(vec![
+        ("202 Accepted", submit_body()),
+        (
+            "200 OK",
+            concat!(
+                "id: 12-0\ndata: {\"type\":\"TEXT_MESSAGE_CHUNK\",\"messageId\":\"m\",\"delta\":\"Partial reply\"}\n\n",
+                "id: 12-1\ndata: {\"type\":\"RUN_ERROR\",\"message\":\"Agent stopped early\"}\n\n",
+            )
+            .into(),
+        ),
+    ]);
+    let output = cli(&api.base_url)
+        .args(["chat", "-p", "hello", "--stream"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "Partial reply\n");
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(errors.matches("Agent stopped early").count(), 1);
+    assert_eq!(api.requests().len(), 2);
+}
+
+#[test]
 fn chat_json_names_why_a_run_failed() {
     let api = MockApi::start(status_body("failed", "", "provider_error"));
     let output = cli(&api.base_url)
@@ -5707,6 +6093,285 @@ fn api_check_lets_approvals_carry_public_resources_and_still_reports_collisions(
         .stderr(predicates::str::contains(
             "`cloudthinker incident` is a hand-made command that does not take public API resources",
         ));
+}
+
+#[test]
+fn api_check_lets_connections_carry_public_resources_and_still_reports_collisions() {
+    let root = tempfile::tempdir().unwrap();
+    let post_op = |id: &str, with_exec_id: bool| {
+        let mut params = vec![
+            serde_json::json!({"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string"}}),
+        ];
+        if with_exec_id {
+            params.push(serde_json::json!({"name": "execution_id", "in": "path", "required": true, "schema": {"type": "string"}}));
+        }
+        serde_json::json!({
+            "parameters": params,
+            "post": {
+                "operationId": id,
+                "summary": "s",
+                "x-permission": "connections:read",
+                "x-audience": "public",
+                "responses": {"202": {"description": "accepted"}}
+            }
+        })
+    };
+    let clean = root.path().join("connections-clean.json");
+    std::fs::write(
+        &clean,
+        serde_json::json!({"paths": {
+            "/v1/workspaces/{workspace_id}/connections/targets": public_get("connections.targets.list"),
+            "/v1/workspaces/{workspace_id}/connections/reads": post_op("connections.reads.create", false),
+            "/v1/workspaces/{workspace_id}/connections/executions/{execution_id}": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string"}},
+                    {"name": "execution_id", "in": "path", "required": true, "schema": {"type": "string"}}
+                ],
+                "get": {
+                    "operationId": "connections.executions.get",
+                    "summary": "get execution",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "responses": {"200": {"description": "ok"}}
+                }
+            },
+            "/v1/workspaces/{workspace_id}/connections/executions/{execution_id}/cancel": post_op("connections.executions.cancel", true),
+            "/v1/workspaces/{workspace_id}/connections/writes": post_op("connections.writes.create", false),
+            "/v1/workspaces/{workspace_id}/connections/writes/{execution_id}/resume": post_op("connections.writes.resume", true),
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    cli("http://127.0.0.1:9")
+        .args(["api", "--check"])
+        .arg(&clean)
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "6 public operations, no command collisions",
+        ));
+
+    let colliding = root.path().join("connections-colliding.json");
+    std::fs::write(
+        &colliding,
+        serde_json::json!({"paths": {
+            "/v1/workspaces/{workspace_id}/connections/list": public_get("connections.list.get"),
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    cli("http://127.0.0.1:9")
+        .args(["api", "--check"])
+        .arg(&colliding)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "`cloudthinker connections list` is already a hand-made command",
+        ));
+}
+
+#[test]
+fn connections_public_commands_and_generic_wait_poll_executions_until_terminal() {
+    let ws = "00000000-0000-0000-0000-000000000001";
+    let token_body = serde_json::json!({
+        "token_id": "00000000-0000-0000-0000-000000000002",
+        "user_id": "00000000-0000-0000-0000-000000000003",
+        "client": "cli",
+        "workspace_ids": [ws],
+        "scopes": ["connections:read", "connections:write"]
+    })
+    .to_string();
+    let spec_body = serde_json::json!({
+        "openapi": "3.1.0",
+        "servers": [{"url": "/api/public"}],
+        "paths": {
+            "/v1/workspaces/{workspace_id}/connections/reads": {
+                "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+                "post": {
+                    "operationId": "connections.reads.create",
+                    "summary": "Run read operation",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
+                    "responses": {"202": {"description": "accepted"}}
+                }
+            },
+            "/v1/workspaces/{workspace_id}/connections/writes": {
+                "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+                "post": {
+                    "operationId": "connections.writes.create",
+                    "summary": "Run write operation",
+                    "x-permission": "connections:write",
+                    "x-audience": "public",
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
+                    "responses": {"202": {"description": "accepted"}}
+                }
+            },
+            "/v1/workspaces/{workspace_id}/connections/executions/{execution_id}": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+                    {"name": "execution_id", "in": "path", "required": true, "schema": {"type": "string"}}
+                ],
+                "get": {
+                    "operationId": "connections.executions.get",
+                    "summary": "Get execution",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "responses": {"200": {"description": "ok"}}
+                }
+            }
+        }
+    })
+    .to_string();
+
+    let api = RoutedApi::start(vec![
+        (
+            "GET /api/public/v1/openapi.json".into(),
+            "200 OK",
+            spec_body,
+        ),
+        ("GET /api/public/v1/token".into(), "200 OK", token_body),
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/reads"),
+            "202 Accepted",
+            serde_json::json!({"id": "exec-ok", "status": "queued"}).to_string(),
+        ),
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/reads"),
+            "202 Accepted",
+            serde_json::json!({"id": "exec-fail", "status": "failed", "error": "boom"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-ok"),
+            "200 OK",
+            serde_json::json!({"id": "exec-ok", "status": "running"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-ok"),
+            "200 OK",
+            serde_json::json!({"id": "exec-ok", "status": "succeeded", "result": {"ok": true}})
+                .to_string(),
+        ),
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/writes"),
+            "202 Accepted",
+            serde_json::json!({"id": "exec-apv", "status": "running"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-apv"),
+            "200 OK",
+            serde_json::json!({"id": "exec-apv", "status": "awaiting_approval"}).to_string(),
+        ),
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/writes"),
+            "202 Accepted",
+            serde_json::json!({"id": "exec-approved", "status": "approved"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-approved"),
+            "200 OK",
+            serde_json::json!({"id": "exec-approved", "status": "succeeded", "result": {"ok": true}})
+                .to_string(),
+        ),
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/reads"),
+            "202 Accepted",
+            serde_json::json!({"id": "exec-mystery", "status": "mystery_state"}).to_string(),
+        ),
+    ]);
+    let config_dir = tempfile::tempdir().unwrap();
+
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "reads",
+            "create",
+            "--body",
+            "{}",
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "10",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("\"status\": \"succeeded\""));
+
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "reads",
+            "create",
+            "--body",
+            "{}",
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "10",
+        ])
+        .assert()
+        .code(1)
+        .stdout(predicates::str::contains("\"status\": \"failed\""));
+
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "writes",
+            "create",
+            "--body",
+            "{}",
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "10",
+        ])
+        .assert()
+        .code(5)
+        .stdout(predicates::str::contains(
+            "\"status\": \"awaiting_approval\"",
+        ));
+
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "writes",
+            "create",
+            "--body",
+            "{}",
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "10",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("\"status\": \"succeeded\""));
+
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "reads",
+            "create",
+            "--body",
+            "{}",
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "10",
+        ])
+        .assert()
+        .code(1)
+        .stdout(predicates::str::contains("\"status\": \"mystery_state\""));
 }
 
 #[test]

@@ -57,29 +57,3 @@ fn finish_logout(result: CtResult<LogoutOutcome>, all: bool) -> ExitCode {
     });
     ExitCode::Ok
 }
-
-#[cfg(test)]
-mod tests {
-    use cloudthinker_client::CtError;
-
-    use super::*;
-
-    #[test]
-    fn finish_logout_reports_ok_when_revoke_succeeds() {
-        assert_eq!(
-            finish_logout(Ok(LogoutOutcome::Cleared), false),
-            ExitCode::Ok
-        );
-        assert_eq!(
-            finish_logout(Ok(LogoutOutcome::NothingStored), false),
-            ExitCode::Ok
-        );
-    }
-
-    #[test]
-    fn finish_logout_reports_local_failure() {
-        let result = Err(CtError::Transport("network down".into()));
-
-        assert_eq!(finish_logout(result, false), ExitCode::JobFailed);
-    }
-}

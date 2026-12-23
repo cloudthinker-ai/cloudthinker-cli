@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Editor, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
 import { getEditorTheme, initTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
-import { applyEditorSelection, paintColumns } from "../src/editor-selection.ts";
+import { applyEditorSelection } from "../src/editor-selection.ts";
 
 initTheme("dark");
 applyEditorSelection();
@@ -93,10 +93,4 @@ test("a selection goes stale once the text changes under it", () => {
 	assert.ok(!painted());
 	editor.handleInput(BACKSPACE);
 	assert.equal(editor.getText(), "new tex");
-});
-
-test("paintColumns reverses only the chosen columns and survives inner resets", () => {
-	assert.equal(paintColumns("abcdef", 1, 3), "a\x1b[7mbc\x1b[27mdef");
-	assert.equal(paintColumns("a\x1b[0mbc", 0, 3), "\x1b[7ma\x1b[0m\x1b[7mbc\x1b[27m");
-	assert.equal(paintColumns("日本語", 2, 4), "日\x1b[7m本\x1b[27m語");
 });

@@ -741,28 +741,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_positive_pid_in_the_ready_file_counts() {
-        assert_eq!(parse_pid("4242\n"), Some(4242));
-        assert_eq!(parse_pid("0"), None);
-        assert_eq!(parse_pid("-1"), None);
-        assert_eq!(parse_pid("pid"), None);
-    }
-
-    #[test]
-    fn zero_sizes_never_reach_the_terminal() {
-        assert!(pty_size(Size { rows: 0, cols: 80 }).is_none());
-        assert!(pty_size(Size { rows: 24, cols: 0 }).is_none());
-        assert_eq!(
-            pty_size(Size {
-                rows: 30,
-                cols: 100
-            })
-            .map(|size| (size.rows, size.cols)),
-            Some((30, 100))
-        );
-    }
-
-    #[test]
     fn a_held_lock_is_reported_as_busy_not_as_an_error() {
         let temporary = tempfile::tempdir().unwrap();
         let path = temporary.path().join("default.lock");

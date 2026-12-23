@@ -69,8 +69,8 @@ pub use client::{
     AgentChatSelection, AgentKind, AgentMatch, AgentView, Agents, CliIdentity, ConnectionDetail,
     ConnectionDisconnect, ConnectionDisconnectPhase, ConnectionKind, ConnectionLocation,
     ConnectionMatch, ConnectionStatus, ConnectionTest, ConnectionTestPhase, ConnectionView,
-    Connections, Coverage, CoverageReport, CoverageRow, CoverageStatus, CtClient, CyberApp,
-    CyberDiscoveryTarget, CyberDomain, CyberExecutionHost, CyberExport, CyberFinding,
+    Connections, Continuation, Coverage, CoverageReport, CoverageRow, CoverageStatus, CtClient,
+    CyberApp, CyberDiscoveryTarget, CyberDomain, CyberExecutionHost, CyberExport, CyberFinding,
     CyberFindingPage, CyberFindingStatus, CyberIntensity, CyberMemoryContextSource,
     CyberMemoryFile, CyberMemorySnapshot, CyberMode, CyberRun, CyberRunBrief, CyberRunResult,
     CyberSessionEntry, CyberSessionTranscript, CyberSeverity, CyberTriageState, DEFAULT_BASE_URL,
@@ -80,11 +80,12 @@ pub use client::{
     LoupeSetupConversation, LoupeSetupObservation, LoupeSetupScope, LoupeSetupState, Observation,
     Partition, PlanCheck, ProbeOutcome, RecommendationStatus, RecommendationView, ReviewFinding,
     ReviewSeverityCounts, ReviewStatus, ReviewVerdict, ReviewView, RunApproval,
-    RunApprovalDecision, RunListItem, RunPendingApproval, RunStatus, RunView, SettleResult, Shard,
-    SubmittedRun, Surface, VaultDeleteOutcome, VaultKeyList, VaultKeyView, VaultListScope,
-    VaultScope, VaultSetOutcome, WebPage, WorkPlan, WorkspaceView, Workspaces, build_web_url,
-    display_origin, explicit_url, login_command, origin_of, other_origin, persistent_store,
-    resolve_store, valid_setup_web_url, validate_connect_prefix, validate_vault_key,
+    RunApprovalDecision, RunDelivery, RunListItem, RunPendingApproval, RunStatus, RunView,
+    SettleResult, Shard, SubmittedRun, Surface, VaultDeleteOutcome, VaultKeyList, VaultKeyView,
+    VaultListScope, VaultScope, VaultSetOutcome, WebPage, WhenBusy, WorkPlan, WorkspaceView,
+    Workspaces, build_web_url, display_origin, explicit_url, login_command, origin_of,
+    other_origin, persistent_store, resolve_store, valid_setup_web_url, validate_connect_prefix,
+    validate_vault_key,
 };
 pub use client::{AutomationCreateRequest, AutomationUpdateRequest};
 pub use client::{
@@ -93,9 +94,9 @@ pub use client::{
     AutomationTaskList, ChatStreamEvent, StreamOutcome, parse_sse_data_line,
 };
 pub use client::{
-    BodyField, BodyInput, JsonDocument, PublicCall, PublicReply, PublicSpec, QueryValue,
-    SpecFreshness, TokenView, cached_public_spec, check_access_token, operation_summary,
-    read_public_spec_file,
+    BodyField, BodyInput, JsonDocument, OperationStatus, PublicCall, PublicReply, PublicSpec,
+    QueryValue, SpecFreshness, TokenView, cached_public_spec, check_access_token,
+    operation_summary, read_public_spec_file,
 };
 pub use client::{
     CONVERSATION_SEARCH_DEFAULT_LIMIT, CONVERSATION_SEARCH_FUZZY_DEFAULT_SCORE,

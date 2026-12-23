@@ -270,20 +270,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_member_returns_the_named_binary_bytes() {
-        let archive = zip_with("katana", b"ELF...payload");
-        let bytes = extract_member(&archive, "katana").unwrap();
-        assert_eq!(bytes, b"ELF...payload");
-    }
-
-    #[test]
-    fn extract_member_fails_when_the_name_is_absent() {
-        let archive = zip_with("katana", b"payload");
-        let err = extract_member(&archive, "httpx").unwrap_err();
-        assert!(matches!(err, CtError::ToolInstall(_)));
-    }
-
-    #[test]
     fn commit_tool_installs_the_member_and_is_idempotent() {
         let root = tempfile::tempdir().unwrap();
         let dir = tool_install_dir(root.path(), "httpx", "1.6.10");

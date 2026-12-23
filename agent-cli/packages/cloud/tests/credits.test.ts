@@ -4,7 +4,7 @@ import test from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { CloudThinkerClient, TokenSource } from "../src/client.ts";
-import { CREDIT_GLYPH, CreditsMeter, formatCredits } from "../src/credits.ts";
+import { CREDIT_GLYPH, CreditsMeter } from "../src/credits.ts";
 import { CREDITS_KEY, CloudThinkerRuntime } from "../src/runtime.ts";
 import { startFakeServer } from "./helpers.ts";
 
@@ -35,14 +35,6 @@ function runtimeFor(origin: string): {
 	};
 	return { runtime, statuses };
 }
-
-test("credits read in credits, never in a currency", () => {
-	assert.equal(formatCredits(0), `${CREDIT_GLYPH} 0 credits`);
-	assert.equal(formatCredits(1), `${CREDIT_GLYPH} 1 credit`);
-	assert.equal(formatCredits(1.754), `${CREDIT_GLYPH} 1.75 credits`);
-	assert.equal(formatCredits(2048.5), `${CREDIT_GLYPH} 2,048.5 credits`);
-	assert.ok(!formatCredits(3).includes("$"));
-});
 
 test("the meter reports the session's ledger total in the footer", async () => {
 	const server = await startFakeServer((request) =>

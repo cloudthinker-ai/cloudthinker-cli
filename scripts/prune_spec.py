@@ -337,6 +337,29 @@ def _transitive_schemas(seeds: set[str], schemas: dict[str, object]) -> set[str]
     return seen
 
 
+def _accept_new_response_fields(paths: dict[str, dict], schemas: dict) -> dict:
+    received: set[str] = set()
+    strict: set[str] = set()
+    for path, item in paths.items():
+        for operation in item.values():
+            if not isinstance(operation, dict):
+                _collect_refs(operation, strict)
+                continue
+            sent = {key: value for key, value in operation.items() if key != "responses"}
+            _collect_refs(sent, strict)
+            worker_protocol = path in _WORKER_PATHS | _OUTPOST_PATHS
+            _collect_refs(operation.get("responses"), strict if worker_protocol else received)
+    read_only = _transitive_schemas(received, schemas) - _transitive_schemas(strict, schemas)
+    opened = dict(schemas)
+    for name in read_only:
+        schema = schemas[name]
+        if schema.get("additionalProperties") is False:
+            opened[name] = {
+                key: value for key, value in schema.items() if key != "additionalProperties"
+            }
+    return opened
+
+
 def prune_unused_schemas(spec: dict) -> None:
     components = spec.get("components")
     if not isinstance(components, dict) or "schemas" not in components:
@@ -372,7 +395,8 @@ def prune(spec: dict) -> dict:
     pruned["paths"] = {p: kept_paths[p] for p in sorted(kept_paths)}
     components = dict(spec.get("components", {}))
     components.pop("securitySchemes", None)
-    components["schemas"] = _open_enums(_drop_unread_properties(components.get("schemas", {})))
+    schemas = _open_enums(_drop_unread_properties(components.get("schemas", {})))
+    components["schemas"] = _accept_new_response_fields(kept_paths, schemas)
     pruned["components"] = components
     pruned.pop("security", None)
     prune_unused_schemas(pruned)

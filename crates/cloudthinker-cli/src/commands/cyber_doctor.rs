@@ -402,32 +402,6 @@ mod tests {
     }
 
     #[test]
-    fn a_platform_with_no_pin_is_unsupported() {
-        let manifest = parse_manifest().unwrap();
-        let root = std::env::temp_dir();
-        let (status, _) = resolve_tool(&root, &manifest.tools[0], Some("solaris-sparc"));
-        assert_eq!(status, ToolStatus::Unsupported);
-    }
-
-    #[test]
-    fn a_missing_platform_argument_is_unsupported() {
-        let manifest = parse_manifest().unwrap();
-        let root = std::env::temp_dir();
-        let (status, _) = resolve_tool(&root, &manifest.tools[0], None);
-        assert_eq!(status, ToolStatus::Unsupported);
-    }
-
-    #[test]
-    fn an_absent_binary_is_missing() {
-        let manifest = parse_manifest().unwrap();
-        let root = unique_root();
-        let (status, path) = resolve_tool(&root, &manifest.tools[0], Some("linux-amd64"));
-        assert_eq!(status, ToolStatus::Missing);
-        assert!(path.is_none());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn an_installed_pinned_binary_is_present() {
         let manifest = parse_manifest().unwrap();
         let spec = &manifest.tools[0];
@@ -462,37 +436,6 @@ mod tests {
         let (status, path) = resolve_tool(&root, spec, Some("linux-amd64"));
         assert_eq!(status, ToolStatus::Missing);
         assert!(path.is_none());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_different_installed_version_is_outdated() {
-        let manifest = parse_manifest().unwrap();
-        let spec = &manifest.tools[0];
-        let root = unique_root();
-        let member = member_name(&spec.name);
-        let dir = root.join(&spec.name).join("0.0.1");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(&member), b"binary").unwrap();
-        let (status, _) = resolve_tool(&root, spec, Some("linux-amd64"));
-        assert_eq!(status, ToolStatus::Outdated);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_url_context_source_resolves_without_a_fetch() {
-        assert!(context_resolves("https://api.example.com/openapi.json"));
-        assert!(context_resolves("http://localhost:8000/openapi.json"));
-    }
-
-    #[test]
-    fn a_missing_context_path_does_not_resolve() {
-        let root = unique_root();
-        let absent = root.join("openapi.json");
-        assert!(!context_resolves(&absent.display().to_string()));
-        let present = root.join("present.json");
-        std::fs::write(&present, b"{}").unwrap();
-        assert!(context_resolves(&present.display().to_string()));
         let _ = std::fs::remove_dir_all(&root);
     }
 

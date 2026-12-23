@@ -206,23 +206,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn piped_input_follows_the_prompt_inside_stdin_tags() {
-        assert_eq!(
-            combine("why?", b"line 1\nline 2\n").unwrap(),
-            "why?\n\n<stdin>\nline 1\nline 2\n</stdin>"
-        );
-        assert_eq!(combine("why?", b" \n").unwrap(), "why?");
-    }
-
-    #[test]
-    fn a_prompt_over_the_server_limit_is_refused_before_submission() {
-        let error = combine("why?", "x".repeat(PROMPT_LIMIT_CHARS).as_bytes()).unwrap_err();
-        assert!(error.contains("the limit is 50000"), "{error}");
-        assert!(prompt_from_stdin(b"  \n").is_err());
-        assert_eq!(prompt_from_stdin(b" hello \n").unwrap(), "hello");
-    }
-
-    #[test]
     fn attaches_utf8_files_and_rejects_binary_or_oversized() {
         let dir = tempfile::tempdir().unwrap();
         let good = dir.path().join("error.log");

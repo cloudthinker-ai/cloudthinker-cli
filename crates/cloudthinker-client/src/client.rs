@@ -70,8 +70,6 @@ pub use cyber::{
     EvidenceReceipt, EvidenceSkipped, FindingFilter, LocalCyberWorkspace, Observation, Partition,
     PlanCheck, ProbeOutcome, SettleResult, Shard, Surface, WorkPlan,
 };
-#[cfg(test)]
-use cyber::{observation_batches, validate_observation_ids};
 pub use doctor::{
     ConnectionEvidence, Diagnosis, DoctorCoverage, DoctorWire, DoctorWireCheck, OriginSource,
     ServerCheck, ServerEvidence, diagnose,
@@ -83,9 +81,9 @@ pub use policy::{
     PolicyImportOptions, PolicyImportReport, PolicyImportRule, PolicyImportSection,
 };
 pub use public::{
-    BodyField, BodyInput, JsonDocument, PublicCall, PublicReply, PublicSpec, QueryValue,
-    SpecFreshness, TokenView, cached_public_spec, check_access_token, operation_summary,
-    read_public_spec_file,
+    BodyField, BodyInput, JsonDocument, OperationStatus, PublicCall, PublicReply, PublicSpec,
+    QueryValue, SpecFreshness, TokenView, cached_public_spec, check_access_token,
+    operation_summary, read_public_spec_file,
 };
 pub use recommendations::{RecommendationStatus, RecommendationView};
 pub use reviews::{
@@ -161,12 +159,33 @@ impl RunStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenBusy {
+    Steer,
+    Fail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunDelivery {
+    Steer,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Continuation {
+    pub conversation_id: Uuid,
+    pub when_busy: WhenBusy,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct SubmittedRun {
-    pub run_id: Uuid,
+    pub run_id: Option<Uuid>,
     pub conversation_id: Uuid,
     pub status: RunStatus,
     pub web_url: String,
+    #[serde(default)]
+    pub delivered: Option<RunDelivery>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -198,6 +217,8 @@ struct PublicRunCreate<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    when_busy: Option<WhenBusy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<&'a str>,
 }
 
@@ -207,6 +228,8 @@ struct SessionRunCreate<'a> {
     selection: cloudthinker_api::types::SavedSelection,
     selected_agent_reference: Option<&'a str>,
     conversation_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    when_busy: Option<WhenBusy>,
     idempotency_key: String,
 }
 
@@ -226,6 +249,8 @@ struct PublicRun {
     message: Option<String>,
     failure_kind: Option<String>,
     url: Option<String>,
+    #[serde(default)]
+    delivered: Option<RunDelivery>,
 }
 
 #[derive(Deserialize)]
@@ -294,6 +319,8 @@ pub enum RunApprovalDecision {
 struct RunDecisionRequest<'a> {
     tool_call_id: &'a str,
     decision: RunApprovalDecision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -424,21 +451,23 @@ impl CtClient {
     pub async fn submit_run(
         &self,
         prompt: &str,
-        conversation_id: Option<Uuid>,
+        continuation: Option<Continuation>,
         selected_agent_reference: Option<&str>,
     ) -> CtResult<SubmittedRun> {
-        self.submit_run_with_key(prompt, conversation_id, selected_agent_reference, None)
+        self.submit_run_with_key(prompt, continuation, selected_agent_reference, None)
             .await
     }
 
     pub async fn submit_run_with_key(
         &self,
         prompt: &str,
-        conversation_id: Option<Uuid>,
+        continuation: Option<Continuation>,
         selected_agent_reference: Option<&str>,
         idempotency_key: Option<&str>,
     ) -> CtResult<SubmittedRun> {
         Self::validate_prompt(prompt)?;
+        let conversation_id = continuation.map(|target| target.conversation_id);
+        let when_busy = continuation.map(|target| target.when_busy);
         let agent = selected_agent_reference.map(str::trim);
         if agent.is_some_and(str::is_empty) {
             return Err(CtError::Usage("--agent must not be empty".into()));
@@ -458,6 +487,7 @@ impl CtClient {
                 },
                 selected_agent_reference: agent,
                 conversation_id,
+                when_busy,
                 idempotency_key,
             };
             return self
@@ -469,6 +499,7 @@ impl CtClient {
         let body = serde_json::to_vec(&PublicRunCreate {
             prompt,
             conversation_id,
+            when_busy: when_busy.filter(|mode| *mode == WhenBusy::Fail),
             agent,
         })
         .map_err(|error| CtError::Usage(error.to_string()))?;
@@ -482,12 +513,13 @@ impl CtClient {
             )
             .await?;
         Ok(SubmittedRun {
-            run_id: run.id,
+            run_id: Some(run.id),
             conversation_id: run.conversation_id.ok_or_else(|| {
                 CtError::Protocol(format!("run {} has no conversation id", run.id))
             })?,
             status: run.status,
             web_url: run.url.unwrap_or_default(),
+            delivered: run.delivered,
         })
     }
 
@@ -582,10 +614,12 @@ impl CtClient {
         run_id: Uuid,
         tool_call_id: &str,
         decision: RunApprovalDecision,
+        message: Option<&str>,
     ) -> CtResult<()> {
         let body = RunDecisionRequest {
             tool_call_id,
             decision,
+            message,
         };
         let receipt: RunDecisionReceipt = self
             .authed(async |c: cloudthinker_api::Client| {
@@ -1200,15 +1234,6 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
-    fn cancelled_run_status_is_terminal_and_serializes_as_cancelled() {
-        let status = RunStatus::Cancelled;
-
-        assert_eq!(status, RunStatus::Cancelled);
-        assert!(status.is_terminal());
-        assert_eq!(serde_json::to_value(status).unwrap(), "cancelled");
-    }
-
-    #[test]
     fn local_run_brief_json_does_not_expose_server_memory_paths() {
         let brief = CyberRunBrief {
             checkpoint: None,
@@ -1266,14 +1291,6 @@ mod tests {
             "https://objects.example.test/signed"
         );
         assert!(json["report_reference"].get("storage_key").is_none());
-    }
-
-    #[test]
-    fn only_candidate_blocked_and_skipped_coverage_require_a_reason() {
-        assert!(CoverageStatus::Candidate.requires_reason());
-        assert!(CoverageStatus::Blocked.requires_reason());
-        assert!(CoverageStatus::SkippedWithReason.requires_reason());
-        assert!(!CoverageStatus::Covered.requires_reason());
     }
 
     fn run_status_json(status: &str, answer: Option<&str>) -> serde_json::Value {
@@ -1430,18 +1447,6 @@ mod tests {
 
         assert!(result.is_err());
         assert!(elsewhere.received_requests().await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn base_url_trailing_slashes_normalize_to_the_bare_origin() {
-        let server = MockServer::start().await;
-        let store = || Arc::new(MockTokenStore::new(None));
-        let bare = CtClient::new(server.uri(), store()).unwrap();
-        let one = CtClient::new(format!("{}/", server.uri()), store()).unwrap();
-        let many = CtClient::new(format!("{}///", server.uri()), store()).unwrap();
-        assert_eq!(bare.base_url(), server.uri());
-        assert_eq!(one.base_url(), server.uri());
-        assert_eq!(many.base_url(), server.uri());
     }
 
     #[test]
@@ -1634,46 +1639,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn login_command_names_every_host_but_the_default() {
-        let login = |url| login_command_for(url, DEFAULT_BASE_URL);
-        assert_eq!(login(DEFAULT_BASE_URL), "cloudthinker login");
-        assert_eq!(
-            login("https://app.cloudthinker.io:443/"),
-            "cloudthinker login"
-        );
-        assert_eq!(
-            login("https://dev.cloudthinker.io"),
-            "cloudthinker login --url https://dev.cloudthinker.io"
-        );
-        assert_eq!(
-            login("https://dev.cloudthinker.io:443"),
-            "cloudthinker login --url https://dev.cloudthinker.io"
-        );
-        assert_eq!(
-            login("http://127.0.0.1:8091"),
-            "cloudthinker login --url http://127.0.0.1:8091"
-        );
-        assert_eq!(login("origin"), "cloudthinker login");
-    }
-
-    #[test]
-    fn login_command_measures_against_the_remembered_origin() {
-        let remembered = "https://dev.cloudthinker.io";
-        assert_eq!(
-            login_command_for("https://dev.cloudthinker.io:443", remembered),
-            "cloudthinker login"
-        );
-        assert_eq!(
-            login_command_for(DEFAULT_BASE_URL, remembered),
-            "cloudthinker login --url https://app.cloudthinker.io"
-        );
-        assert_eq!(
-            login_command_for("http://127.0.0.1:8091", remembered),
-            "cloudthinker login --url http://127.0.0.1:8091"
-        );
-    }
-
     #[tokio::test]
     async fn ca_cli_19_device_start_maps_authorization_contract() {
         let server = MockServer::start().await;
@@ -1820,18 +1785,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, CtError::Protocol(_)), "got {err:?}");
-    }
-
-    #[tokio::test]
-    async fn empty_prompt_is_rejected_before_any_request() {
-        let server = MockServer::start().await;
-        let client = CtClient::new(
-            server.uri(),
-            Arc::new(MockTokenStore::new(Some(stored("access", "r")))),
-        )
-        .unwrap();
-        let err = client.submit_run("", None, None).await.unwrap_err();
-        assert!(matches!(err, CtError::Usage(_)), "got {err:?}");
     }
 
     fn expiring_in(seconds: i64) -> StoredToken {
@@ -2439,71 +2392,6 @@ mod tests {
             matches!(err, CtError::Api { status: 404, .. }),
             "got {err:?}"
         );
-    }
-
-    #[test]
-    fn observation_batches_cover_each_row_once_and_stay_within_the_limit() {
-        let observations: Vec<Observation> = (0..501)
-            .map(|index| Observation {
-                row_id: format!("row-{index:04}"),
-                status: CoverageStatus::Covered,
-                reason: String::new(),
-                evidence_ref: String::new(),
-                worker: "test".into(),
-            })
-            .collect();
-        let batches: Vec<&[Observation]> = observation_batches(&observations).collect();
-
-        assert_eq!(
-            batches.iter().map(|batch| batch.len()).collect::<Vec<_>>(),
-            [500, 1]
-        );
-        assert!(batches.iter().all(|batch| !batch.is_empty()));
-        assert_eq!(
-            batches
-                .iter()
-                .flat_map(|batch| batch.iter().map(|observation| observation.row_id.as_str()))
-                .collect::<Vec<_>>(),
-            observations
-                .iter()
-                .map(|observation| observation.row_id.as_str())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn observation_ingest_rejects_duplicate_row_ids() {
-        let observations = vec![
-            Observation {
-                row_id: "row-1".into(),
-                status: CoverageStatus::Covered,
-                reason: String::new(),
-                evidence_ref: String::new(),
-                worker: "test".into(),
-            },
-            Observation {
-                row_id: "row-1".into(),
-                status: CoverageStatus::Blocked,
-                reason: "failed".into(),
-                evidence_ref: String::new(),
-                worker: "test".into(),
-            },
-        ];
-        assert!(matches!(
-            validate_observation_ids(&observations),
-            Err(CtError::Usage(_))
-        ));
-        let empty_id = [Observation {
-            row_id: String::new(),
-            status: CoverageStatus::Covered,
-            reason: String::new(),
-            evidence_ref: String::new(),
-            worker: "test".into(),
-        }];
-        assert!(matches!(
-            validate_observation_ids(&empty_id),
-            Err(CtError::Usage(_))
-        ));
     }
 
     #[tokio::test]

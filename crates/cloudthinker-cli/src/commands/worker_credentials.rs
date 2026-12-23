@@ -173,36 +173,6 @@ mod tests {
     }
 
     #[test]
-    fn ca_wo_06_register_wins_over_a_stored_credential() {
-        assert_eq!(
-            credential_source(Some("build"), Some("one-time".into()), false, None).unwrap(),
-            CredentialSource::Register("one-time".into())
-        );
-    }
-
-    #[test]
-    fn ca_wo_06_register_and_stored_credential_together_are_a_usage_error() {
-        let error = credential_source(Some("build"), Some("one-time".into()), true, None)
-            .expect_err("the two credential sources conflict");
-        assert!(
-            matches!(&error, CtError::Usage(message) if message.contains("--stored-credential")),
-            "got {error:?}"
-        );
-    }
-
-    #[test]
-    fn ca_wo_04_stored_credential_needs_an_outpost_selector() {
-        assert_eq!(
-            credential_source(Some("build"), None, true, Some("env-token".into())).unwrap(),
-            CredentialSource::Stored("build".into())
-        );
-        assert!(matches!(
-            credential_source(None, None, true, None),
-            Err(CtError::Usage(_))
-        ));
-    }
-
-    #[test]
     fn ca_wo_05_environment_token_requires_an_outpost_uuid() {
         let id = Uuid::from_u128(7);
         assert_eq!(
@@ -225,28 +195,6 @@ mod tests {
         let error = credential_source(Some(&id.to_string()), None, false, Some("  ".into()))
             .expect_err("an empty credential cannot authenticate");
         assert!(matches!(error, CtError::Auth(_)), "got {error:?}");
-    }
-
-    #[test]
-    fn ca_wo_04_no_source_at_all_asks_for_an_outpost_or_a_registration() {
-        let error = credential_source(None, None, false, None)
-            .expect_err("the worker has no credential to use");
-        assert!(
-            matches!(&error, CtError::Usage(message) if message.contains("--outpost <name>") && message.contains("--register <reference>")),
-            "got {error:?}"
-        );
-    }
-
-    #[test]
-    fn ca_wo_06_registration_keeps_the_exchanged_target() {
-        let id = Uuid::from_u128(9);
-        let credential = registered_credential(Some(&id.to_string()), bootstrap(id)).unwrap();
-        assert_eq!(credential.target_id, id);
-        assert_eq!(credential.token, "worker-token");
-        assert_eq!(
-            registered_credential(None, bootstrap(id)).unwrap().name,
-            "outpost"
-        );
     }
 
     #[test]

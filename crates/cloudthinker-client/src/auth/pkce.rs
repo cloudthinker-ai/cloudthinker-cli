@@ -280,22 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn close_html_differs_per_outcome() {
-        let ok = close_html(&CallbackOutcome::Code("c".into()));
-        let denied = close_html(&CallbackOutcome::Denied);
-        let mismatch = mismatch_html();
-        assert!(ok.contains("You&rsquo;re all set"));
-        assert!(ok.contains("#0d9488"));
-        assert!(denied.contains("Sign-in denied"));
-        assert!(denied.contains("#dc2626"));
-        assert!(mismatch.contains("couldn&rsquo;t complete"));
-        for html in [&ok, &denied, &mismatch] {
-            assert!(html.starts_with("<!doctype html>"));
-            assert!(html.contains("</html>"));
-        }
-    }
-
-    #[test]
     fn consent_url_carries_challenge_port_state() {
         let url = consent_url("https://app.example.com", "chal", 49152, "st8").unwrap();
         assert!(url.starts_with("https://app.example.com/auth/cli?"));

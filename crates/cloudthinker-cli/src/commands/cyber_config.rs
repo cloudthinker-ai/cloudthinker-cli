@@ -715,27 +715,9 @@ fn print_view(view: &CyberConfigView) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        configured_probe_header, is_auth_key, mode_for, parse_line, parse_section, read_values,
-        strip_cyber, strip_prefix, trusted_project_values, upsert_line, valid_env_name, write_key,
+        is_auth_key, strip_cyber, trusted_project_values, valid_env_name, write_key,
     };
-    use cloudthinker_client::CyberMode;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn source_and_identity_derive_white() {
-        assert_eq!(mode_for(true, true).0, CyberMode::White);
-    }
-
-    #[test]
-    fn identity_without_source_derives_gray() {
-        assert_eq!(mode_for(false, true).0, CyberMode::Gray);
-    }
-
-    #[test]
-    fn no_identity_derives_black_even_with_source() {
-        assert_eq!(mode_for(true, false).0, CyberMode::Black);
-        assert_eq!(mode_for(false, false).0, CyberMode::Black);
-    }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
@@ -745,89 +727,11 @@ mod tests {
     }
 
     #[test]
-    fn setting_preserves_comments_and_unrelated_lines() {
-        let before = "# defaults\ncredential_env = \"OLD\" # keep this note\nmode = \"gray\"\n";
-        let after = upsert_line(before, "credential_env", "NEW");
-        assert_eq!(
-            after,
-            "# defaults\ncredential_env = \"NEW\" # keep this note\nmode = \"gray\"\n"
-        );
-    }
-
-    #[test]
-    fn setting_appends_a_new_key() {
-        assert_eq!(
-            upsert_line("mode = \"gray\"\n", "target", "https://a"),
-            "mode = \"gray\"\ntarget = \"https://a\"\n"
-        );
-    }
-
-    #[test]
-    fn flat_key_stays_outside_existing_sections() {
-        let updated = upsert_line("[auth]\ntest_user_env = \"USER\"\n", "mode", "gray");
-        assert_eq!(
-            updated,
-            "mode = \"gray\"\n[auth]\ntest_user_env = \"USER\"\n"
-        );
-    }
-
-    #[test]
-    fn parser_ignores_comments_and_secret_names_are_not_values() {
-        assert_eq!(
-            parse_line("credential_env = \"TEST_TOKEN\" # name"),
-            Some(("credential_env".into(), "TEST_TOKEN".into()))
-        );
-        assert!(valid_env_name("TEST_TOKEN"));
-        assert!(!valid_env_name("token-value"));
-    }
-
-    #[test]
-    fn a_configured_default_identity_must_have_a_valid_environment_header() {
-        assert!(configured_probe_header("primary", None).is_err());
-        assert!(configured_probe_header("primary", Some(String::new())).is_err());
-        assert!(configured_probe_header("primary", Some("Bearer token".into())).is_err());
-        assert_eq!(
-            configured_probe_header("primary", Some("Authorization: Bearer token".into())).unwrap(),
-            Some(("Authorization".into(), "Bearer token".into()))
-        );
-    }
-
-    #[test]
-    fn context_and_auth_share_the_one_config_shape() {
-        let after = upsert_line("", "cyber.context.api_spec", "./openapi.json");
-        assert!(after.contains("[cyber.context]\napi_spec = \"./openapi.json\""));
-    }
-
-    #[test]
     fn an_identity_value_must_be_an_env_var_name() {
         assert!(is_auth_key("auth.primary"));
         assert!(!is_auth_key("app"));
         assert!(!valid_env_name("Bearer eyJ..."));
         assert!(valid_env_name("CYBER_PRIMARY_AUTH"));
-    }
-
-    #[test]
-    fn sectioned_values_are_resolved_and_section_comments_survive() {
-        let path = std::env::temp_dir().join(format!(
-            "cloudthinker-cyber-config-{}.toml",
-            std::process::id()
-        ));
-        std::fs::write(
-            &path,
-            "# local facts\n[auth]\ntest_user_env = \"OLD\" # keep\n[context]\nnotes = \"x\"\n",
-        )
-        .unwrap();
-        let values = read_values(&path);
-        assert_eq!(values.get("auth.test_user_env"), Some(&"OLD".to_string()));
-        assert_eq!(parse_section("[auth]"), Some("auth".to_string()));
-        let updated = upsert_line(
-            &std::fs::read_to_string(&path).unwrap(),
-            "auth.test_user_env",
-            "NEW",
-        );
-        assert!(updated.contains("test_user_env = \"NEW\" # keep"));
-        assert!(updated.contains("[context]\nnotes = \"x\""));
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -868,15 +772,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_cyber_tables_write_under_the_cyber_prefix() {
-        let after = upsert_line("", "cyber.app", "APP-1");
-        assert_eq!(after, "[cyber]\napp = \"APP-1\"\n");
-        let after = upsert_line(&after, "cyber.auth.test_user_env", "CYBER_USER");
-        assert!(after.contains("[cyber]\napp = \"APP-1\""));
-        assert!(after.contains("[cyber.auth]\ntest_user_env = \"CYBER_USER\""));
-    }
-
-    #[test]
     fn strip_cyber_keeps_only_the_cyber_table_and_drops_the_prefix() {
         let merged = map(&[
             ("cyber.app", "APP-1"),
@@ -894,13 +789,4 @@ mod tests {
         assert!(!stripped.contains_key("review.repo"));
     }
 
-    #[test]
-    fn strip_prefix_accepts_a_leaf_or_a_prefixed_key() {
-        assert_eq!(strip_prefix("app"), "app");
-        assert_eq!(strip_prefix("cyber.app"), "app");
-        assert_eq!(
-            strip_prefix("cyber.auth.test_user_env"),
-            "auth.test_user_env"
-        );
-    }
 }

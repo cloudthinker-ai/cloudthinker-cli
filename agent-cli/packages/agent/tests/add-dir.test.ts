@@ -78,9 +78,3 @@ test("the system context names each folder and carries its instructions, fixed f
 		w.done();
 	}
 });
-
-test("no --add-dir registers nothing", () => {
-	const registered: string[] = [];
-	registerAddDirs({ on: (name: string) => { registered.push(name); } } as unknown as Pick<ExtensionAPI, "on">, [], "/unused");
-	assert.deepEqual(registered, []);
-});

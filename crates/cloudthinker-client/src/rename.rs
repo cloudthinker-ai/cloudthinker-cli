@@ -7,7 +7,9 @@ pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     let deadline = Instant::now() + WINDOWS_LOCK_WAIT;
     loop {
         match std::fs::rename(from, to) {
-            Err(error) if cfg!(windows) && is_transient_lock(&error) && Instant::now() < deadline => {
+            Err(error)
+                if cfg!(windows) && is_transient_lock(&error) && Instant::now() < deadline =>
+            {
                 std::thread::sleep(Duration::from_millis(50));
             }
             result => return result,

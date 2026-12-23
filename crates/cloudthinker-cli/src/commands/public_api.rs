@@ -1,17 +1,20 @@
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::time::Duration;
 
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use cloudthinker_client::spec::{Method, Operation, OperationTable, Param, ParamKind};
 use cloudthinker_client::{
-    BodyField, BodyInput, CtClient, CtError, PublicCall, QueryValue, SpecFreshness,
+    BodyField, BodyInput, CtClient, CtError, PublicCall, PublicReply, QueryValue, SpecFreshness,
     operation_summary,
 };
 
 use crate::engine::confirm::{self, Consent};
 use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;
+use crate::engine::watch::{Poll, WatchConfig, watch};
 
+use super::chat::listen_for_interrupt;
 use super::{build_client, env_token_is_set};
 
 const BODY_MAX_BYTES: u64 = 256 * 1024;
@@ -19,6 +22,11 @@ const ARG_WORKSPACE: &str = "workspace";
 const ARG_BODY: &str = "body";
 const ARG_SET: &str = "set";
 const ARG_ALL: &str = "all";
+const ARG_WAIT: &str = "wait";
+const ARG_POLL_INTERVAL: &str = "poll-interval";
+const ARG_WAIT_TIMEOUT: &str = "wait-timeout";
+const DEFAULT_POLL_INTERVAL_SECS: u64 = 2;
+const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 300;
 const ARG_IDEMPOTENCY: &str = "key";
 const ARG_IF_MATCH: &str = "etag";
 const ARG_QUERY: &str = "query";
@@ -82,10 +90,11 @@ pub async fn run(base_url: &str, workspace: Option<&str>, yes: bool, target: Tar
         }
         explicit => explicit,
     };
-    let call = match build_call(&client, op, &matches, raw_path, explicit.as_deref()) {
+    let call = match build_call(&client, op, &matches, raw_path.clone(), explicit.as_deref()) {
         Ok(call) => call,
         Err(err) => return exit::report(&err),
     };
+    let wait_opts = parse_wait_options(&matches);
     let yes = yes
         || matches
             .try_get_one::<bool>(ARG_YES)
@@ -98,7 +107,21 @@ pub async fn run(base_url: &str, workspace: Option<&str>, yes: bool, target: Tar
     {
         return code;
     }
-    send(&client, &call).await
+    match wait_opts {
+        None => send(&client, &call).await,
+        Some(opts) => {
+            send_and_wait(
+                &client,
+                &spec.table,
+                op,
+                &call,
+                raw_path.as_deref(),
+                explicit.as_deref(),
+                opts,
+            )
+            .await
+        }
+    }
 }
 
 fn confirm_call(op: &Operation, call: &PublicCall, yes: bool) -> Option<ExitCode> {
@@ -447,9 +470,35 @@ fn with_write_args(mut cmd: Command, op: &Operation) -> Command {
             Arg::new(ARG_ALL)
                 .long(ARG_ALL)
                 .action(ArgAction::SetTrue)
+                .conflicts_with(ARG_WAIT)
                 .help("Follow next_cursor and print every item (at most 10,000)"),
         );
     }
+    cmd = cmd
+        .arg(
+            Arg::new(ARG_WAIT)
+                .long(ARG_WAIT)
+                .action(ArgAction::SetTrue)
+                .help("Poll an async operation returning { id, status } until it reaches a terminal status"),
+        )
+        .arg(
+            Arg::new(ARG_POLL_INTERVAL)
+                .long(ARG_POLL_INTERVAL)
+                .value_name("SECS")
+                .requires(ARG_WAIT)
+                .value_parser(value_parser!(u64).range(1..=60))
+                .default_value("2")
+                .help("Seconds between status polls when --wait is set"),
+        )
+        .arg(
+            Arg::new(ARG_WAIT_TIMEOUT)
+                .long(ARG_WAIT_TIMEOUT)
+                .value_name("SECS")
+                .requires(ARG_WAIT)
+                .value_parser(value_parser!(u64).range(1..=86_400))
+                .default_value("300")
+                .help("Stop waiting after this many seconds when --wait is set"),
+        );
     if op.body.is_some() {
         cmd = cmd
             .arg(
@@ -714,12 +763,173 @@ fn read_body(value: &str) -> Result<String, CtError> {
     }
 }
 
+struct WaitOptions {
+    poll_interval: Duration,
+    timeout: Duration,
+}
+
+fn parse_wait_options(matches: &ArgMatches) -> Option<WaitOptions> {
+    let enabled = matches
+        .try_get_one::<bool>(ARG_WAIT)
+        .ok()
+        .flatten()
+        .copied()
+        .unwrap_or(false);
+    if !enabled {
+        return None;
+    }
+    let interval_secs = matches
+        .try_get_one::<u64>(ARG_POLL_INTERVAL)
+        .ok()
+        .flatten()
+        .copied()
+        .unwrap_or(DEFAULT_POLL_INTERVAL_SECS);
+    let timeout_secs = matches
+        .try_get_one::<u64>(ARG_WAIT_TIMEOUT)
+        .ok()
+        .flatten()
+        .copied()
+        .unwrap_or(DEFAULT_WAIT_TIMEOUT_SECS);
+    Some(WaitOptions {
+        poll_interval: Duration::from_secs(interval_secs),
+        timeout: Duration::from_secs(timeout_secs),
+    })
+}
+
+fn is_pending_status(status: &str) -> bool {
+    matches!(
+        status,
+        "queued" | "pending" | "running" | "in_progress" | "approved" | "cancelling"
+    )
+}
+
+fn terminal_exit_code(status: &str) -> ExitCode {
+    match status {
+        "succeeded" | "completed" | "ok" => ExitCode::Ok,
+        "awaiting_approval" => ExitCode::ApprovalRequired,
+        _ => ExitCode::JobFailed,
+    }
+}
+
+fn find_poll_operation<'a>(table: &'a OperationTable, op: &Operation) -> Option<&'a Operation> {
+    let candidates = [
+        op.cli
+            .resource
+            .as_deref()
+            .map(|resource| format!("{}.{resource}.get", op.cli.module)),
+        Some(format!("{}.executions.get", op.cli.module)),
+    ];
+    for id in candidates.into_iter().flatten() {
+        if let Some(candidate) = table.find(&id)
+            && candidate.method == Method::Get
+            && candidate.path_params.len() == 1
+        {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn workspace_from_path(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/v1/workspaces/")?;
+    rest.split('/').next().filter(|id| !id.is_empty())
+}
+
+fn emit_reply(reply: &PublicReply, status: Option<&str>) -> ExitCode {
+    let code = exit::finish_output(output::emit_public_body(&reply.body, reply.etag.as_deref()));
+    if code != ExitCode::Ok {
+        return code;
+    }
+    status.map_or(ExitCode::Ok, terminal_exit_code)
+}
+
 async fn send(client: &CtClient, call: &PublicCall) -> ExitCode {
     match client.public_call(call).await {
-        Ok(reply) => {
-            exit::finish_output(output::emit_public_body(&reply.body, reply.etag.as_deref()))
-        }
+        Ok(reply) => emit_reply(&reply, None),
         Err(err) => exit::report(&err),
+    }
+}
+
+async fn send_and_wait(
+    client: &CtClient,
+    table: &OperationTable,
+    op: &Operation,
+    call: &PublicCall,
+    raw_path: Option<&str>,
+    explicit_workspace: Option<&str>,
+    wait_opts: WaitOptions,
+) -> ExitCode {
+    let initial = match client.public_call(call).await {
+        Ok(reply) => reply,
+        Err(err) => return exit::report(&err),
+    };
+    let Some(state) = initial.body.operation_status() else {
+        output::warn("response has no { id, status } fields to wait on; printing it as returned");
+        return emit_reply(&initial, None);
+    };
+    if !is_pending_status(&state.status) {
+        return emit_reply(&initial, Some(&state.status));
+    }
+    let Some(poll_op) = find_poll_operation(table, op) else {
+        let err = CtError::Usage(format!(
+            "{} returned status '{}' (id {}), but no matching get operation was found to poll",
+            op.id, state.status, state.id
+        ));
+        return exit::report(&err);
+    };
+    let poll_workspace = if poll_op.workspace_scoped {
+        match explicit_workspace.or_else(|| raw_path.and_then(workspace_from_path)) {
+            Some(id) => Some(id.to_owned()),
+            None => match client.default_workspace().await {
+                Ok(id) => Some(id.to_string()),
+                Err(err) => return exit::report(&err),
+            },
+        }
+    } else {
+        None
+    };
+    let poll_path = match poll_op.fill_path(poll_workspace.as_deref(), &[state.id.as_str()]) {
+        Ok(path) => path,
+        Err(err) => return exit::report(&CtError::Usage(err.to_string())),
+    };
+    let poll_call = PublicCall {
+        method: Method::Get,
+        path: poll_path,
+        query: Vec::new(),
+        body: BodyInput::default(),
+        idempotency_key: None,
+        if_match: None,
+        all_pages: false,
+    };
+    let cfg = WatchConfig::every(wait_opts.poll_interval, wait_opts.timeout);
+    let mut interrupted = listen_for_interrupt();
+    let result = tokio::select! {
+        outcome = watch(
+            || async {
+                let reply = client.public_call(&poll_call).await?;
+                let current = reply.body.operation_status().ok_or_else(|| {
+                    CtError::Protocol(format!(
+                        "{} answered without {{ id, status }} fields while polling {}",
+                        poll_op.id, state.id
+                    ))
+                })?;
+                if is_pending_status(&current.status) {
+                    Ok(Poll::Pending)
+                } else {
+                    Ok(Poll::Terminal((reply, current.status)))
+                }
+            },
+            &cfg,
+        ) => Some(outcome),
+        () = &mut interrupted => None,
+    };
+    match result {
+        None => {
+            output::eprintln_error("Stopped waiting; the operation continues server-side.");
+            ExitCode::Interrupted
+        }
+        Some(Ok((reply, status))) => emit_reply(&reply, Some(&status)),
+        Some(Err(err)) => exit::report(&err),
     }
 }
 

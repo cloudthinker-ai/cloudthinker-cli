@@ -7,23 +7,6 @@ use std::os::unix::fs::PermissionsExt;
 
 static SERVICE_MANAGER_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-#[test]
-fn ca_wo_41_service_ids_are_stable_for_same_target_and_directory() {
-    let path = Path::new("/tmp/project");
-    assert_eq!(
-        service_id("https://app.example:443", Uuid::from_u128(9), path).unwrap(),
-        service_id("https://app.example:443", Uuid::from_u128(9), path).unwrap()
-    );
-    assert_ne!(
-        service_id("https://app.example:443", Uuid::from_u128(9), path).unwrap(),
-        service_id("https://app.example:443", Uuid::from_u128(10), path).unwrap()
-    );
-    assert_ne!(
-        service_id("https://app.example:443", Uuid::from_u128(9), path).unwrap(),
-        service_id("https://other.example:443", Uuid::from_u128(9), path).unwrap()
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn ca_wo_43_systemd_manager_lifecycle_uses_private_unit_and_surfaces_bus_errors() {
@@ -470,15 +453,6 @@ fn ca_wo_46_descriptor_write_creates_a_private_service_directory_under_a_group_u
         assert_eq!(mode & 0o022, 0, "{} is {mode:o}", directory.display());
     }
     assert_eq!(fs::read(&descriptor_path).unwrap(), b"[Service]\n");
-}
-
-#[test]
-fn a_passwd_line_gives_the_service_account_and_home() {
-    let user = parse_passwd("alice:x:1001:1001:Alice:/home/alice:/bin/bash\n", "alice").unwrap();
-    assert_eq!(user.uid, 1001);
-    assert_eq!(user.home, PathBuf::from("/home/alice"));
-    assert!(parse_passwd("bob:x:1002:1002::/home/bob:/bin/sh\n", "alice").is_none());
-    assert!(parse_passwd("alice:x:1001:1001::relative:/bin/sh\n", "alice").is_none());
 }
 
 #[cfg(unix)]

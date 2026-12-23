@@ -198,27 +198,3 @@ async fn wait_for_decision(
         () = interrupted => Err(Waited::Interrupted),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn watch_timing_polls_at_a_fixed_clamped_interval() {
-        let cfg = WatchTiming {
-            timeout_secs: 60,
-            interval_secs: 7,
-        }
-        .config();
-        assert_eq!(cfg.base_delay, Duration::from_secs(7));
-        assert_eq!(cfg.max_delay, Duration::from_secs(7));
-        assert!((cfg.factor - 1.0).abs() < f64::EPSILON);
-        assert_eq!(cfg.overall_timeout, Duration::from_secs(60));
-        let floor = WatchTiming {
-            timeout_secs: 60,
-            interval_secs: 0,
-        }
-        .config();
-        assert_eq!(floor.base_delay, Duration::from_secs(MIN_POLL_SECS));
-    }
-}

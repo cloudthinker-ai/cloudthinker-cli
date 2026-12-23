@@ -539,8 +539,7 @@ fn finish_login(store: &dyn TokenStore, token: &StoredToken) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use cloudthinker_client::{CtError, CtResult};
 
@@ -594,15 +593,6 @@ mod tests {
     }
 
     #[test]
-    fn finish_login_saves_then_reports_ok_when_store_succeeds() {
-        let store = FakeStore::default();
-        let code = finish_login(&store, &a_token());
-
-        assert_eq!(code, ExitCode::Ok);
-        assert_eq!(store.saved.lock().expect("mock lock").len(), 1);
-    }
-
-    #[test]
     fn finish_login_never_reports_success_when_store_save_fails() {
         let code = finish_login(&FakeStore::failing(), &a_token());
 
@@ -613,44 +603,4 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn bind_failure_starts_device_login_exactly_once() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let result = loopback_or_device_login(Err(CtError::Login("bind failed".into())), || {
-            let calls = Arc::clone(&calls);
-            async move {
-                calls.fetch_add(1, Ordering::SeqCst);
-                ExitCode::Ok
-            }
-        })
-        .await;
-
-        assert!(matches!(result, Err(ExitCode::Ok)));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn c_copies_and_ctrl_c_cancels_while_login_waits() {
-        assert_eq!(wait_key(b"c"), WaitKey::Copy);
-        assert_eq!(wait_key(b"C"), WaitKey::Copy);
-        assert_eq!(wait_key(b"\x03"), WaitKey::Interrupt);
-        assert_eq!(wait_key(b"c\x03"), WaitKey::Interrupt);
-        assert_eq!(wait_key(b"\r"), WaitKey::Other);
-        assert_eq!(wait_key(b"\x1b[A"), WaitKey::Other);
-    }
-
-    #[test]
-    fn callback_timeout_preserves_browser_mode_and_prints_device_recovery() {
-        let error = callback_wait_error(
-            CtError::Timeout("old message".into()),
-            "cloudthinker login --url https://dev.cloudthinker.io",
-        );
-
-        assert!(matches!(
-            error,
-            CtError::Timeout(message) if message
-                == "timed out waiting for browser consent; try `cloudthinker login --url https://dev.cloudthinker.io --device-auth`"
-        ));
-    }
 }

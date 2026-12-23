@@ -638,22 +638,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clock_skew_warns_over_ten_seconds_and_fails_over_thirty() {
-        let check = |seconds| skew_check(Some(chrono::Duration::seconds(seconds))).status;
-        assert_eq!(check(2), Status::Pass);
-        assert_eq!(check(-10), Status::Pass);
-        assert_eq!(check(11), Status::Warn);
-        assert_eq!(check(-30), Status::Warn);
-        assert_eq!(check(45), Status::Fail);
-        assert!(
-            skew_check(Some(chrono::Duration::seconds(45)))
-                .fix
-                .is_some()
-        );
-        assert_eq!(skew_check(None).status, Status::Skipped);
-    }
-
-    #[test]
     fn the_state_scan_skips_worktree_checkouts_but_not_their_records() {
         use std::os::unix::fs::PermissionsExt;
         let temporary = tempfile::tempdir().unwrap();

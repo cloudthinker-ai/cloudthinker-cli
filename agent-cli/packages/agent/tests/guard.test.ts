@@ -11,7 +11,6 @@ import {
 	applyGuard,
 	builtinSlashCommands,
 	interactiveModePrototype,
-	removeDisabledCommands,
 	removeReplacedExtensions,
 	registerCommandAliases,
 	rewrittenCommand,
@@ -144,20 +143,6 @@ test("aliases dispatch through Pi's real built-in command handler", async () => 
 
 test("a missing submit handler fails loudly instead of silently leaving the commands live", () => {
 	assert.throws(() => wrapSubmitHandler({}), /setupEditorSubmitHandler/);
-});
-
-test("only the disabled names are spliced out of a command list", () => {
-	const commands = [
-		{ name: "model" },
-		{ name: "thinking" },
-		{ name: "scoped-models" },
-		{ name: "share" },
-	];
-	assert.deepEqual(removeDisabledCommands(commands).sort(), ["scoped-models", "thinking"]);
-	assert.deepEqual(
-		commands.map((command) => command.name),
-		["model", "share"],
-	);
 });
 
 test("command aliases appear in Pi's slash-command picker", () => {

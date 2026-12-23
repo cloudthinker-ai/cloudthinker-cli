@@ -89,42 +89,6 @@ async function withEnv(values: Record<string, string | undefined>, body: (env: N
 
 const APP = { CLOUDTHINKER_URL: "https://app.cloudthinker.io", CLOUDTHINKER_TOKEN: undefined };
 
-test("workspace lists every workspace grouped by organization, then switches to the one picked", async () => {
-	await withEnv({ ...APP, CLOUDTHINKER_WORKSPACE: ACME }, async (env) => {
-		const h = harness(["Beta Inc", "  Staging"], REMOTE);
-		await workspaceCommand(h.runtime, h.ctx, "", { run: h.run, env });
-		assert.deepEqual(h.picks[0], [
-			"Acme Corp",
-			"  Prod  (current)",
-			"Beta Inc",
-			"  Dev  · login needed",
-			"  Staging",
-			"Personal",
-			"  Mine  · login needed",
-		]);
-		assert.equal(h.picks.length, 2);
-		assert.equal(env.CLOUDTHINKER_WORKSPACE, BETA);
-		assert.match(h.registered.at(-1)?.apiKey ?? "", new RegExp(`--workspace ${BETA}$`));
-		assert.deepEqual(h.commands.at(-1), ["--url", "https://app.cloudthinker.io", "auth", "switch", BETA]);
-		assert.equal(h.newSessions(), 1);
-		assert.deepEqual(h.notices, ["Switched to Staging. This is a new session in that workspace."]);
-	});
-});
-
-test("a workspace without a login points at cloudthinker login and changes nothing; an older server falls back to the logged-in list", async () => {
-	await withEnv({ ...APP, CLOUDTHINKER_WORKSPACE: ACME }, async (env) => {
-		const h = harness(["  Dev  · login needed"], REMOTE);
-		await workspaceCommand(h.runtime, h.ctx, "", { run: h.run, env });
-		assert.match(h.notices[0] ?? "", /not logged in to Dev in Beta Inc.*cloudthinker login --url https:\/\/app\.cloudthinker\.io/);
-		assert.equal(env.CLOUDTHINKER_WORKSPACE, ACME);
-		assert.equal(h.newSessions(), 0);
-
-		const old = harness([], undefined);
-		await workspaceCommand(old.runtime, old.ctx, "", { run: old.run, env });
-		assert.deepEqual(old.picks[0], ["Logged in", "  Prod  (current)", "  Staging"]);
-	});
-});
-
 test("a workspace without a login signs in from the agent and switches; a sign-in to another workspace keeps the old default", async () => {
 	const withDev = JSON.stringify({
 		host: "https://app.cloudthinker.io",

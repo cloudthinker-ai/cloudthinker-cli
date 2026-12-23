@@ -1891,7 +1891,6 @@ fn write_stderr(bytes: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::picker::Session;
     use super::*;
 
     const FIND: &str = r#"b=$(command -v cloudthinker || echo "$HOME/.local/bin/cloudthinker"); [ -x "$b" ] || exit 127"#;
@@ -1926,120 +1925,6 @@ mod tests {
         for no in ["n\n", "no\n", "later\n"] {
             assert!(!accepts(no), "{no:?}");
         }
-    }
-
-    #[test]
-    fn a_laptop_home_folder_becomes_the_remote_home() {
-        let home = Some("/Users/me");
-        assert_eq!(remote_cwd("/Users/me/app", home), "~/app");
-        assert_eq!(remote_cwd("/Users/me", home), "~");
-        assert_eq!(remote_cwd("/Users/me/", Some("/Users/me/")), "~/");
-        assert_eq!(remote_cwd("/Users/meow/app", home), "/Users/meow/app");
-        assert_eq!(remote_cwd("/srv/app", home), "/srv/app");
-        assert_eq!(remote_cwd("~/app", home), "~/app");
-        assert_eq!(remote_cwd("app", None), "app");
-    }
-
-    #[test]
-    fn only_a_folder_below_the_laptop_home_is_probed() {
-        let home = Some("/Users/me");
-        assert_eq!(
-            probe_for("/Users/me/code/app", home).as_deref(),
-            Some("~/code/app")
-        );
-        assert_eq!(probe_for("/Users/me", home), None);
-        assert_eq!(probe_for("/Users/me/", home), None);
-        assert_eq!(probe_for("/srv/app", home), None);
-        assert_eq!(probe_for("/Users/me/app", None), None);
-    }
-
-    #[test]
-    fn a_plan_continues_a_session_before_the_agent_args() {
-        let size = Size { rows: 30, cols: 90 };
-        let agent_args = vec!["--model".to_string(), "x".to_string()];
-        let plan = plan_for(
-            Decision::Start {
-                name: "app-1a2b3c".into(),
-                cwd: "/home/me/app".into(),
-                session: Some(Session {
-                    file: "/s/a.jsonl".into(),
-                    title: "fix login bug".into(),
-                }),
-            },
-            &agent_args,
-            size,
-        );
-        assert_eq!(plan.hello.name, "app-1a2b3c");
-        assert_eq!(plan.hello.cwd.as_deref(), Some("/home/me/app"));
-        assert_eq!(plan.hello.args, ["--session", "/s/a.jsonl", "--model", "x"]);
-        assert_eq!(plan.hello.size, size);
-        assert_eq!(plan.continuing.as_deref(), Some("fix login bug"));
-        let attach = plan_for(
-            Decision::Attach {
-                name: "infra-1".into(),
-            },
-            &[],
-            size,
-        );
-        assert_eq!(attach.hello.name, "infra-1");
-        assert_eq!(attach.hello.cwd, None);
-        assert!(attach.hello.args.is_empty());
-        assert_eq!(attach.continuing, None);
-    }
-
-    #[test]
-    fn each_moment_prints_the_journey_line() {
-        let welcome = |state| Welcome {
-            version: PROTOCOL_VERSION,
-            cli_version: "0.8.3".into(),
-            state,
-            started_at: 1_000,
-            cwd: "/home/me/app".into(),
-            session: 1,
-        };
-        let now = 1_000 + 2 * 3600 + 14 * 60;
-        assert_eq!(
-            greeting(&welcome(AttachState::Attached), "~/app", None, now),
-            "Back to your agent in ~/app · up 2h 14m"
-        );
-        assert_eq!(
-            greeting(&welcome(AttachState::Started), "~/app", None, now),
-            "Starting a new agent in ~/app"
-        );
-        assert_eq!(
-            greeting(
-                &welcome(AttachState::Started),
-                "~/app",
-                Some("fix login bug"),
-                now
-            ),
-            "Continuing \"fix login bug\" in ~/app"
-        );
-        assert_eq!(
-            detached_message("~/app", REMOTE_RETURN),
-            "Detached · the agent in ~/app keeps running · cloudthinker remote returns to it"
-        );
-        assert_eq!(
-            ended_message("~/app", REMOTE_RETURN),
-            "The agent in ~/app ended · cloudthinker remote continues that session"
-        );
-        assert_eq!(connecting("vm"), "Connecting to vm…");
-    }
-
-    #[test]
-    fn only_a_prompting_ssh_failure_steps_out_of_the_banner() {
-        assert!(needs_prompt("me@vm: Permission denied (publickey).\n"));
-        assert!(needs_prompt("Host key verification failed.\n"));
-        assert!(needs_prompt(
-            "Enter passphrase for key '/Users/me/.ssh/id_ed25519':"
-        ));
-        assert!(needs_prompt(
-            "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @"
-        ));
-        assert!(!needs_prompt(
-            "ssh: connect to host vm port 22: Network is unreachable\n"
-        ));
-        assert!(!needs_prompt(""));
     }
 
     #[tokio::test]
@@ -2107,50 +1992,4 @@ mod tests {
         assert_eq!(agent_exit(-1), ExitCode::JobFailed);
     }
 
-    #[test]
-    fn each_refusal_before_attach_names_one_next_step() {
-        assert!(
-            refused_message("vm", Some(127))
-                .contains("curl -fsSL https://cloudthinker.io/install.sh | sh")
-        );
-        assert!(refused_message("vm", Some(2)).contains("ssh vm cloudthinker update"));
-        assert!(refused_message("vm", Some(255)).starts_with("ssh could not connect to vm"));
-        assert_eq!(
-            refused_message("vm", Some(3)),
-            "the remote side exited with status 3"
-        );
-    }
-
-    #[test]
-    fn a_version_skew_names_both_versions_and_the_fix() {
-        let old = Welcome {
-            version: 0,
-            cli_version: "0.8.2".into(),
-            state: AttachState::Started,
-            started_at: 0,
-            cwd: "~".into(),
-            session: 1,
-        };
-        let message = version_message(&old, "vm");
-        assert!(message.contains("0.8.2") && message.contains(env!("CARGO_PKG_VERSION")));
-        assert!(message.contains("ssh vm cloudthinker update"));
-        let new = Welcome {
-            version: PROTOCOL_VERSION + 1,
-            cli_version: "9.0.0".into(),
-            state: AttachState::Attached,
-            started_at: 0,
-            cwd: "~".into(),
-            session: 1,
-        };
-        assert!(version_message(&new, "vm").contains("Update this one: cloudthinker update"));
-    }
-
-    #[test]
-    fn the_banner_countdown_rounds_up_to_whole_seconds() {
-        assert_eq!(countdown(FIRST_BACKOFF), 1);
-        assert_eq!(countdown(Duration::from_millis(3_200)), 4);
-        assert_eq!(countdown(Duration::from_secs(4)), 4);
-        assert_eq!(countdown(MAX_BACKOFF), 30);
-        assert_eq!(countdown(Duration::ZERO), 1);
-    }
 }

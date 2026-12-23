@@ -4,8 +4,9 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use cloudthinker_client::{
-    ChatStreamEvent, ConversationSearchQuery, ConversationSearchStatus, CtClient, CtError,
-    CtResult, RunApprovalDecision, RunPendingApproval, RunStatus, RunView, StreamOutcome,
+    ChatStreamEvent, Continuation, ConversationSearchQuery, ConversationSearchStatus, CtClient,
+    CtError, CtResult, RunApprovalDecision, RunPendingApproval, RunStatus, RunView, StreamOutcome,
+    SubmittedRun, WhenBusy,
 };
 use uuid::Uuid;
 
@@ -66,6 +67,7 @@ pub struct PromptOptions<'a> {
     pub workspace: Option<&'a str>,
     pub prompt: &'a str,
     pub continue_id: Option<Uuid>,
+    pub when_busy: WhenBusy,
     pub selected_agent_reference: Option<&'a str>,
     pub no_wait: bool,
     pub stream: bool,
@@ -82,9 +84,12 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
         Err(err) => return exit::report(&err),
     };
 
-    let conversation_id = match options.continue_id {
+    let continuation = match options.continue_id {
         Some(id) => match client.resolve_conversation_id(id).await {
-            Ok(conversation_id) => Some(conversation_id),
+            Ok(conversation_id) => Some(Continuation {
+                conversation_id,
+                when_busy: options.when_busy,
+            }),
             Err(err) => return exit::report(&err),
         },
         None => None,
@@ -92,7 +97,7 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
     let submitted = match client
         .submit_run(
             options.prompt,
-            conversation_id,
+            continuation,
             options.selected_agent_reference,
         )
         .await
@@ -103,33 +108,55 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
             output::progress(WRONG_WORKSPACE_HINT);
             return ExitCode::JobFailed;
         }
+        Err(err) if err.has_code("conversation_busy") => {
+            if let CtError::Api {
+                detail: Some(reason),
+                ..
+            } = &err
+            {
+                output::eprintln_error(reason);
+            }
+            return ExitCode::JobFailed;
+        }
         Err(err) => return exit::report(&err),
     };
-    if options.no_wait {
-        let result = if options.json {
-            output::emit_json(&ChatSubmittedEnvelope::from(&submitted))
-        } else {
-            output::print_submitted(&submitted)
-        };
-        return match result {
-            Ok(()) => ExitCode::Ok,
-            Err(err) => {
-                output::eprintln_error(&err);
-                ExitCode::JobFailed
+    let Some(run_id) = submitted.run_id else {
+        output::progress(&format!(
+            "Your message was added to the reply already running in this conversation. The CLI has no run to follow for it. Read the answer at {}",
+            submitted.web_url
+        ));
+        if options.json {
+            let printed = emit_submitted(&submitted, true);
+            if printed != ExitCode::Ok {
+                return printed;
             }
-        };
+        }
+        return ExitCode::DeliveredElsewhere;
+    };
+    if options.no_wait {
+        return emit_submitted(&submitted, options.json);
     }
 
-    let run_id = submitted.run_id;
     let conversation_id = submitted.conversation_id;
     let interrupted = listen_for_interrupt();
     if !options.json {
-        output::progress(&format!(
-            "Submitted run {run_id} to your CloudThinker workspace (cloud). It runs there and cannot see your local files."
-        ));
+        output::progress(&if submitted.delivered.is_some() {
+            format!(
+                "Delivered to run {run_id}, which is already working in this conversation. It reads your message at its next step."
+            )
+        } else {
+            format!(
+                "Submitted run {run_id} to your CloudThinker workspace (cloud). It runs there and cannot see your local files."
+            )
+        });
     }
 
     if options.stream {
+        if submitted.delivered.is_some() {
+            output::progress(
+                "The stream starts with what this reply already wrote before your message.",
+            );
+        }
         return stream_and_finish(
             &client,
             run_id,
@@ -154,6 +181,14 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
         interrupted,
     )
     .await
+}
+
+fn emit_submitted(submitted: &SubmittedRun, json: bool) -> ExitCode {
+    exit::finish_output(if json {
+        output::emit_json(&ChatSubmittedEnvelope::from(submitted))
+    } else {
+        output::print_submitted(submitted)
+    })
 }
 
 async fn stream_and_finish(
@@ -239,6 +274,12 @@ async fn stream_and_finish(
     }
 
     match outcome {
+        Some(Ok(Ok(StreamOutcome::Failed))) => {
+            if streamed_any_text && !json {
+                let _ = output::print_text("\n");
+            }
+            ExitCode::JobFailed
+        }
         Some(Ok(Ok(StreamOutcome::Completed))) => {
             if streamed_any_text && !json {
                 let _ = output::print_text("\n");
@@ -443,15 +484,30 @@ async fn watch_run(
         let Some(pending) = pending else {
             return Ok(view);
         };
-        let Some((tool_call_id, decision)) = ask_run_decision(pending).await else {
+        let Some((tool_call_id, (decision, message))) = ask_run_decision(pending).await else {
             return Ok(view);
         };
         let accepted = match client
-            .decide_run_approval(run_id, &tool_call_id, decision)
+            .decide_run_approval(run_id, &tool_call_id, decision, message.as_deref())
             .await
         {
             Ok(()) => true,
-            Err(CtError::Api { status: 409, .. }) => false,
+            Err(CtError::Api {
+                status: 409,
+                detail,
+            }) => {
+                if let Some(line) = detail.filter(|_| message.is_some()) {
+                    output::progress(&line);
+                }
+                false
+            }
+            Err(CtError::Api {
+                status: 422,
+                detail: Some(line),
+            }) => {
+                output::progress(&line);
+                continue;
+            }
             Err(CtError::WorkspaceAccess(line)) => {
                 output::progress(&line);
                 return Ok(view);
@@ -464,6 +520,14 @@ async fn watch_run(
                     output::progress(&line);
                 }
                 output::progress("Ask someone with approval access to open the run.");
+                return Ok(view);
+            }
+            Err(CtError::Api {
+                status: 400..=499,
+                detail: Some(line),
+            }) => {
+                output::progress(&line);
+                output::progress("Check the request in your browser.");
                 return Ok(view);
             }
             Err(_) => {
@@ -480,13 +544,13 @@ async fn watch_run(
     }
 }
 
-async fn ask_run_decision(pending: RunPendingApproval) -> Option<(String, RunApprovalDecision)> {
+async fn ask_run_decision(pending: RunPendingApproval) -> Option<(String, output::RunAnswer)> {
     let (send, receive) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .spawn(move || {
             let choice = output::prompt_run_approval(&pending);
-            if let Ok(Some(decision)) = choice {
-                let _ = send.send((pending.tool_call_id, decision));
+            if let Ok(Some(answer)) = choice {
+                let _ = send.send((pending.tool_call_id, answer));
             }
         })
         .ok()?;
@@ -558,6 +622,65 @@ pub async fn run_status(
         }
         Err(err) => exit::report(&err),
     }
+}
+
+pub async fn run_decline(
+    base_url: &str,
+    workspace: Option<&str>,
+    run_id: Uuid,
+    reason: Option<&str>,
+    json: bool,
+) -> ExitCode {
+    let message = reason.map(str::trim);
+    if message == Some("") {
+        return exit::report(&CtError::Usage("--reason needs some text.".into()));
+    }
+    let client = match build_client(base_url, workspace) {
+        Ok(client) => client,
+        Err(err) => return exit::report(&err),
+    };
+    let approval = match client.get_run_approval(run_id).await {
+        Ok(approval) => approval,
+        Err(CtError::Api { status: 404, .. }) => {
+            output::eprintln_error(&format!("run not found: {run_id}"));
+            output::progress(WRONG_WORKSPACE_HINT);
+            return ExitCode::JobFailed;
+        }
+        Err(err) => return exit::report(&err),
+    };
+    let Some(pending) = approval.pending else {
+        output::eprintln_error(&format!("run {run_id} is not waiting on an approval"));
+        return ExitCode::JobFailed;
+    };
+    if !pending.decidable {
+        output::eprintln_error(&format!(
+            "run {run_id} can only be decided in the browser. `cloudthinker chat status {run_id}` prints its link"
+        ));
+        return ExitCode::ApprovalRequired;
+    }
+    if let Err(err) = client
+        .decide_run_approval(
+            run_id,
+            &pending.tool_call_id,
+            RunApprovalDecision::Decline,
+            message,
+        )
+        .await
+    {
+        return exit::report(&err);
+    }
+    if json {
+        return exit::finish_output(output::emit_json(&serde_json::json!({
+            "run_id": run_id,
+            "decision": "decline",
+            "tool_name": pending.tool_name,
+        })));
+    }
+    println!("Declined. Run {run_id} continues.");
+    output::progress(&format!(
+        "Follow it with `cloudthinker chat status {run_id} --wait`."
+    ));
+    ExitCode::Ok
 }
 
 pub async fn run_list(

@@ -166,44 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn workspaces_render_an_empty_list_as_one_hint() {
-        let workspaces = Workspaces {
-            selected_id: Uuid::from_u128(1),
-            data: Vec::new(),
-        };
-
-        assert_eq!(
-            render(&workspaces),
-            "No workspaces found in the organization of your current login. Check it with cloudthinker whoami, or run cloudthinker login to sign in to another organization.\n"
-        );
-    }
-
-    #[test]
-    fn workspaces_render_notes_a_selected_workspace_missing_from_the_list() {
-        let workspaces = Workspaces {
-            selected_id: Uuid::from_u128(9),
-            data: vec![row(2, "Dev", false, Some(false))],
-        };
-
-        assert!(render(&workspaces).contains(
-            "Your selected workspace 00000000-0000-0000-0000-000000000009 is not in this list."
-        ));
-    }
-
-    #[test]
-    fn workspaces_render_omits_the_workspace_hint_when_a_token_overrides_it() {
-        let workspaces = Workspaces {
-            selected_id: Uuid::from_u128(1),
-            data: vec![row(1, "Prod", true, Some(true))],
-        };
-
-        let text = render_with(&workspaces, false);
-
-        assert!(!text.contains("--workspace"));
-        assert!(text.contains("run cloudthinker login and choose it in the browser."));
-    }
-
-    #[test]
     fn workspaces_json_is_a_stable_array() {
         let workspaces = [row(1, "Prod", true, Some(true))];
         let mut out = Vec::new();

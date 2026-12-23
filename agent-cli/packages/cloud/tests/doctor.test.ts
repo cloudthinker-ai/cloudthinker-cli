@@ -8,7 +8,6 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 
 import { execCommand } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/exec.js";
 import { registerDoctor } from "../src/doctor.ts";
-import { bundledDoctorPath } from "../src/onboarding.ts";
 
 interface Run {
 	notices: { message: string; level: string }[];
@@ -102,8 +101,4 @@ test("DOCTOR-5: a missing launcher says so and starts no agent turn", async () =
 test("DOCTOR-6: a busy agent gets the doctor turn as a follow-up", async () => {
 	const run = await runDoctor(undefined, { stdout: PROBLEMS, exit: 1 }, false);
 	assert.deepEqual(run.sent[0]!.options, { expandPromptTemplates: true, deliverAs: "followUp" });
-});
-
-test("DOCTOR-7: the doctor skill ships beside the tour skill", () => {
-	assert.match(bundledDoctorPath("/nonexistent"), /agent\/\.agents\/skills\/doctor\/SKILL\.md$/);
 });

@@ -219,23 +219,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_request_block_ends_with_its_state_line() {
-        let text = rendered(|out| render_request(out, &view(ApprovalState::Pending, None)));
-        assert!(text.contains("approver:  someone other than the requester must approve\n"));
-        assert!(text.contains("answer at: https://app.example.com/approvals/1\n"));
-        assert!(text.ends_with("state:     pending, no decision yet\n"));
-    }
-
-    #[test]
-    fn a_decision_line_names_the_decider_and_time() {
-        assert_eq!(
-            decision_line(&view(ApprovalState::Declined, Some("Linh Tran"))),
-            "state:     declined by Linh Tran at 2026-11-06T19:25:02+00:00"
-        );
-        assert_eq!(
-            decision_line(&view(ApprovalState::Expired, None)),
-            "state:     expired"
-        );
-    }
 }

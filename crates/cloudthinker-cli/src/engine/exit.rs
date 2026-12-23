@@ -12,6 +12,7 @@ pub enum ExitCode {
     ApprovalRequired = 5,
     ReviewFindings = 6,
     Forbidden = 7,
+    DeliveredElsewhere = 8,
     Interrupted = 130,
 }
 
@@ -88,6 +89,7 @@ mod tests {
         assert_eq!(ExitCode::ApprovalRequired as u8, 5);
         assert_eq!(ExitCode::ReviewFindings as u8, 6);
         assert_eq!(ExitCode::Forbidden as u8, 7);
+        assert_eq!(ExitCode::DeliveredElsewhere as u8, 8);
         assert_eq!(ExitCode::Interrupted as u8, 130);
     }
 

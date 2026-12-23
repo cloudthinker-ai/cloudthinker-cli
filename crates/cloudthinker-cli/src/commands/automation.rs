@@ -757,6 +757,7 @@ pub async fn run_test_file(
         workspace,
         prompt: &spec.prompt,
         continue_id: None,
+        when_busy: cloudthinker_client::WhenBusy::Steer,
         selected_agent_reference: agent,
         no_wait: false,
         stream,

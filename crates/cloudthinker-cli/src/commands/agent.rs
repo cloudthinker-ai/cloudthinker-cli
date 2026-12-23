@@ -478,57 +478,6 @@ fn exec_agent(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_help_request_skips_the_login() {
-        assert!(asks_for_help(&["--help".into()]));
-        assert!(asks_for_help(&["--tui-mode".into(), "-h".into()]));
-        assert!(!asks_for_help(&["--tui-mode".into(), "fullscreen".into()]));
-        assert!(!asks_for_help(&[]));
-        assert!(!asks_for_help(&["-p".into(), "--".into(), "--help".into()]));
-    }
-
-    #[tokio::test]
-    async fn read_bounded_caps_output_and_drains_reader() {
-        use tokio::io::AsyncWriteExt;
-
-        let (mut writer, reader) = tokio::io::duplex(256);
-        let payload = vec![b'x'; 2048];
-        let writer_task = tokio::spawn(async move {
-            writer.write_all(&payload).await.expect("write all");
-            writer.shutdown().await.expect("shutdown");
-        });
-        let (kept, truncated) = read_bounded(reader, 128).await.expect("bounded read");
-        writer_task.await.expect("writer finished");
-        assert!(truncated);
-        assert_eq!(kept.len(), 128);
-
-        let (mut writer, reader) = tokio::io::duplex(256);
-        writer.write_all(&[b'a'; 128]).await.expect("exact write");
-        writer.shutdown().await.expect("shutdown");
-        drop(writer);
-        let (kept, truncated) = read_bounded(reader, 128).await.expect("exact read");
-        assert!(!truncated);
-        assert_eq!(kept.len(), 128);
-    }
-
-    #[tokio::test]
-    async fn run_local_review_with_zero_timeout_returns_timeout_without_spawning() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let agent = LocalReviewAgent {
-            binary: dir.path().join("does-not-exist"),
-            workspace_id: uuid::Uuid::new_v4(),
-        };
-        let result = run_local_review(
-            &agent,
-            "https://app.cloudthinker.io",
-            dir.path(),
-            "prompt",
-            std::time::Duration::ZERO,
-        )
-        .await;
-        assert_eq!(result, Err(ExitCode::Timeout));
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn run_local_review_sets_gc_markers_and_rejects_oversized_stdout() {

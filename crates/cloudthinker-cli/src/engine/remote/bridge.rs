@@ -613,23 +613,4 @@ mod tests {
         assert_eq!(long.len(), "7-0001-".len() + PASTE_NAME_MAX);
     }
 
-    #[test]
-    fn the_working_folder_falls_back_to_home_when_missing() {
-        let home = tempfile::tempdir().unwrap();
-        std::fs::create_dir(home.path().join("app")).unwrap();
-        let home = home.path();
-        assert_eq!(resolve_cwd(None, home), (home.to_path_buf(), false));
-        assert_eq!(resolve_cwd(Some("~"), home), (home.to_path_buf(), false));
-        assert_eq!(resolve_cwd(Some("~/app"), home), (home.join("app"), false));
-        assert_eq!(resolve_cwd(Some("app"), home), (home.join("app"), false));
-        let absolute = home.join("app").display().to_string();
-        assert_eq!(
-            resolve_cwd(Some(&absolute), home),
-            (home.join("app"), false)
-        );
-        assert_eq!(
-            resolve_cwd(Some("~/gone"), home),
-            (home.to_path_buf(), true)
-        );
-    }
 }

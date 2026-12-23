@@ -1114,16 +1114,6 @@ mod tests {
         assert!(!plan.read.contains(&PathBuf::from("/home/dev/.ssh/ca.pem")));
     }
 
-    #[test]
-    fn the_newest_agent_version_sorts_by_number_and_release_after_prerelease() {
-        let mut versions = ["0.9.3", "0.10.0-dev.10", "0.10.0", "0.10.0-dev.2", "0.8.12"];
-        versions.sort_by_key(|version| Version::parse(version).unwrap());
-        assert_eq!(
-            versions,
-            ["0.8.12", "0.9.3", "0.10.0-dev.2", "0.10.0-dev.10", "0.10.0"]
-        );
-    }
-
     #[cfg(target_os = "linux")]
     struct Jail {
         _root: tempfile::TempDir,

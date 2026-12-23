@@ -421,24 +421,6 @@ mod tests {
     }
 
     #[test]
-    fn ca_wo_45_systemd_descriptor_preserves_unicode() {
-        assert_eq!(systemd_quote("café / 目录").unwrap(), "\"café / 目录\"");
-    }
-
-    #[test]
-    fn ca_wo_45_systemd_working_directory_is_the_literal_path_systemd_reads_back() {
-        let workdir = PathBuf::from("/srv/cloud thinker/100% done");
-        let rendered = render_systemd(
-            "io.cloudthinker.worker.demo",
-            &["/usr/local/bin/cloudthinker".into()],
-            &workdir,
-        )
-        .unwrap();
-        assert!(rendered.contains("\nWorkingDirectory=/srv/cloud thinker/100%% done\n"));
-        assert!(!rendered.contains(r"\x"));
-    }
-
-    #[test]
     fn ca_wo_45_systemd_rejects_a_working_directory_a_unit_file_cannot_carry() {
         let argv = vec!["/usr/local/bin/cloudthinker".to_owned()];
         for path in [

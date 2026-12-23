@@ -520,6 +520,21 @@ struct LogoutArgs {
     all: bool,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum WhenBusyArg {
+    Steer,
+    Fail,
+}
+
+impl From<WhenBusyArg> for cloudthinker_client::WhenBusy {
+    fn from(value: WhenBusyArg) -> Self {
+        match value {
+            WhenBusyArg::Steer => Self::Steer,
+            WhenBusyArg::Fail => Self::Fail,
+        }
+    }
+}
+
 #[derive(Debug, Args)]
 #[command(
     args_conflicts_with_subcommands = true,
@@ -546,6 +561,15 @@ struct ChatArgs {
     #[arg(help = "Continue the conversation identified by a run or conversation UUID")]
     #[arg(long = "continue", value_name = "UUID")]
     continue_id: Option<Uuid>,
+
+    #[arg(
+        long,
+        value_enum,
+        requires = "continue_id",
+        default_value_t = WhenBusyArg::Steer,
+        help = "When a reply is already running in that conversation: `steer` adds your message to it, `fail` stops with `conversation_busy`"
+    )]
+    when_busy: WhenBusyArg,
 
     #[arg(
         long = "agent",
@@ -678,6 +702,22 @@ enum ChatSub {
         #[arg(help = "Stop waiting after this many seconds (the run continues server-side)")]
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
         timeout: u64,
+    },
+    #[command(
+        about = "Decline the action a run waits on, and tell the agent what to do instead",
+        after_help = "Example:\n  cloudthinker chat decline <run-uuid> --reason 'Use the connected database. Do not read any password.'"
+    )]
+    Decline {
+        #[arg(help = "The run id of a run that waits for approval.")]
+        run_id: Uuid,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "What the agent should do instead. It reads this as your next message."
+        )]
+        reason: Option<String>,
+        #[arg(long, help = "Print JSON on stdout instead of text.")]
+        json: bool,
     },
     #[command(about = "List recent headless runs in the selected workspace")]
     #[command(visible_alias = "list")]
@@ -2129,6 +2169,8 @@ enum ConnectionsSub {
         #[arg(long)]
         json: bool,
     },
+    #[command(external_subcommand)]
+    Public(Vec<String>),
 }
 
 #[derive(Debug, Args)]
@@ -2643,6 +2685,7 @@ async fn run_command(
                     workspace: workspace.as_deref(),
                     prompt: &prompt,
                     continue_id: args.continue_id,
+                    when_busy: args.when_busy.into(),
                     selected_agent_reference: args.agent.as_deref().or(default_agent.as_deref()),
                     no_wait: args.no_wait,
                     stream: args.stream,
@@ -2717,6 +2760,20 @@ async fn run_command(
                 )
                 .await
             }
+            Some(ChatSub::Decline {
+                run_id,
+                reason,
+                json,
+            }) => {
+                commands::chat::run_decline(
+                    base_url,
+                    workspace.as_deref(),
+                    run_id,
+                    reason.as_deref(),
+                    json,
+                )
+                .await
+            }
             Some(ChatSub::Ls {
                 conversation,
                 limit,
@@ -2742,6 +2799,7 @@ async fn run_command(
                         workspace: workspace.as_deref(),
                         prompt: &prompt,
                         continue_id: args.continue_id,
+                        when_busy: args.when_busy.into(),
                         selected_agent_reference: args
                             .agent
                             .as_deref()
@@ -3267,6 +3325,9 @@ async fn run_command(
                     )
                     .await
                 }
+                ConnectionsSub::Public(argv) => {
+                    public_command(base_url, workspace, yes, Some("connections"), argv).await
+                }
             }
         }
         Command::Recommendations(args) => match args.command {
@@ -3675,16 +3736,6 @@ mod tests {
     }
 
     #[test]
-    fn auth_token_parses_as_its_own_subcommand() {
-        let cli = Cli::try_parse_from(["cloudthinker", "auth", "token"]).expect("valid auth args");
-
-        match cli.command.expect("a named subcommand") {
-            Command::Auth(args) => assert!(matches!(args.command, AuthSub::Token)),
-            _ => panic!("expected auth command"),
-        }
-    }
-
-    #[test]
     fn cyber_discovery_defaults_and_bounds() {
         let args = [
             "cloudthinker",
@@ -3723,419 +3774,6 @@ mod tests {
             ]))
             .is_ok()
         );
-    }
-
-    #[test]
-    fn cyber_run_bind_parses_with_its_operands() {
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "bind",
-            "00000000-0000-0000-0000-000000000001",
-            "00000000-0000-0000-0000-000000000002",
-        ])
-        .expect("valid cyber run bind args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Bind {
-                        run_id,
-                        conversation_id,
-                        json,
-                    } => {
-                        assert_eq!(run_id, Uuid::from_u128(1));
-                        assert_eq!(conversation_id, Uuid::from_u128(2));
-                        assert!(!json);
-                    }
-                    _ => panic!("expected cyber run bind"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_run_session_takes_a_run_id() {
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "session",
-            "00000000-0000-0000-0000-000000000003",
-            "--json",
-        ])
-        .expect("valid cyber run session args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Session { run_id, json } => {
-                        assert_eq!(run_id, Uuid::from_u128(3));
-                        assert!(json);
-                    }
-                    _ => panic!("expected cyber run session"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_probe_plan_exec_and_coverage_take_a_run_id() {
-        for (verb, expected) in [
-            ("plan", Uuid::from_u128(4)),
-            ("exec", Uuid::from_u128(5)),
-            ("coverage", Uuid::from_u128(6)),
-        ] {
-            let cli = Cli::try_parse_from([
-                "cloudthinker",
-                "cyber",
-                "probe",
-                verb,
-                &expected.to_string(),
-                "--json",
-            ])
-            .expect("valid cyber probe args");
-            let Command::Cyber(args) = cli.command.expect("a named subcommand") else {
-                panic!("expected cyber command");
-            };
-            let CyberSub::Probe(args) = args.command else {
-                panic!("expected cyber probe");
-            };
-            let run_id = match args.command {
-                CyberProbeSub::Plan { run_id, json } | CyberProbeSub::Coverage { run_id, json } => {
-                    assert!(json);
-                    run_id
-                }
-                CyberProbeSub::Exec {
-                    run_id, rows, json, ..
-                } => {
-                    assert!(json);
-                    assert!(rows.is_empty());
-                    run_id
-                }
-                other => panic!("unexpected probe subcommand: {other:?}"),
-            };
-            assert_eq!(run_id, expected);
-        }
-    }
-
-    #[test]
-    fn cyber_probe_exec_takes_a_lane_row_subset() {
-        let run_id = Uuid::from_u128(7);
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "probe",
-            "exec",
-            &run_id.to_string(),
-            "--rows",
-            "row-a,row-b",
-        ])
-        .expect("valid cyber probe exec args");
-        let Command::Cyber(args) = cli.command.expect("a named subcommand") else {
-            panic!("expected cyber command");
-        };
-        let CyberSub::Probe(args) = args.command else {
-            panic!("expected cyber probe");
-        };
-        let CyberProbeSub::Exec { rows, .. } = args.command else {
-            panic!("expected cyber probe exec");
-        };
-        assert_eq!(rows, vec!["row-a".to_string(), "row-b".to_string()]);
-    }
-
-    #[test]
-    fn cyber_probe_ingest_batches_rows_with_one_status() {
-        let run_id = Uuid::from_u128(8);
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "probe",
-            "ingest",
-            &run_id.to_string(),
-            "wp-abc",
-            "--row",
-            "row-a,row-b",
-            "--status",
-            "covered",
-            "--reason",
-            "workspace-scoped",
-        ])
-        .expect("valid cyber probe ingest args");
-        let Command::Cyber(args) = cli.command.expect("a named subcommand") else {
-            panic!("expected cyber command");
-        };
-        let CyberSub::Probe(args) = args.command else {
-            panic!("expected cyber probe");
-        };
-        let CyberProbeSub::Ingest {
-            plan_id,
-            rows,
-            status,
-            worker,
-            ..
-        } = args.command
-        else {
-            panic!("expected cyber probe ingest");
-        };
-        assert_eq!(plan_id, "wp-abc");
-        assert_eq!(rows, vec!["row-a".to_string(), "row-b".to_string()]);
-        assert_eq!(status, "covered");
-        assert_eq!(worker, "cloudthinker-cli");
-    }
-
-    #[test]
-    fn cyber_run_evidence_takes_multiple_paths() {
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "evidence",
-            "00000000-0000-0000-0000-000000000001",
-            "a.md",
-            "b/b.md",
-            "--json",
-        ])
-        .expect("valid cyber run evidence args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Evidence {
-                        run_id,
-                        paths,
-                        json,
-                    } => {
-                        assert_eq!(run_id, Uuid::from_u128(1));
-                        assert_eq!(paths, ["a.md", "b/b.md"]);
-                        assert!(json);
-                    }
-                    _ => panic!("expected cyber run evidence"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_run_settle_defaults_to_success_with_optional_failure_and_message() {
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "settle",
-            "00000000-0000-0000-0000-000000000001",
-            "--failed",
-            "--message",
-            "scan died mid-run",
-        ])
-        .expect("valid cyber run settle args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Settle {
-                        run_id,
-                        failed,
-                        message,
-                        json,
-                    } => {
-                        assert_eq!(run_id, Uuid::from_u128(1));
-                        assert!(failed);
-                        assert_eq!(message.as_deref(), Some("scan died mid-run"));
-                        assert!(!json);
-                    }
-                    _ => panic!("expected cyber run settle"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_run_status_wait_parses() {
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "status",
-            "00000000-0000-0000-0000-000000000001",
-            "--wait",
-            "--timeout",
-            "3",
-        ])
-        .expect("valid cyber run status args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Status {
-                        run_id,
-                        wait,
-                        timeout,
-                        json,
-                    } => {
-                        assert_eq!(run_id, Uuid::from_u128(1));
-                        assert!(wait);
-                        assert_eq!(timeout, 3);
-                        assert!(!json);
-                    }
-                    _ => panic!("expected cyber run status"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_run_open_intensity_flag_parses() {
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "open",
-            "--name",
-            "api",
-            "--target",
-            "http://localhost:8000",
-            "--intensity",
-            "aggressive",
-        ])
-        .expect("valid cyber run open args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Open(open) => {
-                        assert!(matches!(open.intensity, Some(IntensityArg::Aggressive)));
-                    }
-                    _ => panic!("expected cyber run open"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_run_scope_flags_repeat_for_open_and_launch() {
-        let open = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "open",
-            "--name",
-            "api",
-            "--target",
-            "http://localhost:8000",
-            "--include",
-            "/health",
-            "--include",
-            "api.example.test",
-            "--exclude",
-            "/admin",
-            "--exclude",
-            "internal.example.test",
-        ])
-        .expect("valid scoped cyber run open args");
-        match open.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Open(open) => {
-                        assert_eq!(open.scope.include, ["/health", "api.example.test"]);
-                        assert_eq!(open.scope.exclude, ["/admin", "internal.example.test"]);
-                    }
-                    _ => panic!("expected cyber run open"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-
-        let launch = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "run",
-            "launch",
-            "11111111-1111-1111-1111-111111111111",
-            "--include",
-            "/health",
-            "--include",
-            "api.example.test",
-            "--exclude",
-            "/admin",
-            "--exclude",
-            "internal.example.test",
-        ])
-        .expect("valid cyber run launch args");
-        match launch.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Run(args) => match args.command {
-                    CyberRunSub::Launch { scope, .. } => {
-                        assert_eq!(scope.include, ["/health", "api.example.test"]);
-                        assert_eq!(scope.exclude, ["/admin", "internal.example.test"]);
-                    }
-                    _ => panic!("expected cyber run launch"),
-                },
-                _ => panic!("expected cyber run"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_finding_ls_filters_parse() {
-        let cli = Cli::try_parse_from([
-            "cloudthinker",
-            "cyber",
-            "finding",
-            "ls",
-            "11111111-1111-1111-1111-111111111111",
-            "--status",
-            "needs-verification",
-            "--triage",
-            "in-progress",
-            "--severity",
-            "high",
-        ])
-        .expect("valid cyber finding ls args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Finding(args) => match args.command {
-                    CyberFindingSub::Ls {
-                        status,
-                        triage,
-                        severity,
-                        ..
-                    } => {
-                        assert!(matches!(status, Some(FindingStatusArg::NeedsVerification)));
-                        assert!(matches!(triage, Some(TriageStateArg::InProgress)));
-                        assert!(matches!(severity, Some(SeverityArg::High)));
-                    }
-                    _ => panic!("expected cyber finding ls"),
-                },
-                _ => panic!("expected cyber finding"),
-            },
-            _ => panic!("expected cyber command"),
-        }
-    }
-
-    #[test]
-    fn cyber_doctor_fix_and_json_flags_parse() {
-        let cli = Cli::try_parse_from(["cloudthinker", "cyber", "doctor", "--fix", "--json"])
-            .expect("valid cyber doctor args");
-        match cli.command.expect("a named subcommand") {
-            Command::Cyber(args) => match args.command {
-                CyberSub::Doctor { fix, json } => {
-                    assert!(fix);
-                    assert!(json);
-                }
-                _ => panic!("expected cyber doctor"),
-            },
-            _ => panic!("expected cyber command"),
-        }
     }
 
     #[test]

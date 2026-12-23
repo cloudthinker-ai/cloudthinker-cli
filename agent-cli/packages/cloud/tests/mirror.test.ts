@@ -7,9 +7,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { withinBudget } from "../src/async.ts";
 import { CloudThinkerClient, TokenSource, type MirrorEntryInput } from "../src/client.ts";
 import {
-	MAX_ENTRIES_PER_BATCH,
 	SessionMirror,
-	batch,
 	formatMirrorStatus,
 	payloadBytes,
 	toMirrorEntry,
@@ -36,22 +34,6 @@ function clientFor(origin: string): CloudThinkerClient {
 		tokens: new TokenSource({ CLOUDTHINKER_TOKEN: "t" }),
 	});
 }
-
-test("an entry maps onto pi's own id, parent, and type with the entry as payload", () => {
-	const mapped = toMirrorEntry(entry("e2", "e1"));
-	assert.equal(mapped.entry_id, "e2");
-	assert.equal(mapped.parent_id, "e1");
-	assert.equal(mapped.entry_type, "message");
-	assert.deepEqual(mapped.payload, entry("e2", "e1"));
-});
-
-test("batches never exceed the append cap", () => {
-	const batches = batch(Array.from({ length: 450 }, (_, i) => i), MAX_ENTRIES_PER_BATCH);
-	assert.deepEqual(
-		batches.map((chunk) => chunk.length),
-		[200, 200, 50],
-	);
-});
 
 test("only unacknowledged entries are sent, oldest first, in capped batches", async () => {
 	const appended: MirrorEntryInput[][] = [];

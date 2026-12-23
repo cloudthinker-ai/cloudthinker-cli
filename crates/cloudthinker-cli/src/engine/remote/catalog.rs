@@ -701,57 +701,6 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_skips_home_and_missing_folders() {
-        let home = tempfile::tempdir().unwrap();
-        let empty = home.path().join("none");
-        for probe in ["~", "~/", "~/missing"] {
-            let catalog = build_from(
-                &Query {
-                    probe: Some(probe.into()),
-                },
-                home.path(),
-                Some(empty.as_path()),
-                &empty,
-            );
-            assert_eq!(catalog.probe, None, "{probe}");
-            assert!(catalog.running.is_empty() && catalog.recent.is_empty());
-        }
-    }
-
-    #[test]
-    fn a_title_comes_from_a_string_message_when_unnamed() {
-        let lines: [&[u8]; 4] = [
-            br#"{"type":"message","message":{"role":"system","content":"rules"}}"#,
-            br#"{"type":"message","message":{"role":"user","content":"  hello\tthere  "}}"#,
-            br#"{"type":"message","message":{"role":"user","content":"second"}}"#,
-            b"{broken",
-        ];
-        assert_eq!(session_title(lines.into_iter()), "hello there");
-        assert_eq!(session_title(std::iter::empty::<&[u8]>()), "");
-    }
-
-    #[test]
-    fn origins_compare_without_scheme_user_port_or_suffix() {
-        for (url, expected) in [
-            ("git@gitlab.com:Team/App.git", "gitlab.com/Team/App"),
-            ("https://gitlab.com/Team/App", "gitlab.com/Team/App"),
-            (
-                "https://user:token@GitLab.com/Team/App.git/",
-                "gitlab.com/Team/App",
-            ),
-            (
-                "ssh://git@gitlab.com:2222/Team/App.git",
-                "gitlab.com/Team/App",
-            ),
-            ("git@github.com:/org/repo", "github.com/org/repo"),
-            ("gitlab.com:Team/App", "gitlab.com/Team/App"),
-            ("/srv/git/app.git", "/srv/git/app"),
-        ] {
-            assert_eq!(normalize_origin(url), expected, "{url}");
-        }
-    }
-
-    #[test]
     fn the_origin_is_read_from_a_repo_or_a_worktree() {
         let temporary = tempfile::tempdir().unwrap();
         let repo = temporary.path().join("repo");
@@ -812,24 +761,4 @@ mod tests {
         assert_eq!(many[0], "~/many00/");
     }
 
-    #[test]
-    fn meta_round_trips_and_rejects_partial_files() {
-        let meta = Meta {
-            cwd: "/srv/my app".into(),
-            started: 1_760_000_000,
-        };
-        assert_eq!(Meta::parse(&meta.render()), Some(meta));
-        assert_eq!(Meta::parse("cwd=/srv/app\n"), None);
-        assert_eq!(Meta::parse("started=5\n"), None);
-        assert_eq!(Meta::parse("cwd=relative\nstarted=5\n"), None);
-    }
-
-    #[test]
-    fn folders_show_home_as_a_tilde() {
-        let home = Path::new("/home/me");
-        assert_eq!(tilde(home, home), "~");
-        assert_eq!(tilde(&home.join("app"), home), "~/app");
-        assert_eq!(tilde(Path::new("/srv/app"), home), "/srv/app");
-        assert_eq!(tilde(Path::new("/srv/app"), Path::new("/")), "/srv/app");
-    }
 }

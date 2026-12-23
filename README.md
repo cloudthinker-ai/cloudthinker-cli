@@ -326,8 +326,8 @@ cloudthinker agent -- --url http://localhost:3000  # after `--`, every argument 
 ```
 
 When `agent -p` shows an approval in your terminal, review the action and
-press `y` to approve or `n` to decline. Press Enter and follow the link to
-decide in your browser.
+press `y` to approve or `n` to decline. Enter `n <text>` to decline and tell the
+agent what to do instead. Press Enter and follow the link to decide in your browser.
 
 The agent receives every argument after `agent` without change. On the first
 run, the CLI downloads the agent build for your platform from the same GitHub
@@ -457,7 +457,9 @@ terminal a spinner shows the run status while you wait. Ctrl-C stops the wait
 and prints the command that resumes it; the run continues on the server.
 
 If a run asks to take an action, review it and enter `y` to approve or `n` to
-decline. Chat keeps waiting for the answer. Press Enter and follow the link to
+decline. Enter `n <text>` to decline and tell the agent what to do instead. Chat keeps
+waiting for the answer. A script can run
+`cloudthinker chat decline <run-uuid> --reason '<text>'`. Press Enter and follow the link to
 decide in your browser. For browser-only requests, piped input, or `--json`, the command exits
 with code 5. Open the run in your browser to decide.
 
@@ -467,6 +469,10 @@ run, the CLI prints `continue_with=<conversation_id>` on stderr:
 ```sh
 cloudthinker chat -p "Remove the risky step" --continue <run-or-conversation-uuid>
 ```
+
+If a reply is already running in that conversation, your message joins it. The agent reads it
+at its next step, and the CLI follows that run. Add `--when-busy fail` to stop with a
+`conversation_busy` error that names the active run instead.
 
 Submit without a wait, collect the run later, or find an ID in recent runs:
 
@@ -766,6 +772,7 @@ cloudthinker resolve incidents update "$INCIDENT_ID" --set status=RESOLVED --eta
 | 5 | The run paused for human approval in the browser. |
 | 6 | A review found an issue at or above its `--fail-on` severity. |
 | 7 | The server refused the action (403) for another reason, such as a missing permission. The server's reason is on stderr. |
+| 8 | `--continue` joined a reply that has no run to follow. Read the answer at the printed link. |
 | 130 | Ctrl-C stopped a `chat` wait. The run continues server-side. |
 | 101 | The CLI hit a bug and stopped. It sent or saved a crash report; see "Report a problem". |
 

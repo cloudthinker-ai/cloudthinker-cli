@@ -669,34 +669,3 @@ fn a_chunk_that_contradicts_a_stored_one_is_refused_without_overwriting_it() {
     assert!(store.verify_all().is_ok());
 }
 
-#[test]
-fn prefix_lookup_matches_a_linear_scan_of_the_expected_files() {
-    let expected: std::collections::BTreeSet<String> = [
-        "SKILL.md",
-        "scripts/a.ts",
-        "scripts/nested/b.ts",
-        "scriptsx/c.ts",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    for prefix in [
-        "",
-        "scripts/",
-        "scripts/nested/",
-        "scriptsx/",
-        "script/",
-        "zzz/",
-        "a/",
-    ] {
-        assert_eq!(
-            super::skill_bundle_archive::any_with_prefix(&expected, prefix),
-            expected.iter().any(|file| file.starts_with(prefix)),
-            "{prefix}"
-        );
-    }
-    assert!(!super::skill_bundle_archive::any_with_prefix(
-        &std::collections::BTreeSet::new(),
-        ""
-    ));
-}

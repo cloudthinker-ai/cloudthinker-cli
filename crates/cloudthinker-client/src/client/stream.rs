@@ -19,6 +19,7 @@ pub enum ChatStreamEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamOutcome {
     Completed,
+    Failed,
     Interrupted,
     NotActive,
     Disconnected,
@@ -26,7 +27,33 @@ pub enum StreamOutcome {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+enum RunOutcome {
+    Success,
+    Cancelled,
+    Interrupt,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum WireStreamEvent {
+    #[serde(rename = "TEXT_MESSAGE_CHUNK", alias = "TEXT_MESSAGE_CONTENT")]
+    TextDelta {
+        delta: String,
+        role: Option<String>,
+    },
+    #[serde(rename = "TOOL_CALL_START", alias = "TOOL_CALL_CHUNK")]
+    ToolCallStart {
+        #[serde(rename = "toolCallName")]
+        name: String,
+    },
+    #[serde(rename = "RUN_FINISHED")]
+    RunFinished {
+        outcome: Option<RunOutcome>,
+    },
+    #[serde(rename = "RUN_ERROR")]
+    RunError {
+        message: String,
+    },
     Text {
         content: Option<String>,
     },
@@ -62,7 +89,14 @@ pub fn parse_sse_id_line(line: &str) -> Option<&str> {
     }
 }
 
-pub fn parse_sse_frame(line: &str) -> Option<(Option<String>, ChatStreamEvent)> {
+#[derive(Debug, PartialEq, Eq)]
+struct StreamFrame {
+    stream_id: Option<String>,
+    event: ChatStreamEvent,
+    outcome: Option<StreamOutcome>,
+}
+
+fn parse_sse_frame(line: &str) -> Option<StreamFrame> {
     let payload = line.trim().strip_prefix("data:")?.trim();
     if payload.is_empty() {
         return None;
@@ -74,29 +108,59 @@ pub fn parse_sse_frame(line: &str) -> Option<(Option<String>, ChatStreamEvent)> 
         }
         WireFrame::Direct(event) => (None, event),
     };
-    let parsed = match event {
-        WireStreamEvent::Text { content } => {
-            let content = content.unwrap_or_default();
-            if content.is_empty() {
-                return None;
-            }
-            ChatStreamEvent::Text { content }
+    let (event, outcome) = match event {
+        WireStreamEvent::TextDelta {
+            role: Some(role), ..
+        } if role != "assistant" => return None,
+        WireStreamEvent::TextDelta { delta: content, .. }
+        | WireStreamEvent::Text {
+            content: Some(content),
+        } if !content.is_empty() => (ChatStreamEvent::Text { content }, None),
+        WireStreamEvent::ToolCallStart { name } | WireStreamEvent::FsE { name: Some(name) } => {
+            (ChatStreamEvent::ToolStart { name }, None)
         }
-        WireStreamEvent::FsE { name } => ChatStreamEvent::ToolStart {
-            name: name.unwrap_or_else(|| "tool".into()),
-        },
-        WireStreamEvent::Interrupt {} => ChatStreamEvent::Interrupt,
-        WireStreamEvent::Error { content } => ChatStreamEvent::Error {
-            message: content.unwrap_or_else(|| "The agent run reported an error.".into()),
-        },
-        WireStreamEvent::Complete {} | WireStreamEvent::Stopped {} => ChatStreamEvent::Complete,
-        WireStreamEvent::Other => return None,
+        WireStreamEvent::FsE { name: None } => (
+            ChatStreamEvent::ToolStart {
+                name: "tool".into(),
+            },
+            None,
+        ),
+        WireStreamEvent::RunFinished {
+            outcome: Some(RunOutcome::Interrupt),
+        }
+        | WireStreamEvent::Interrupt {} => {
+            (ChatStreamEvent::Interrupt, Some(StreamOutcome::Interrupted))
+        }
+        WireStreamEvent::RunError { message } => (
+            ChatStreamEvent::Error { message },
+            Some(StreamOutcome::Failed),
+        ),
+        WireStreamEvent::Error { content } => (
+            ChatStreamEvent::Error {
+                message: content.unwrap_or_else(|| "The agent run reported an error.".into()),
+            },
+            None,
+        ),
+        WireStreamEvent::RunFinished {
+            outcome: Some(RunOutcome::Success | RunOutcome::Cancelled) | None,
+        }
+        | WireStreamEvent::Complete {}
+        | WireStreamEvent::Stopped {} => {
+            (ChatStreamEvent::Complete, Some(StreamOutcome::Completed))
+        }
+        WireStreamEvent::TextDelta { .. }
+        | WireStreamEvent::Text { .. }
+        | WireStreamEvent::Other => return None,
     };
-    Some((stream_id, parsed))
+    Some(StreamFrame {
+        stream_id,
+        event,
+        outcome,
+    })
 }
 
 pub fn parse_sse_data_line(line: &str) -> Option<ChatStreamEvent> {
-    parse_sse_frame(line).map(|(_, event)| event)
+    parse_sse_frame(line).map(|frame| frame.event)
 }
 
 fn deliver_sse_line(
@@ -105,9 +169,12 @@ fn deliver_sse_line(
     seen_event_id: &mut Option<String>,
     on_event: &mut impl FnMut(ChatStreamEvent),
 ) -> Option<StreamOutcome> {
-    let (frame_id, event) = parse_sse_frame(line)?;
-    let sse_id = pending_sse_id.take();
-    let id = frame_id.or(sse_id);
+    if line.is_empty() {
+        *pending_sse_id = None;
+        return None;
+    }
+    let frame = parse_sse_frame(line)?;
+    let id = frame.stream_id.or(pending_sse_id.take());
     if let Some((incoming, seen)) = id.as_deref().zip(seen_event_id.as_deref())
         && (incoming == seen
             || stream_position(incoming)
@@ -116,16 +183,11 @@ fn deliver_sse_line(
     {
         return None;
     }
-    let outcome = match event {
-        ChatStreamEvent::Complete => Some(StreamOutcome::Completed),
-        ChatStreamEvent::Interrupt => Some(StreamOutcome::Interrupted),
-        _ => None,
-    };
-    on_event(event);
+    on_event(frame.event);
     if id.is_some() {
         *seen_event_id = id;
     }
-    outcome
+    frame.outcome
 }
 
 fn stream_position(id: &str) -> Option<(u64, u64)> {
@@ -290,12 +352,13 @@ mod tests {
             parse_sse_frame(
                 r#"data: {"stream_id":"1700000000-1","event":{"type":"text","content":"Xin chào"}}"#
             ),
-            Some((
-                Some("1700000000-1".into()),
-                ChatStreamEvent::Text {
+            Some(StreamFrame {
+                stream_id: Some("1700000000-1".into()),
+                event: ChatStreamEvent::Text {
                     content: "Xin chào".into()
-                }
-            ))
+                },
+                outcome: None,
+            })
         );
         assert_eq!(
             parse_sse_frame(r#"data: {"stream_id":"1700000000-2","event":{"type":"heartbeat"}}"#),
@@ -375,6 +438,10 @@ mod tests {
     }
 
     const REPLAY: &str = include_str!("../../tests/fixtures/chat-replay.sse");
+    const AG_UI_REPLAY: &str = concat!(
+        include_str!("../../tests/fixtures/chat-replay-ag-ui.sse"),
+        "\n"
+    );
     const START_CURSOR: &str = "1699999999999-0";
 
     async fn replay(
@@ -404,6 +471,11 @@ mod tests {
 
     #[tokio::test]
     async fn reconnect_replays_chat_without_redelivering_events() {
+        verify_replay(REPLAY).await;
+        verify_replay(AG_UI_REPLAY).await;
+    }
+
+    async fn verify_replay(body: &str) {
         let server = MockServer::start().await;
         let client = CtClient::new(
             server.uri(),
@@ -411,7 +483,7 @@ mod tests {
         )
         .unwrap();
         let conversation_id = Uuid::new_v4();
-        let frames: Vec<_> = REPLAY.split_inclusive("\n\n").collect();
+        let frames: Vec<_> = body.split_inclusive("\n\n").collect();
         let tool_started = ChatStreamEvent::ToolStart {
             name: "computer_cli_read".into(),
         };
@@ -485,7 +557,7 @@ mod tests {
                         &server,
                         conversation_id,
                         &final_cursor,
-                        REPLAY.to_owned(),
+                        body.to_owned(),
                         &mut events,
                     )
                     .await;

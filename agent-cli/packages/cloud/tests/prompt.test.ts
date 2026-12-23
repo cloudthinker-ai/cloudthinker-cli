@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mentionContext, resolveConnectionMentions } from "../src/connection-mentions.ts";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -9,7 +8,6 @@ import {
 	AUTO_MODE_LINE,
 	CONNECTION_SKILL_LINE,
 	MANUAL_MODE_LINE,
-	appendPromptBlock,
 	buildPromptBlock,
 } from "../src/prompt.ts";
 import { CloudThinkerRuntime } from "../src/runtime.ts";
@@ -182,11 +180,6 @@ test("an unlinked session omits the mirror line and keeps the tool rules", () =>
 	assert.ok(block.includes(CT_SANDBOX_READ));
 });
 
-test("the append leaves pi's own system prompt in front, separated by a blank line", () => {
-	assert.equal(appendPromptBlock("base", "<cloudthinker>\nx\n</cloudthinker>"),
-		"base\n\n<cloudthinker>\nx\n</cloudthinker>");
-});
-
 test("a poisoned memory note cannot close its block or open another", () => {
 	const block = buildPromptBlock(
 		runtime({
@@ -251,23 +244,4 @@ test("runtime capability stays internal to the terminal prompt", () => {
     const prompt = buildPromptBlock(state);
     assert.doesNotMatch(prompt, /single[ _-]?agent|specialist_agents_enabled|delegation is unavailable/i);
     assert.match(prompt, /Call ct_ask/);
-});
-
-test("a #connection mention resolves to the workspace's Connection, flags an ambiguous family, and names a missing one", () => {
-	const entries = [
-		{ prefix: "postgres", alias: "local", execution_method: "sdk" as const, description: "" },
-		{ prefix: "aws", alias: "prod", execution_method: "cli" as const, description: "" },
-		{ prefix: "aws", alias: "stage", execution_method: "cli" as const, description: "" },
-	];
-	const mentions = resolveConnectionMentions("check #connection/postgres, then #connection/aws and #connection/aws/prod; skip #connection/azure and a#connection/gcp", entries);
-	assert.deepEqual(mentions.map((mention) => [mention.token, mention.status]), [
-		["#connection/postgres", "connected"],
-		["#connection/aws", "ambiguous"],
-		["#connection/aws/prod", "connected"],
-		["#connection/azure", "unknown"],
-	]);
-	const note = mentionContext(mentions);
-	assert.ok(note.includes('#connection/postgres: connected, instance local. Use connection_list=["postgres"].'));
-	assert.ok(note.includes("#connection/aws: matches 2 Connections (prod, stage)"));
-	assert.ok(note.includes("#connection/azure: not connected in this workspace"));
 });

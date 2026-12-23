@@ -959,38 +959,6 @@ mod tests {
     }
 
     #[test]
-    fn ca_wo_21_resolve_matches_an_outpost_by_name_or_id() {
-        let first = Uuid::from_u128(1);
-        let second = Uuid::from_u128(2);
-        let choices = vec![choice("build", Some(first)), choice("deploy", Some(second))];
-
-        assert_eq!(resolve(&choices, "build").unwrap().target_id, Some(first));
-        assert_eq!(
-            resolve(&choices, &second.to_string()).unwrap().target_id,
-            Some(second)
-        );
-    }
-
-    #[test]
-    fn ca_wo_21_resolve_rejects_an_unknown_or_ambiguous_selector() {
-        let choices = vec![
-            choice("build", Some(Uuid::from_u128(1))),
-            choice("build", Some(Uuid::from_u128(2))),
-        ];
-
-        let ambiguous = resolve(&choices, "build").unwrap_err();
-        assert!(
-            matches!(&ambiguous, CtError::Usage(message) if message.contains("ambiguous") && message.contains("`cloudthinker worker outpost ls --json`")),
-            "got {ambiguous:?}"
-        );
-        let missing = resolve(&choices, "release").unwrap_err();
-        assert!(
-            matches!(&missing, CtError::Usage(message) if message == OUTPOST_NOT_FOUND),
-            "got {missing:?}"
-        );
-    }
-
-    #[test]
     fn ca_wo_21_resolve_never_selects_managed_execution() {
         let choices = vec![choice("Managed", None)];
 

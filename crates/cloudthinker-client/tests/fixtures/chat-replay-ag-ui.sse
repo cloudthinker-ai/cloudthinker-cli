@@ -1,0 +1,15 @@
+data: {"stream_id":"1700000000000-0","event":{"type":"RUN_STARTED","threadId":"chat-replay","runId":"r1"},"position":0}
+
+data: {"stream_id":"1700000000000-1","event":{"type":"CUSTOM","name":"ct.message.id","value":{"message_id":"m1"}},"position":1}
+
+data: {"stream_id":"1700000000000-2","event":{"type":"TOOL_CALL_CHUNK","toolCallId":"call_replay","toolCallName":"computer_cli_read","delta":"{\"script\":\"echo ready\"}","parentMessageId":"m1","metadata":{"cloudthinker":{"arguments_encoding":"json","position":2,"reasoning":"Check readiness"}}},"position":2}
+
+data: {"stream_id":"1700000000000-3","event":{"type":"RUN_FINISHED","threadId":"chat-replay","runId":"r1","outcome":{"type":"interrupt","interrupts":[{"id":"call_replay","reason":"human_in_the_loop"}]},"metadata":{"cloudthinker":{"namespace":"alex","content":{"tool_name":"computer_cli_read","tool_call_id":"call_replay","approval_reason":"Run readiness check?"}}}},"position":3}
+
+data: {"stream_id":"1700000000000-4","event":{"type":"RUN_STARTED","threadId":"chat-replay","runId":"r2"},"position":4}
+
+data: {"stream_id":"1700000000000-5","event":{"type":"TOOL_CALL_RESULT","messageId":"result","toolCallId":"call_replay","content":"ready","role":"tool"},"position":5}
+
+data: {"stream_id":"1700000000000-6","event":{"type":"TEXT_MESSAGE_CHUNK","messageId":"answer","role":"assistant","delta":"Replay finished."},"position":6}
+
+data: {"stream_id":"1700000000000-7","event":{"type":"RUN_FINISHED","threadId":"chat-replay","runId":"r2","outcome":{"type":"success"}},"position":7}

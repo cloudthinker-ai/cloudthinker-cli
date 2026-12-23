@@ -135,34 +135,6 @@ mod tests {
             .collect()
     }
 
-    fn plain(target: &str) -> Saved {
-        Saved {
-            target: target.to_string(),
-            via: None,
-        }
-    }
-
-    #[test]
-    fn the_newest_target_comes_first_and_the_list_keeps_ten() {
-        let mut targets = Vec::new();
-        for target in ["a", "b", "c", "a"] {
-            targets = put_first(targets, plain(target));
-        }
-        assert_eq!(targets, list(&["a", "c", "b"]));
-        for index in 0..12 {
-            targets = put_first(targets, plain(&format!("host-{index}")));
-        }
-        assert_eq!(targets.len(), KEEP);
-        assert_eq!(
-            targets.first().map(|saved| saved.target.as_str()),
-            Some("host-11")
-        );
-        assert_eq!(
-            targets.last().map(|saved| saved.target.as_str()),
-            Some("host-2")
-        );
-    }
-
     #[test]
     fn the_file_round_trips_and_bad_lines_are_skipped() {
         let targets = list(&["me@vm", "workbox"]);

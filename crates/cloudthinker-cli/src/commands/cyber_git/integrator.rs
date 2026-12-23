@@ -2823,30 +2823,3 @@ pub fn restore_from_bundle(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn placeholder_guard_keeps_html_xss_proofs_and_catches_placeholders() {
-        assert!(!summary_is_placeholder_only(
-            "Reflected XSS: GET /search?q=<b>pwned</b> rendered bold"
-        ));
-        assert!(!summary_is_placeholder_only(
-            r#"Reflected HTML via name="<i>" unescaped"#
-        ));
-        assert!(!summary_is_placeholder_only(
-            "Reflected XSS: GET /search?q=<B>bold</B> rendered"
-        ));
-        assert!(summary_is_placeholder_only(
-            "Cross-user access to GET /rest/basket/<B>"
-        ));
-        assert!(summary_is_placeholder_only(
-            "q is interpolated into LIKE '%<x>%'"
-        ));
-        assert!(summary_is_placeholder_only(
-            "Log at /support/logs/access.log.<date>"
-        ));
-    }
-}

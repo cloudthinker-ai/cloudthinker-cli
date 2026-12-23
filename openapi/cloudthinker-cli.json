@@ -3240,6 +3240,11 @@
             "title": "Line Number",
             "type": "integer"
           },
+          "my_feedback": {
+            "nullable": true,
+            "title": "My Feedback",
+            "type": "boolean"
+          },
           "observed_head_sha": {
             "nullable": true,
             "title": "Observed Head Sha",
@@ -4027,6 +4032,24 @@
         "title": "ConnectionDisconnectStatus",
         "type": "object"
       },
+      "ConnectionEnvVisibleWhen": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "ConnectionEnvVisibleWhen",
+        "type": "object"
+      },
       "ConnectionLocation": {
         "properties": {
           "key": {
@@ -4163,6 +4186,10 @@
             "nullable": true,
             "title": "Url",
             "type": "string"
+          },
+          "visible_when": {
+            "$ref": "#/components/schemas/ConnectionEnvVisibleWhen",
+            "nullable": true
           }
         },
         "required": [
@@ -4369,7 +4396,6 @@
         "type": "string"
       },
       "ConversationTrace": {
-        "additionalProperties": false,
         "properties": {
           "captured_at": {
             "format": "date-time",
@@ -4420,7 +4446,6 @@
         "type": "object"
       },
       "ConversationTraceMessage": {
-        "additionalProperties": false,
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -4479,7 +4504,6 @@
         "type": "object"
       },
       "ConversationTraceSummary": {
-        "additionalProperties": false,
         "properties": {
           "credits": {
             "nullable": true,
@@ -4509,6 +4533,9 @@
             "title": "ConversationTraceSummary_scope",
             "type": "string"
           },
+          "subagent_usage": {
+            "$ref": "#/components/schemas/ConversationTraceUsage"
+          },
           "tokens": {
             "nullable": true,
             "title": "Tokens",
@@ -4516,6 +4543,16 @@
           },
           "tool_calls": {
             "title": "Tool Calls",
+            "type": "integer"
+          },
+          "total_credits": {
+            "nullable": true,
+            "title": "Total Credits",
+            "type": "number"
+          },
+          "total_tokens": {
+            "nullable": true,
+            "title": "Total Tokens",
             "type": "integer"
           }
         },
@@ -4533,7 +4570,6 @@
         "type": "object"
       },
       "ConversationTraceTool": {
-        "additionalProperties": false,
         "properties": {
           "approval_status": {
             "nullable": true,
@@ -4581,7 +4617,6 @@
         "type": "object"
       },
       "ConversationTraceTruncation": {
-        "additionalProperties": false,
         "properties": {
           "has_older_messages": {
             "title": "Has Older Messages",
@@ -4640,7 +4675,6 @@
         "type": "object"
       },
       "ConversationTraceUsage": {
-        "additionalProperties": false,
         "properties": {
           "credits": {
             "nullable": true,
@@ -13499,7 +13533,7 @@
     },
     "/api/v1/builtin-connection/{builtin_id}": {
       "delete": {
-        "description": "Schedule disconnect of a builtin connection.\n\nReturns 202 immediately after flipping the row to `status=DISCONNECTING`\nand enqueueing the Celery disconnect job. Frontend polls\n`GET /builtin-connection/{id}/disconnect-status` until the row 404s\n(terminal succeeded) or the phase reaches `failed`.",
+        "description": "Disconnect a built-in connection. Returns 202; poll `GET /builtin-connection/{id}/disconnect-status` until it returns 404 (removed) or the phase is `failed`.",
         "operationId": "builtin-connection-delete_builtin_connection",
         "parameters": [
           {
@@ -13583,7 +13617,7 @@
     },
     "/api/v1/builtin-connection/{builtin_id}/retry": {
       "post": {
-        "description": "Start or follow a test for an existing built-in connection.\n\nReuses the credentials already stored encrypted on the row \u2014 the request\nbody carries no credential surface, so retry is safe for any caller with\n`connectors:edit` who can already see the row.",
+        "description": "Test an existing built-in connection again with its saved credentials.",
         "operationId": "builtin-connection-retry_builtin_connection",
         "parameters": [
           {
@@ -13626,7 +13660,7 @@
     },
     "/api/v1/builtin-connection/{builtin_id}/test-status": {
       "get": {
-        "description": "Return the current phase of a connection's async test job.\n\nReads from Redis (`conn:test:{id}` key, 1h TTL); falls back to deriving\nphase from the row's persisted status when Redis is empty (e.g. after\nTTL expiry or worker restart). See `resolve_connection_phase_status` for the\nworkspace-scoping and cache-warming contract.",
+        "description": "Return the progress of a connection's test.",
         "operationId": "builtin-connection-get_connection_test_status",
         "parameters": [
           {
@@ -13820,7 +13854,7 @@
     },
     "/api/v1/code-review/merge-requests/lookup": {
       "get": {
-        "description": "Resolve a CLI-pasted MR URL's coordinates to its tracked review detail.\n\nDeclared BEFORE /merge-requests/{merge_request_id} - FastAPI matches path\nsegments in registration order, so a route below that one would swallow\n\"lookup\" as a UUID path param and 422 instead of matching here.",
+        "description": "Find the review of a merge request from the details in its URL.",
         "operationId": "code-review-lookup_code_review_merge_request",
         "parameters": [
           {
@@ -14460,7 +14494,7 @@
     },
     "/api/v1/cyber/apps/{app_id}/findings": {
       "get": {
-        "description": "One filtered page of an App's findings.\n\n`status` is repeatable (`?status=confirmed&status=needs_verification`). The table\nsends one value; the triage board's `In progress` and `Awaiting retest`\ncolumns send two, because a human may work a parked lead on the triage axis\nwhile its agent-owned `status` stays `needs_verification`.",
+        "description": "Return one filtered page of an App's findings. Repeat `status` to match several statuses.",
         "operationId": "cyber-list_findings",
         "parameters": [
           {
@@ -14628,7 +14662,7 @@
     },
     "/api/v1/cyber/apps/{app_id}/findings/export-pdf": {
       "post": {
-        "description": "Export matching findings, or an exact selected subset, as one PDF.\n\nDeliberately takes no `page`/`take`: the export covers the whole filtered\nset, not the page the client happens to have loaded. Board view omits\n`status` (each board column IS a status set), which reads here as \"all\".\n\n`status` is repeatable, matching the list endpoint exactly. The table sends\nthe one status it is filtered by; keeping the two endpoints on the same\nshape is what lets the workspace hand its list filters straight to the\nexport without translating them.\n\nOptional finding_ids intersect those filters before paging. Every selected\nID must belong to this App and match the filters, or the export is refused.",
+        "description": "Export every finding that matches the filters as one PDF. Repeat `status` to match several statuses, or omit it for all. With `finding_ids`, only those findings are exported, and the export is refused when one does not belong to the App or match the filters. It is also refused when nothing matches or more than 200 findings match.",
         "operationId": "cyber-export_findings_pdf",
         "parameters": [
           {
@@ -16718,7 +16752,7 @@
     },
     "/api/v1/login/logout": {
       "post": {
-        "description": "Logout user by revoking refresh token.\n\nThis is a best-effort operation that always succeeds. The refresh token is\nread from the httpOnly cookie first, falling back to the body for legacy\nclients. Auth cookies are always cleared. If the refresh token is invalid\nor already revoked, we still return success.",
+        "description": "Sign out by revoking the refresh token and clearing the sign-in cookies. It succeeds even when the token is not valid.",
         "operationId": "login-logout",
         "requestBody": {
           "content": {
@@ -16750,7 +16784,7 @@
     },
     "/api/v1/login/refresh": {
       "post": {
-        "description": "Refresh access token with mandatory rotation.\nFollowing Auth0 best practices.\n\nThe refresh token is read from the httpOnly cookie first, falling back to\nthe request body for legacy header-based clients during the migration. The\norganization_id is derived from the workspace_id. If no workspace is\nprovided, falls back to the user's oldest active organization membership.",
+        "description": "Get a new access token and refresh token. The refresh token is read from its cookie, or from the body when there is no cookie. Without a workspace, the user's oldest active organization is used.",
         "operationId": "login-refresh_token",
         "requestBody": {
           "content": {
@@ -16814,7 +16848,7 @@
     },
     "/api/v1/mcp-connection/{mcp_conn_id}": {
       "delete": {
-        "description": "Schedule disconnect of an MCP connection.\n\nReturns 202 immediately after flipping the row to ``status=DISCONNECTING``\nand enqueueing the Celery disconnect job. Frontend polls\n``GET /mcp-connection/{id}/disconnect-status`` until the row 404s\n(terminal succeeded) or the phase reaches ``failed``.",
+        "description": "Disconnect an MCP connection. Returns 202; poll `GET /mcp-connection/{id}/disconnect-status` until it returns 404 (removed) or the phase is `failed`.",
         "operationId": "mcp-connection-delete_mcp_connection",
         "parameters": [
           {
@@ -16857,7 +16891,7 @@
     },
     "/api/v1/mcp-connection/{mcp_conn_id}/test-status": {
       "get": {
-        "description": "Return the current phase of an MCP connection's async test job.\n\nReads from Redis (``conn:test:{id}`` key, 1h TTL); falls back to deriving\nphase from the row's persisted status when Redis is empty. See\n``resolve_connection_phase_status`` for the workspace-scoping and\ncache-warming contract.",
+        "description": "Return the progress of an MCP connection's test.",
         "operationId": "mcp-connection-get_mcp_connection_test_status",
         "parameters": [
           {

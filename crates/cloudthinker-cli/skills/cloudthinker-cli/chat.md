@@ -12,7 +12,7 @@ State the target, desired outcome, constraints, and what evidence would demonstr
 
 Save the returned `run_id`, `conversation_id`, `status`, and `web_url`. `--no-wait` acknowledges submission, not completion. For a short task, omit `--no-wait` to wait for the answer; `--json` preserves the structured output. Without `--json`, stdout carries only the final answer while progress and continuation hints go to stderr.
 
-When a person runs `chat -p` in a terminal, they can review many actions there. Enter `y` to approve or `n` to decline and keep waiting. Press Enter to decide in the browser. For requests that need the browser, share the run link.
+When a person runs `chat -p` in a terminal, they can review many actions there. Enter `y` to approve or `n` to decline and keep waiting. Enter `n <text>` to decline and tell the agent what to do instead. Press Enter to decide in the browser. For requests that need the browser, share the run link.
 
 ## Follow the existing run
 
@@ -58,7 +58,15 @@ Other built-in specialists are excluded from the public roster. Never infer that
 Chat still checks its own permission, billing, connection, and runtime requirements; discovery is a metadata snapshot.
 An unavailable or deleted custom agent is rejected by the server.
 
-Only one turn runs in a conversation at a time. Wait for its active run to finish before continuing. A `stream_already_active` failure means another producer still owns the conversation; follow that work before retrying.
+Only one turn runs in a conversation at a time. When a reply is already running, `--continue` adds your message to it: the agent reads the message at its next step, and the CLI follows that run. JSON from `--no-wait` then carries `"delivered": "steer"` and the running run's `run_id`. Do not wait, cancel or resend first.
+
+- `--when-busy fail` stops instead: exit 1, with a `conversation_busy` line that names the active run and the command that follows it. Nothing is saved.
+- A `null` `run_id` means the message joined a reply that has no run, such as one started in the browser. The CLI then prints no answer and exits 8, with `--no-wait` too. Read the answer at `web_url`.
+- If the running reply ends before it reads the message, a new run starts with it and the CLI follows that run.
+- `--stream` first prints what the running reply wrote before your message.
+- You can join only a run that you started, or a browser reply in a chat that you created. Any other running reply returns `conversation_busy`.
+- With `CLOUDTHINKER_TOKEN`, only a run that the same user started through a token with the same role can be joined. Any other running reply returns `conversation_busy`.
+- A `stream_already_active` failure means another turn started first. The message was not saved, so send it again.
 
 ## Inspect persisted evidence
 
@@ -164,7 +172,10 @@ Changing the mode or `--min-score` invalidates a cursor; rerun without `--cursor
 | 4 | Client wait expired | Follow the same run ID. |
 | 5 | Browser approval required | Give the user the returned link and explain what is waiting. |
 | 7 | Permission denied | Report the server's reason; ask a workspace admin. |
+| 8 | The message joined a reply that has no run to follow | Read the answer at the printed link. Do not send the message again. |
 | 130 | Ctrl-C stopped the wait | Follow the same run ID with `chat status <run-id> --wait`. |
+
+When the user tells you to decline, run `cloudthinker chat decline <run-uuid> --reason '<what to do instead>'`. The agent reads the reason as the user's next message and the run continues, so no `--continue` is needed.
 
 Do not approve actions on the user's behalf or create a replacement run to bypass approval. Once the user has acted, inspect the original run again.
 

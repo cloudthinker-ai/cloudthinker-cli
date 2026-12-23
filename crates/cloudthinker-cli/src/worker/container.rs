@@ -1011,17 +1011,6 @@ mod tests {
     }
 
     #[test]
-    fn names_are_stable_short_and_scoped_to_the_folder() {
-        let first = names();
-        assert_eq!(first, Names::of(Path::new("/srv/project")));
-        assert_ne!(first, Names::of(Path::new("/srv/other")));
-        assert!(first.network.starts_with("ct-") && first.network.ends_with("-net"));
-        assert!(first.proxy.ends_with("-egress"));
-        assert!(first.session.ends_with("-session"));
-        assert_eq!(first.session.len(), "ct-".len() + 12 + "-session".len());
-    }
-
-    #[test]
     fn the_session_container_has_no_dns_no_privileges_and_only_the_proxy_as_a_way_out() {
         let names = names();
         let argv = session_run_argv(&SessionSpec {

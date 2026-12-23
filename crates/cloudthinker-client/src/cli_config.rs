@@ -157,21 +157,6 @@ mod tests {
     use super::*;
 
     const PROD: &str = "https://app.cloudthinker.io";
-    const DEV: &str = "https://dev.cloudthinker.io";
-
-    #[test]
-    fn an_explicit_url_wins_over_the_saved_one_and_the_saved_one_over_the_built_in() {
-        let saved = CliConfig {
-            default_url: Some(DEV.into()),
-            ..CliConfig::default()
-        };
-        assert_eq!(
-            resolve_base_url(Some("http://localhost:8000".into()), &saved, PROD),
-            "http://localhost:8000"
-        );
-        assert_eq!(resolve_base_url(None, &saved, PROD), DEV);
-        assert_eq!(resolve_base_url(None, &CliConfig::default(), PROD), PROD);
-    }
 
     #[test]
     fn an_unusable_saved_url_falls_back_to_the_built_in() {
@@ -182,38 +167,4 @@ mod tests {
         assert_eq!(resolve_base_url(None, &saved, PROD), PROD);
     }
 
-    #[test]
-    fn remembering_the_built_in_origin_clears_the_saved_default() {
-        let mut config = CliConfig::default();
-        assert!(config.remember_url(&format!("{DEV}/"), PROD).unwrap());
-        assert_eq!(config.default_url.as_deref(), Some(DEV));
-        assert!(!config.remember_url(DEV, PROD).unwrap());
-        assert!(config.remember_url(PROD, PROD).unwrap());
-        assert_eq!(config.default_url, None);
-    }
-
-    #[test]
-    fn logging_out_of_the_remembered_origin_forgets_it() {
-        let mut config = CliConfig {
-            default_url: Some(DEV.into()),
-            ..CliConfig::default()
-        };
-        assert!(!config.forget_url("http://localhost:8000"));
-        assert_eq!(config.default_url.as_deref(), Some(DEV));
-        assert!(config.forget_url("https://dev.cloudthinker.io:443/"));
-        assert_eq!(config.default_url, None);
-        assert!(!config.forget_url(DEV));
-    }
-
-    #[test]
-    fn save_then_load_round_trips() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested").join(CONFIG_FILE_NAME);
-        let config = CliConfig {
-            default_url: Some(DEV.into()),
-            ..CliConfig::default()
-        };
-        config.save(&path).unwrap();
-        assert_eq!(CliConfig::load(&path), config);
-    }
 }

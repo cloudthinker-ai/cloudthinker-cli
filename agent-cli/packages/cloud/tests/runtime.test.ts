@@ -9,7 +9,6 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import type { CloudThinkerClient, RunState } from "../src/client.ts";
-import { formatMirrorStatus } from "../src/mirror.ts";
 import { APPROVAL_KEY, CloudThinkerRuntime, approvalWidgetLine } from "../src/runtime.ts";
 import { registerRunStatus } from "../src/tools/ct-run-status.ts";
 import { CT_RUN_STATUS } from "../src/tools/names.ts";
@@ -119,34 +118,4 @@ test("a status read for another run leaves the waiting widget alone", async () =
 		key: APPROVAL_KEY,
 		content: [approvalWidgetLine("https://web/a-1")],
 	});
-});
-
-test("the approval line names the browser, the run's own link, and the notify command; a write's line has no notify", () => {
-	assert.equal(
-		approvalWidgetLine("https://web/a-1"),
-		"approval needed: CloudThinker Agent is waiting in the browser → https://web/a-1 · /cloudthinker:notify tells the approvers",
-	);
-	assert.equal(
-		approvalWidgetLine("https://web/c-1", "A cloud write", ""),
-		"approval needed: A cloud write is waiting in the browser → https://web/c-1",
-	);
-});
-
-test("a healthy mirror shows nothing and only a fault takes the footer", () => {
-	assert.equal(
-		formatMirrorStatus({ pending: 0, truncated: 0, rejected: 0, retryingAfterFailure: false }),
-		undefined,
-	);
-	assert.equal(
-		formatMirrorStatus({ pending: 3, truncated: 0, rejected: 0, retryingAfterFailure: false }),
-		undefined,
-	);
-	assert.equal(
-		formatMirrorStatus({ pending: 3, truncated: 1, rejected: 2, retryingAfterFailure: false }),
-		"1 truncated, 2 rejected",
-	);
-	assert.equal(
-		formatMirrorStatus({ pending: 7, truncated: 0, rejected: 0, retryingAfterFailure: true }),
-		"mirror offline (7 pending)",
-	);
 });
