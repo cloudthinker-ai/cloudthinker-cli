@@ -1,3 +1,7 @@
+## [0.13.18]
+
+- Agent CLI retries loading session memory while the sandbox starts, without delaying your first prompt (APT-6552).
+
 ## [0.13.16]
 
 - Internal cleanup: cache derived render and scan work in the agent CLI; no behaviour change.

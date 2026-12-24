@@ -1,6 +1,6 @@
-import type { CloudThinkerClient } from "./client.ts";
+import { CloudThinkerApiError, type CloudThinkerClient } from "./client.ts";
 import type { MemorySnapshot } from "./runtime.ts";
-import { pollUntil } from "./tools/shared.ts";
+import { sleep } from "./tools/shared.ts";
 
 export const MEMORY_MARKER = "<<<CT_MEMORY_INDEX>>>";
 export const USERS_MARKER = "<<<CT_USER_NOTES>>>";
@@ -36,35 +36,56 @@ export function parseMemory(output: string): MemorySnapshot | undefined {
 	return { memoryIndex, userNotes };
 }
 
+const LAUNCH_FAILED = "[failed to launch background task in sandbox]";
+const launchFailures = new Set([LAUNCH_FAILED, `[error] ${LAUNCH_FAILED}`]);
+
 export async function fetchMemory(
-	client: CloudThinkerClient,
+	client: Pick<CloudThinkerClient, "execute" | "readExecution">,
 	conversationId: string,
-	options: { intervalMs?: number; maxWaitMs?: number; now?: () => number } = {},
+	options: { intervalMs?: number; maxWaitMs?: number; now?: () => number; signal?: AbortSignal } = {},
 ): Promise<MemorySnapshot | undefined> {
-	const started = await client.execute({
-		conversation_id: conversationId,
-		connection_list: [],
-		script: MEMORY_SCRIPT,
-		timeout: EXECUTION_TIMEOUT_SECONDS,
-		run_in_background: true,
-	});
-	if (started.status === "completed") return parseMemory(started.stdout);
+	const now = options.now ?? Date.now;
+	const budget = options.maxWaitMs ?? MAX_WAIT_MS;
+	const deadline = now() + budget;
+	const timeout = AbortSignal.timeout(budget);
+	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+	const interval = options.intervalMs ?? POLL_INTERVAL_MS;
+	let retryDelay = interval;
+	let taskId: string | undefined;
 	let since = 0;
 	let collected = "";
-	const last = await pollUntil({
-		read: async () => {
-			const page = await client.readExecution(started.task_id, {
-				conversation_id: conversationId,
-				since,
-			});
+	while (!signal.aborted && now() < deadline) {
+		try {
+			if (!taskId) {
+				const started = await client.execute({
+					conversation_id: conversationId,
+					connection_list: [],
+					script: MEMORY_SCRIPT,
+					timeout: EXECUTION_TIMEOUT_SECONDS,
+					run_in_background: true,
+				}, signal);
+				if (started.status === "completed") return parseMemory(started.stdout);
+				taskId = started.task_id;
+				since = 0;
+				collected = "";
+				continue;
+			}
+			const page = await client.readExecution(taskId, { conversation_id: conversationId, since }, signal);
 			collected += page.output;
 			since = page.next_cursor;
-			return page;
-		},
-		settled: (page) => page.status !== "running",
-		intervalMs: options.intervalMs ?? POLL_INTERVAL_MS,
-		maxWaitMs: options.maxWaitMs ?? MAX_WAIT_MS,
-		now: options.now,
-	});
-	return last.status !== "running" ? parseMemory(collected) : undefined;
+			if (page.status === "error" && launchFailures.has(collected.trim())) {
+				taskId = undefined;
+			} else if (page.status !== "running") {
+				return parseMemory(collected);
+			}
+		} catch (error) {
+			if (timeout.aborted) return undefined;
+			if (!(error instanceof CloudThinkerApiError && error.status === 503)) throw error;
+		}
+		const delay = taskId ? interval : retryDelay;
+		if (!taskId) retryDelay = Math.min(retryDelay * 2, 30_000);
+		if (now() + delay >= deadline) break;
+		await sleep(delay, options.signal);
+	}
+	return undefined;
 }

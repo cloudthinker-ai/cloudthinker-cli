@@ -77,6 +77,7 @@ export default async function cloudthinker(pi: ExtensionAPI, options: CloudThink
 		runtime.setStatus(formatMirrorStatus(status)),
 	);
 	let sessionGeneration = 0;
+	let memoryLoad: AbortController | undefined;
 	let initialStartupSeen = false;
 	const locations = new LocationTracker(pi);
 	const credits = new CreditsMeter(runtime);
@@ -129,8 +130,14 @@ export default async function cloudthinker(pi: ExtensionAPI, options: CloudThink
 		}, silent);
 		detach(() => locations.record(ctx.cwd), silent);
 		detach(async () => { await registerCommandTools(runtime); }, silent);
+		memoryLoad?.abort();
+		const load = new AbortController();
+		memoryLoad = load;
 		detach(async () => {
-			runtime.memory = await fetchMemory(runtime.client, session.conversation_id);
+			const memory = await fetchMemory(runtime.client, session.conversation_id, { signal: load.signal });
+			if (!load.signal.aborted && runtime.session?.conversation_id === session.conversation_id) {
+				runtime.memory = memory;
+			}
 		}, silent);
 		const skillsWorkspace = workspaceId();
 		if (skillsWorkspace) {
@@ -150,6 +157,7 @@ export default async function cloudthinker(pi: ExtensionAPI, options: CloudThink
 
 	pi.on("session_start", async (event, ctx) => {
 		const generation = ++sessionGeneration;
+		memoryLoad?.abort();
 		runtime.bind(ctx);
 		runtime.startEvent = event;
 		runtime.sourceConversationId = options.sourceConversationId;
@@ -295,6 +303,7 @@ export default async function cloudthinker(pi: ExtensionAPI, options: CloudThink
 	}
 
 	pi.on("session_shutdown", async () => {
+		memoryLoad?.abort();
 		runtime.header.stop();
 		runtime.closed = true;
 		runtime.cancelRetry();

@@ -1,3 +1,7 @@
+## [0.13.18]
+
+- Agent CLI retries loading session memory while the sandbox starts, without delaying your first prompt (APT-6552).
+
 ## [0.13.17]
 
 - `chat -p --continue` now adds your message to a reply that is already running, instead of failing with `stream_already_active`. `--when-busy fail` stops with `conversation_busy` and names the active run (APT-6150).
