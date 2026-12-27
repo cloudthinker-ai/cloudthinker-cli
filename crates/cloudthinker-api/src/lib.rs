@@ -16563,6 +16563,8 @@ pub mod types {
         CoverageIncomplete,
         #[serde(rename = "agent_blocked")]
         AgentBlocked,
+        #[serde(rename = "target_unreachable")]
+        TargetUnreachable,
         #[serde(rename = "finalization_failed")]
         FinalizationFailed,
         #[serde(rename = "approval_expired")]
@@ -16592,6 +16594,7 @@ pub mod types {
                 Self::FindingsUnsaved => f.write_str("findings_unsaved"),
                 Self::CoverageIncomplete => f.write_str("coverage_incomplete"),
                 Self::AgentBlocked => f.write_str("agent_blocked"),
+                Self::TargetUnreachable => f.write_str("target_unreachable"),
                 Self::FinalizationFailed => f.write_str("finalization_failed"),
                 Self::ApprovalExpired => f.write_str("approval_expired"),
                 Self::Unexpected => f.write_str("unexpected"),
@@ -16620,6 +16623,7 @@ pub mod types {
                 "findings_unsaved" => Ok(Self::FindingsUnsaved),
                 "coverage_incomplete" => Ok(Self::CoverageIncomplete),
                 "agent_blocked" => Ok(Self::AgentBlocked),
+                "target_unreachable" => Ok(Self::TargetUnreachable),
                 "finalization_failed" => Ok(Self::FinalizationFailed),
                 "approval_expired" => Ok(Self::ApprovalExpired),
                 "unexpected" => Ok(Self::Unexpected),

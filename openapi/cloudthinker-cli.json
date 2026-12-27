@@ -9231,6 +9231,7 @@
           "findings_unsaved",
           "coverage_incomplete",
           "agent_blocked",
+          "target_unreachable",
           "finalization_failed",
           "approval_expired",
           "unexpected",
