@@ -1204,10 +1204,13 @@ fn is_loopback_host(url: &url::Url) -> bool {
 
 pub fn resolve_store(base_url: &str, workspace: Option<&str>) -> CtResult<Arc<dyn TokenStore>> {
     if let Some(env) = EnvTokenStore::from_env() {
-        if workspace.is_some() {
-            return Err(CtError::Usage(format!(
-                "--workspace cannot be used with {TOKEN_ENV_VAR}"
-            )));
+        if let Some(raw) = workspace {
+            let id = Uuid::parse_str(raw).map_err(|_| {
+                CtError::Usage(format!(
+                    "with {TOKEN_ENV_VAR}, pass the workspace as a UUID, not '{raw}'"
+                ))
+            })?;
+            return Ok(Arc::new(env.with_workspace(id)));
         }
         return Ok(Arc::new(env));
     }

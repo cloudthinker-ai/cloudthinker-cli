@@ -10,6 +10,37 @@ INSTALLER="$DIST/cloudthinker-cli-installer.sh"
 WORK="$(mktemp -d)"
 INSTALL_DIR="$WORK/bin"
 mkdir -p "$INSTALL_DIR"
+trap 'rm -rf "$WORK" 2>/dev/null || true' EXIT
+
+HOST_ARCH="$(uname -m)"
+if [ "${SMOKE_TARGET:-}" = "aarch64-apple-darwin" ] && [ "$HOST_ARCH" != "arm64" ]; then
+  TARBALL="$DIST/cloudthinker-cli-aarch64-apple-darwin.tar.xz"
+  [ -f "$TARBALL" ] || { echo "missing $TARBALL" >&2; exit 2; }
+  if [ -f "$TARBALL.sha256" ]; then
+    (cd "$DIST" && shasum -a 256 -c "$(basename "$TARBALL.sha256")")
+  fi
+  mkdir -p "$WORK/extract"
+  tar -xJf "$TARBALL" -C "$WORK/extract"
+  BIN="$(find "$WORK/extract" -type f -name cloudthinker | head -n 1)"
+  [ -n "$BIN" ] || { echo "missing cloudthinker binary in $TARBALL" >&2; exit 2; }
+  lipo -archs "$BIN" | grep -qw "arm64" || { echo "expected arm64 slice in $BIN" >&2; exit 1; }
+  minos="$(otool -l "$BIN" | awk '
+    $1 == "cmd" { command = $2 }
+    command == "LC_BUILD_VERSION" && $1 == "minos" { print $2; exit }
+    command == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2; exit }
+  ')"
+  echo "mach-o floor (arm64): $minos"
+  [ -n "$minos" ] || { echo "could not read macOS minos from $BIN" >&2; exit 1; }
+  python3 - "$minos" <<'EOF'
+import sys
+minos = sys.argv[1]
+parts = tuple(int(p) for p in minos.split(".")[:2])
+if parts > (11, 0):
+    sys.exit(f"macOS deployment target {minos} exceeds floor 11.0 for arm64")
+EOF
+  echo "PASS macOS cross-check (arm64, floor $minos)"
+  exit 0
+fi
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=smoke-ca \
   -keyout "$WORK/ca.key" -out "$WORK/ca.pem" 2>/dev/null

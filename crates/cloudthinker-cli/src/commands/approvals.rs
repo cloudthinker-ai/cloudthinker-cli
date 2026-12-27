@@ -1,9 +1,10 @@
-use std::io::{self, IsTerminal};
+use std::io;
 use std::time::Duration;
 
 use cloudthinker_client::{ApprovalListQuery, ApprovalState, ApprovalView, CtClient, CtError};
 use uuid::Uuid;
 
+use crate::engine::confirm::{self, Consent};
 use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;
 use crate::engine::watch::{Poll, WatchConfig, watch};
@@ -30,24 +31,20 @@ pub async fn run_decide(
         ));
     }
     let verb = if approve { "Approve" } else { "Deny" };
-    if !yes {
-        if !io::stdin().is_terminal() {
+    match confirm::consent_gate(yes, confirm::interactive()) {
+        Consent::Given => {}
+        Consent::Refuse => {
             return exit::report(&CtError::Usage(format!(
                 "Pass --yes to {} an approval request without a terminal.",
                 verb.to_ascii_lowercase()
             )));
         }
-        eprint!("{verb} approval request {request_id}? [y/N] ");
-        let mut answer = String::new();
-        if let Err(err) = io::stdin().read_line(&mut answer) {
-            return exit::report(&CtError::Usage(format!(
-                "Could not read confirmation: {err}"
-            )));
-        }
-        let trimmed = answer.trim().to_ascii_lowercase();
-        if trimmed != "y" && trimmed != "yes" {
-            eprintln!("Cancelled.");
-            return ExitCode::JobFailed;
+        Consent::Ask => {
+            let prompt = format!("{verb} approval request {request_id}? [y/N] ");
+            if !confirm::ask(&prompt, "nothing was sent", &mut io::stdin().lock()) {
+                eprintln!("Cancelled.");
+                return ExitCode::JobFailed;
+            }
         }
     }
     let client = match build_client(base_url, workspace) {

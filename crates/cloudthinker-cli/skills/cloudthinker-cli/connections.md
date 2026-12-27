@@ -50,3 +50,48 @@ cloudthinker connections disconnect <id> --yes --json
 Disconnect deletes a built-in or MCP Connection and its saved credentials from the workspace; agents can no longer use it. Run it only when the user asked to remove that exact Connection, and pass its id. On a terminal it asks first and names the Connection; without a terminal it exits 2 unless you pass `--yes`, and it sends nothing. Pass `--yes` only after the user confirmed the id. A declined question exits 1 and changes nothing.
 
 The server accepts the request and finishes the disconnect in the background: exit 0 means it started, with `status` `disconnecting` and `disconnect_phase` in the JSON. The Connection leaves `connections list` when it is done. Exit 7 means only a workspace admin can disconnect it. Exit 1 with the server's reason means it cannot be disconnected now, for example while a Review setup still uses it.
+
+## Direct execution
+
+Direct Connection execution runs read or write operations on a workspace Connection through the public API without starting a chat session. With `CLOUDTHINKER_TOKEN`, pass `--workspace <workspace-uuid>` when the token spans multiple workspaces.
+
+### List executable targets
+
+```bash
+cloudthinker connections targets list --json
+```
+
+Use `targets list` to see the Connections and actions available for direct execution in the selected workspace.
+
+### Run a read
+
+```bash
+cloudthinker connections reads create --body '{"connection_id":"<id>","command":"<read-command>","timeout":120}' --wait --json
+```
+
+Reads run synchronously up to `timeout` seconds (default 120, max 600); the CLI extends its HTTP timeout automatically to cover the execution. Exit 0 means the read succeeded; exit 4 means the request or wait timed out.
+
+### Run a write (and resume after approval)
+
+```bash
+cloudthinker connections writes create --key <idempotency-key> --body '{"connection_id":"<id>","command":"<write-command>"}' --wait --json
+cloudthinker connections writes resume <execution-id> --key <resume-key> --wait --json
+```
+
+Writes that require human approval exit 5 with `status: "awaiting_approval"`. List and decide pending write approvals with:
+
+```bash
+cloudthinker approvals list --kind connection_exec_write --json
+cloudthinker approvals approve <request-id> --yes --json
+```
+
+Once approved, `--wait` stops cleanly with `status: "approved"` (exit 0); run `connections writes resume <execution-id>` to execute the approved write. If a write or resume times out (exit 4), check the execution first with `connections executions get <id>` or reuse the printed `--key` instead of retrying blindly.
+
+### Inspect or cancel an execution
+
+```bash
+cloudthinker connections executions get <execution-id> --since <cursor> --wait --json
+cloudthinker connections executions cancel <execution-id> --json
+```
+
+`executions get --wait` polls until the execution reaches a terminal status (`succeeded`, `failed`, `cancelled`, `awaiting_approval`, or `approved`), preserving `--since` and advancing it from `next_cursor` across polls. Use `executions cancel <execution-id>` to stop an in-progress execution.

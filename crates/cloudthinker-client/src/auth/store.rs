@@ -193,6 +193,7 @@ pub(crate) async fn acquire_credential_lock(store: Arc<dyn TokenStore>) -> CtRes
 
 pub struct EnvTokenStore {
     access_token: String,
+    workspace_id: Option<Uuid>,
 }
 
 impl EnvTokenStore {
@@ -200,15 +201,22 @@ impl EnvTokenStore {
         match std::env::var(TOKEN_ENV_VAR) {
             Ok(v) if !v.trim().is_empty() => Some(Self {
                 access_token: v.trim().to_string(),
+                workspace_id: None,
             }),
             _ => None,
         }
+    }
+
+    pub fn with_workspace(mut self, workspace_id: Uuid) -> Self {
+        self.workspace_id = Some(workspace_id);
+        self
     }
 
     #[cfg(test)]
     pub(crate) fn with_token(token: impl Into<String>) -> Self {
         Self {
             access_token: token.into(),
+            workspace_id: None,
         }
     }
 }
@@ -222,7 +230,7 @@ impl TokenStore for EnvTokenStore {
             access_token: self.access_token.clone(),
             refresh_token: None,
             expires_at: None,
-            workspace_id: None,
+            workspace_id: self.workspace_id,
             workspace_name: None,
         }))
     }

@@ -1143,7 +1143,7 @@ fn workspace_with_environment_token_is_usage_error_without_stdout() {
         .code(2)
         .stdout("")
         .stderr(predicates::str::contains(
-            "--workspace cannot be used with CLOUDTHINKER_TOKEN",
+            "with CLOUDTHINKER_TOKEN, pass the workspace as a UUID, not 'Production'",
         ));
 }
 
@@ -4334,7 +4334,7 @@ fn workspace_from_the_environment_still_conflicts_with_the_token_variable() {
         .code(2)
         .stdout("")
         .stderr(predicates::str::contains(
-            "--workspace cannot be used with CLOUDTHINKER_TOKEN",
+            "with CLOUDTHINKER_TOKEN, pass the workspace as a UUID, not 'Production'",
         ));
 }
 
@@ -6574,12 +6574,6 @@ fn connections_public_commands_and_generic_wait_poll_executions_until_terminal()
             serde_json::json!({"id": "exec-approved", "status": "approved"}).to_string(),
         ),
         (
-            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-approved"),
-            "200 OK",
-            serde_json::json!({"id": "exec-approved", "status": "succeeded", "result": {"ok": true}})
-                .to_string(),
-        ),
-        (
             format!("POST /api/public/v1/workspaces/{ws}/connections/reads"),
             "202 Accepted",
             serde_json::json!({"id": "exec-mystery", "status": "mystery_state"}).to_string(),
@@ -6659,7 +6653,7 @@ fn connections_public_commands_and_generic_wait_poll_executions_until_terminal()
         ])
         .assert()
         .success()
-        .stdout(predicates::str::contains("\"status\": \"succeeded\""));
+        .stdout(predicates::str::contains("\"status\": \"approved\""));
 
     cli(&api.base_url)
         .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
@@ -6678,6 +6672,706 @@ fn connections_public_commands_and_generic_wait_poll_executions_until_terminal()
         .assert()
         .code(1)
         .stdout(predicates::str::contains("\"status\": \"mystery_state\""));
+}
+
+#[test]
+fn approvals_handles_connection_exec_write_unknown_kinds_and_tty_confirm() {
+    let mut conn_write = approval_json("pending", None);
+    conn_write["kind"] = serde_json::json!("connection_exec_write");
+    let mut future_kind = approval_json("pending", None);
+    future_kind["id"] = serde_json::json!("66666666-6666-4666-8666-666666666666");
+    future_kind["kind"] = serde_json::json!("future_server_kind");
+    let mut approved_conn = approval_json("approved", Some("Hao Lam"));
+    approved_conn["kind"] = serde_json::json!("connection_exec_write");
+
+    let api = RecordingApi::start(vec![
+        ("200 OK", approval_page(vec![conn_write.clone(), future_kind], None)),
+        ("200 OK", approval_page(vec![conn_write], None)),
+        ("200 OK", approved_conn.to_string()),
+    ]);
+
+    cli(&api.base_url)
+        .args(["approvals", "list", "--kind", "connection_exec_write"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("connection write"))
+        .stdout(predicates::str::contains("future_server_kind"));
+
+    cli(&api.base_url)
+        .args(["approvals", "list", "--kind", "connection-exec-write", "--json"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("\"connection_exec_write\""));
+
+    cli(&api.base_url)
+        .args(["approvals", "approve", APPROVAL_ID, "--yes", "--json"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("\"kind\":\"connection_exec_write\""));
+
+    // Non-TTY without --yes must refuse with exit 2 and send no HTTP call
+    cli(&api.base_url)
+        .args(["approvals", "approve", APPROVAL_ID])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains(
+            "Pass --yes to approve an approval request without a terminal.",
+        ));
+
+    let requests = api.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].contains("kind=connection_exec_write"));
+    assert!(requests[1].contains("kind=connection_exec_write"));
+    assert!(requests[2].contains(&format!("/approvals/requests/{APPROVAL_ID}/decision")));
+}
+
+#[test]
+fn connections_wait_preserves_and_advances_since_and_stops_on_approved() {
+    let ws = "00000000-0000-0000-0000-000000000001";
+    let token_body = serde_json::json!({
+        "token_id": "00000000-0000-0000-0000-000000000002",
+        "user_id": "00000000-0000-0000-0000-000000000003",
+        "client": "cli",
+        "workspace_ids": [ws],
+        "scopes": ["connections:read", "connections:write"]
+    })
+    .to_string();
+    let spec_body = serde_json::json!({
+        "openapi": "3.1.0",
+        "servers": [{"url": "/api/public"}],
+        "paths": {
+            "/v1/workspaces/{workspace_id}/connections/executions/{execution_id}": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+                    {"name": "execution_id", "in": "path", "required": true, "schema": {"type": "string"}}
+                ],
+                "get": {
+                    "operationId": "connections.executions.get",
+                    "summary": "Get execution",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "parameters": [
+                        {"name": "since", "in": "query", "required": false, "schema": {"type": "string"}}
+                    ],
+                    "responses": {"200": {"description": "ok"}}
+                }
+            }
+        }
+    })
+    .to_string();
+
+    let api = RoutedApi::start(vec![
+        ("GET /api/public/v1/openapi.json".into(), "200 OK", spec_body),
+        ("GET /api/public/v1/token".into(), "200 OK", token_body),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-since"),
+            "200 OK",
+            serde_json::json!({"id": "exec-since", "status": "running", "next_cursor": "25"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-since"),
+            "200 OK",
+            serde_json::json!({"id": "exec-since", "status": "running"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-since"),
+            "200 OK",
+            serde_json::json!({"id": "exec-since", "status": "approved"}).to_string(),
+        ),
+    ]);
+    let config_dir = tempfile::tempdir().unwrap();
+
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "executions",
+            "get",
+            "exec-since",
+            "--since",
+            "10",
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "10",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("\"status\": \"approved\""));
+
+    let exec_requests: Vec<String> = api
+        .raw_requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|req| req.contains("/connections/executions/exec-since"))
+        .cloned()
+        .collect();
+    assert_eq!(exec_requests.len(), 3, "got {exec_requests:?}");
+    assert!(exec_requests[0].contains("since=10"), "{}", exec_requests[0]);
+    assert!(exec_requests[1].contains("since=25"), "{}", exec_requests[1]);
+    assert!(exec_requests[2].contains("since=25"), "{}", exec_requests[2]);
+}
+
+#[test]
+fn connections_wait_accumulates_incremental_output_and_ignores_regressing_cursor() {
+    let ws = "00000000-0000-0000-0000-000000000001";
+    let token_body = serde_json::json!({
+        "token_id": "00000000-0000-0000-0000-000000000002",
+        "user_id": "00000000-0000-0000-0000-000000000003",
+        "client": "cli",
+        "workspace_ids": [ws],
+        "scopes": ["connections:read", "connections:write"]
+    })
+    .to_string();
+    let spec_body = serde_json::json!({
+        "openapi": "3.1.0",
+        "servers": [{"url": "/api/public"}],
+        "paths": {
+            "/v1/workspaces/{workspace_id}/connections/reads": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+                ],
+                "post": {
+                    "operationId": "connections.reads.create",
+                    "summary": "Run read",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
+                    "responses": {"200": {"description": "ok"}}
+                }
+            },
+            "/v1/workspaces/{workspace_id}/connections/executions/{execution_id}": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+                    {"name": "execution_id", "in": "path", "required": true, "schema": {"type": "string"}}
+                ],
+                "get": {
+                    "operationId": "connections.executions.get",
+                    "summary": "Get execution",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "parameters": [
+                        {"name": "since", "in": "query", "required": false, "schema": {"type": "string"}}
+                    ],
+                    "responses": {"200": {"description": "ok"}}
+                }
+            }
+        }
+    })
+    .to_string();
+
+    let api = RoutedApi::start(vec![
+        ("GET /api/public/v1/openapi.json".into(), "200 OK", spec_body),
+        ("GET /api/public/v1/token".into(), "200 OK", token_body.clone()),
+        ("GET /api/public/v1/token".into(), "200 OK", token_body),
+        // Case 1: "hello\n" (cursor 5) -> regressing cursor 2 (ignored) -> "world\n" (succeeded)
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/reads"),
+            "200 OK",
+            serde_json::json!({"id": "exec-two-chunks", "status": "queued"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-two-chunks"),
+            "200 OK",
+            serde_json::json!({"id": "exec-two-chunks", "status": "running", "output": "hello\n", "next_cursor": 5}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-two-chunks"),
+            "200 OK",
+            serde_json::json!({"id": "exec-two-chunks", "status": "running", "output": "stale\n", "next_cursor": 2}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-two-chunks"),
+            "200 OK",
+            serde_json::json!({"id": "exec-two-chunks", "status": "succeeded", "output": "world\n", "next_cursor": 11}).to_string(),
+        ),
+        // Case 2: "hello\n" (cursor 1) -> "" (succeeded) preserves "hello\n"
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/reads"),
+            "200 OK",
+            serde_json::json!({"id": "exec-empty-final", "status": "running"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-empty-final"),
+            "200 OK",
+            serde_json::json!({"id": "exec-empty-final", "status": "running", "output": "hello\n", "next_cursor": 1}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/executions/exec-empty-final"),
+            "200 OK",
+            serde_json::json!({"id": "exec-empty-final", "status": "succeeded", "output": "", "next_cursor": 1}).to_string(),
+        ),
+    ]);
+    let config_dir = tempfile::tempdir().unwrap();
+
+    let out1 = cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "reads",
+            "create",
+            "--body",
+            r#"{"run_in_background":true}"#,
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "15",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let body1: serde_json::Value = serde_json::from_slice(&out1).unwrap();
+    assert_eq!(body1["status"], "succeeded");
+    assert_eq!(body1["output"], "hello\nworld\n");
+
+    let out2 = cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "connections",
+            "reads",
+            "create",
+            "--body",
+            r#"{"run_in_background":true}"#,
+            "--wait",
+            "--poll-interval",
+            "1",
+            "--wait-timeout",
+            "15",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let body2: serde_json::Value = serde_json::from_slice(&out2).unwrap();
+    assert_eq!(body2["status"], "succeeded");
+    assert_eq!(body2["output"], "hello\n");
+
+    let two_chunk_reqs: Vec<String> = api
+        .raw_requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|req| req.contains("/connections/executions/exec-two-chunks"))
+        .cloned()
+        .collect();
+    assert_eq!(two_chunk_reqs.len(), 3, "got {two_chunk_reqs:?}");
+    assert!(!two_chunk_reqs[0].contains("since="), "{}", two_chunk_reqs[0]);
+    assert!(two_chunk_reqs[1].contains("since=5"), "{}", two_chunk_reqs[1]);
+    // Regressing next_cursor=2 must NOT regress since below 5
+    assert!(two_chunk_reqs[2].contains("since=5"), "{}", two_chunk_reqs[2]);
+}
+
+#[test]
+fn public_api_preserves_flag_values_looking_like_globals_and_rejects_unsupported_formats() {
+    let ws = "00000000-0000-0000-0000-000000000001";
+    let spec_body = serde_json::json!({
+        "openapi": "3.1.0",
+        "servers": [{"url": "/api/public"}],
+        "paths": {
+            "/v1/workspaces/{workspace_id}/connections/targets": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+                ],
+                "get": {
+                    "operationId": "connections.targets.list",
+                    "summary": "List targets",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "parameters": [
+                        {"name": "cursor", "in": "query", "required": false, "schema": {"type": "string"}}
+                    ],
+                    "responses": {"200": {"description": "ok"}}
+                }
+            },
+            "/v1/workspaces/{workspace_id}/connections/writes": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+                ],
+                "post": {
+                    "operationId": "connections.writes.create",
+                    "summary": "Run write",
+                    "x-permission": "connections:write",
+                    "x-audience": "public",
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
+                    "responses": {"200": {"description": "ok"}}
+                }
+            }
+        }
+    })
+    .to_string();
+
+    let api = RoutedApi::start(vec![
+        ("GET /api/public/v1/openapi.json".into(), "200 OK", spec_body),
+        (
+            format!("POST /api/public/v1/workspaces/{ws}/connections/writes"),
+            "200 OK",
+            serde_json::json!({"id": "w-1", "status": "succeeded"}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws}/connections/targets"),
+            "200 OK",
+            serde_json::json!({"items": [{"id": "t-cur"}]}).to_string(),
+        ),
+    ]);
+    let config_dir = tempfile::tempdir().unwrap();
+
+    // --key -q must keep -q as Idempotency-Key and not steal it as --quiet
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "--workspace",
+            ws,
+            "connections",
+            "writes",
+            "create",
+            "--body",
+            "{}",
+            "--key",
+            "-q",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("w-1"));
+
+    // --cursor --json must keep --json as cursor query param and not steal it as --json
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "--workspace",
+            ws,
+            "connections",
+            "targets",
+            "list",
+            "--cursor",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("t-cur"));
+
+    // Unsupported --format tsv and --no-header fail cleanly with exit code 2
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "--workspace",
+            ws,
+            "connections",
+            "targets",
+            "list",
+            "--format",
+            "tsv",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("--format tsv"));
+
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "--workspace",
+            ws,
+            "connections",
+            "targets",
+            "list",
+            "--no-header",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("--no-header"));
+
+    let requests = api.raw_requests.lock().unwrap().clone();
+    assert!(
+        requests.iter().any(|req| {
+            req.contains(&format!("POST /api/public/v1/workspaces/{ws}/connections/writes"))
+                && req.to_ascii_lowercase().contains("idempotency-key: -q")
+        }),
+        "expected Idempotency-Key: -q in {requests:?}"
+    );
+    assert!(
+        requests.iter().any(|req| {
+            req.contains(&format!(
+                "GET /api/public/v1/workspaces/{ws}/connections/targets?cursor=--json"
+            ))
+        }),
+        "expected cursor=--json in {requests:?}"
+    );
+}
+
+#[test]
+fn public_api_accepts_json_trailing_globals_surface_header_and_env_token_workspace_uuid() {
+    let ws1 = "00000000-0000-0000-0000-000000000001";
+    let ws2 = "00000000-0000-0000-0000-000000000002";
+    let spec_body = serde_json::json!({
+        "openapi": "3.1.0",
+        "servers": [{"url": "/api/public"}],
+        "paths": {
+            "/v1/workspaces/{workspace_id}/connections/targets": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+                ],
+                "get": {
+                    "operationId": "connections.targets.list",
+                    "summary": "List targets",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "responses": {"200": {"description": "ok"}}
+                }
+            },
+            "/v1/workspaces/{workspace_id}/connections/reads": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+                ],
+                "post": {
+                    "operationId": "connections.reads.create",
+                    "summary": "Run read",
+                    "x-permission": "connections:read",
+                    "x-audience": "public",
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
+                    "responses": {"200": {"description": "ok"}}
+                }
+            }
+        }
+    })
+    .to_string();
+
+    let api = RoutedApi::start(vec![
+        ("GET /api/public/v1/openapi.json".into(), "200 OK", spec_body),
+        (
+            format!("GET /api/public/v1/workspaces/{ws2}/connections/targets"),
+            "200 OK",
+            serde_json::json!({"items": [{"id": "t-1"}]}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws2}/connections/targets"),
+            "200 OK",
+            serde_json::json!({"items": [{"id": "t-2"}]}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws2}/connections/targets"),
+            "200 OK",
+            serde_json::json!({"items": [{"id": "t-3"}]}).to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws2}/connections/targets"),
+            "200 OK",
+            serde_json::json!({"items": [{"id": "t-staging"}]}).to_string(),
+        ),
+        (
+            format!("POST /api/public/v1/workspaces/{ws2}/connections/reads"),
+            "422 Unprocessable Entity",
+            serde_json::json!({
+                "error": {
+                    "code": "validation_error",
+                    "message": "Invalid read request",
+                    "action": "fix_input",
+                    "action_target": "/docs/direct-exec",
+                    "field_errors": [
+                        {"path": ["timeout"], "code": "le", "message": "must be <= 600"}
+                    ]
+                },
+                "request_id": "req-direct-422"
+            })
+            .to_string(),
+        ),
+        (
+            format!("GET /api/public/v1/workspaces/{ws2}/approvals/requests"),
+            "200 OK",
+            approval_page(vec![], None),
+        ),
+    ]);
+    let config_dir = tempfile::tempdir().unwrap();
+
+    // Trailing --url, --json, --format, --quiet, --verbose + --workspace <uuid> with CLOUDTHINKER_TOKEN
+    Command::cargo_bin("cloudthinker")
+        .unwrap()
+        .env("CLOUDTHINKER_TOKEN", "test-multi-ws-token")
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .env_remove("CLOUDTHINKER_URL")
+        .env_remove("CLOUDTHINKER_WORKSPACE")
+        .args([
+            "connections",
+            "targets",
+            "list",
+            "--workspace",
+            ws2,
+            "--url",
+            &api.base_url,
+            "--json",
+            "--format",
+            "json",
+            "--quiet",
+            "--verbose",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("t-1"));
+
+    // Leading --workspace <uuid> with CLOUDTHINKER_TOKEN and trailing --json on `api <op>`
+    Command::cargo_bin("cloudthinker")
+        .unwrap()
+        .env("CLOUDTHINKER_TOKEN", "test-multi-ws-token")
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .env_remove("CLOUDTHINKER_URL")
+        .env_remove("CLOUDTHINKER_WORKSPACE")
+        .args([
+            "--workspace",
+            ws2,
+            "api",
+            "connections.targets.list",
+            "--url",
+            &api.base_url,
+            "--json",
+            "--format",
+            "json",
+            "--quiet",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("t-2"));
+
+    // `api --json <op>` also works
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args(["--workspace", ws2, "api", "--json", "connections.targets.list"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("t-3"));
+
+    // Bug 6: 422 renders field_errors, action/action_target, and JSON body request_id
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args([
+            "--workspace",
+            ws2,
+            "connections",
+            "reads",
+            "create",
+            "--body",
+            r#"{"timeout":999}"#,
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("timeout: must be <= 600"))
+        .stderr(predicates::str::contains("Next: fix input (/docs/direct-exec)."))
+        .stderr(predicates::str::contains("(request id: req-direct-422)"));
+
+    // CLOUDTHINKER_TOKEN + --workspace <uuid> works for approvals too
+    cli(&api.base_url)
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .args(["--workspace", ws2, "approvals", "list", "--json"])
+        .assert()
+        .success();
+
+    // Bug 5: X-CloudThinker-Surface: cli header sent on Public API requests
+    let target_reqs: Vec<String> = api
+        .raw_requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|req| req.contains(&format!("/workspaces/{ws2}/connections/targets")))
+        .cloned()
+        .collect();
+    assert_eq!(target_reqs.len(), 3);
+    for req in &target_reqs {
+        assert!(
+            req.to_ascii_lowercase()
+                .contains("x-cloudthinker-surface: cli"),
+            "missing surface header in {req}"
+        );
+    }
+
+    // Bug 8: annotate_help honors --url from CLI args (even when CLOUDTHINKER_URL is unset)
+    Command::cargo_bin("cloudthinker")
+        .unwrap()
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .env_remove("CLOUDTHINKER_URL")
+        .args(["--url", &api.base_url, "connections", "--help"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Public API resources:"))
+        .stdout(predicates::str::contains("targets"));
+
+    // Bug 8: skill docs cover direct Connection execution
+    Command::cargo_bin("cloudthinker")
+        .unwrap()
+        .args(["--skill", "connections"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("connections targets list"))
+        .stdout(predicates::str::contains("connections reads create"))
+        .stdout(predicates::str::contains("connections writes create"))
+        .stdout(predicates::str::contains("connections writes resume"))
+        .stdout(predicates::str::contains("connections executions get"))
+        .stdout(predicates::str::contains("connections executions cancel"));
+
+    // Bug 3: stored login with typo in trailing --workspace must fail exit 2, NOT fall back to active workspace (ws1)
+    let creds = serde_json::json!({
+        "version": 2,
+        "origins": {
+            api.base_url.clone(): {
+                "active_workspace_id": ws1,
+                "workspaces": {
+                    ws1: {
+                        "access_token": "prod-tok",
+                        "refresh_token": "prod-ref",
+                        "workspace_id": ws1,
+                        "workspace_name": "Production"
+                    },
+                    ws2: {
+                        "access_token": "staging-tok",
+                        "refresh_token": "staging-ref",
+                        "workspace_id": ws2,
+                        "workspace_name": "Staging"
+                    }
+                }
+            }
+        }
+    });
+    std::fs::write(config_dir.path().join("credentials.json"), creds.to_string()).unwrap();
+
+    Command::cargo_bin("cloudthinker")
+        .unwrap()
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .env("CLOUDTHINKER_URL", &api.base_url)
+        .env_remove("CLOUDTHINKER_TOKEN")
+        .env_remove("CLOUDTHINKER_WORKSPACE")
+        .args(["connections", "targets", "list", "--workspace", "staging-typo"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("not a valid workspace UUID"));
+
+    // Valid stored workspace name placed after subcommand uses Staging's token and workspace UUID
+    Command::cargo_bin("cloudthinker")
+        .unwrap()
+        .env("CLOUDTHINKER_CONFIG_DIR", config_dir.path())
+        .env("CLOUDTHINKER_URL", &api.base_url)
+        .env_remove("CLOUDTHINKER_TOKEN")
+        .env_remove("CLOUDTHINKER_WORKSPACE")
+        .args(["connections", "targets", "list", "--workspace", "Staging"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("t-staging"));
+
+    let all_requests = api.raw_requests.lock().unwrap().clone();
+    assert!(
+        !all_requests
+            .iter()
+            .any(|req| req.contains(&format!("/workspaces/{ws1}/"))),
+        "typo must never fall back to active workspace {ws1}"
+    );
+    assert!(
+        all_requests.iter().any(|req| {
+            req.contains(&format!("/workspaces/{ws2}/connections/targets"))
+                && req.to_ascii_lowercase().contains("authorization: bearer staging-tok")
+        }),
+        "expected Staging call to use staging-tok"
+    );
 }
 
 #[test]
@@ -7654,6 +8348,7 @@ struct RoutedApi {
     operation_results: std::sync::mpsc::Receiver<serde_json::Value>,
     base_url: String,
     requests: Arc<Mutex<Vec<String>>>,
+    raw_requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -7675,6 +8370,8 @@ impl RoutedApi {
         let stop_thread = stop.clone();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let requests_thread = requests.clone();
+        let raw_requests = Arc::new(Mutex::new(Vec::new()));
+        let raw_requests_thread = raw_requests.clone();
         let mut queues: std::collections::HashMap<String, VecDeque<(String, String)>> =
             std::collections::HashMap::new();
         for (route, status, body) in routes {
@@ -7706,6 +8403,7 @@ impl RoutedApi {
                             let _ = results.send(value);
                         }
                         let special = {
+                            raw_requests_thread.lock().unwrap().push(request.clone());
                             let mut seen = requests_thread.lock().unwrap();
                             let special = reply(&route, &seen);
                             seen.push(route.clone());
@@ -7735,6 +8433,7 @@ impl RoutedApi {
             operation_results,
             base_url: format!("http://{addr}"),
             requests,
+            raw_requests,
             stop,
             handle: Some(handle),
         }

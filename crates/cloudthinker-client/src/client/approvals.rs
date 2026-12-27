@@ -12,32 +12,57 @@ pub const APPROVALS_MAX_LIMIT: u64 = 100;
 const APPROVALS_MAX_CURSOR_CHARS: usize = 512;
 const APPROVALS_PATH: &str = "/approvals/requests";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalKind {
     AgentCliWrite,
     ChatToolCall,
     Subagent,
     RunbookExecution,
+    ConnectionExecWrite,
+    Unknown(String),
 }
 
 impl ApprovalKind {
-    fn wire(self) -> &'static str {
+    fn wire(&self) -> &str {
         match self {
             Self::AgentCliWrite => "agent_cli_write",
             Self::ChatToolCall => "chat_tool_call",
             Self::Subagent => "subagent",
             Self::RunbookExecution => "runbook_execution",
+            Self::ConnectionExecWrite => "connection_exec_write",
+            Self::Unknown(other) => other.as_str(),
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             Self::AgentCliWrite => "agent CLI write",
             Self::ChatToolCall => "chat tool call",
             Self::Subagent => "subagent",
             Self::RunbookExecution => "runbook",
+            Self::ConnectionExecWrite => "connection write",
+            Self::Unknown(other) => other.as_str(),
         }
+    }
+}
+
+impl Serialize for ApprovalKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.wire())
+    }
+}
+
+impl<'de> Deserialize<'de> for ApprovalKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "agent_cli_write" => Self::AgentCliWrite,
+            "chat_tool_call" => Self::ChatToolCall,
+            "subagent" => Self::Subagent,
+            "runbook_execution" => Self::RunbookExecution,
+            "connection_exec_write" => Self::ConnectionExecWrite,
+            _ => Self::Unknown(raw),
+        })
     }
 }
 
@@ -249,7 +274,7 @@ fn list_query(query: &ApprovalListQuery) -> CtResult<Vec<QueryValue>> {
         });
     }
     let mut kinds = query.kinds.clone();
-    kinds.sort_by_key(|kind| kind.wire());
+    kinds.sort_by(|left, right| left.wire().cmp(right.wire()));
     kinds.dedup();
     values.extend(kinds.into_iter().map(|kind| QueryValue {
         name: "kind".into(),
@@ -423,5 +448,31 @@ mod tests {
         let request =
             serde_json::from_value::<PublicApprovalRequest>(wire("withdrawn", None, false));
         assert!(request.is_err());
+    }
+
+    #[test]
+    fn connection_exec_write_and_unknown_kinds_deserialize_and_round_trip() {
+        let mut conn_wire = wire("pending", None, false);
+        conn_wire["kind"] = serde_json::json!("connection_exec_write");
+        let parsed: PublicApprovalRequest = serde_json::from_value(conn_wire).unwrap();
+        assert_eq!(parsed.kind, ApprovalKind::ConnectionExecWrite);
+        assert_eq!(parsed.kind.label(), "connection write");
+        assert_eq!(
+            serde_json::to_value(&parsed.kind).unwrap(),
+            serde_json::json!("connection_exec_write")
+        );
+
+        let mut future_wire = wire("pending", None, false);
+        future_wire["kind"] = serde_json::json!("future_approval_kind");
+        let parsed_future: PublicApprovalRequest = serde_json::from_value(future_wire).unwrap();
+        assert_eq!(
+            parsed_future.kind,
+            ApprovalKind::Unknown("future_approval_kind".into())
+        );
+        assert_eq!(parsed_future.kind.label(), "future_approval_kind");
+        assert_eq!(
+            serde_json::to_value(&parsed_future.kind).unwrap(),
+            serde_json::json!("future_approval_kind")
+        );
     }
 }

@@ -96,16 +96,33 @@ pub const REPORT_FAILURE_HINT: &str = " If it keeps failing, run `cloudthinker d
 
 const REQUEST_ID_NOTE: &str = "(request id:";
 
-fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
-    let id: String = headers
-        .get("x-request-id")?
-        .to_str()
-        .ok()?
+fn sanitize_request_id(raw: &str) -> Option<String> {
+    let id: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
         .take(64)
         .collect();
     (!id.is_empty()).then_some(id)
+}
+
+fn request_id(
+    headers: &reqwest::header::HeaderMap,
+    body: Option<&serde_json::Value>,
+) -> Option<String> {
+    if let Some(id) = headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(sanitize_request_id)
+    {
+        return Some(id);
+    }
+    body.and_then(|value| {
+        value
+            .get("request_id")
+            .or_else(|| value.pointer("/error/request_id"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(sanitize_request_id)
+    })
 }
 
 fn status_error(
@@ -114,7 +131,7 @@ fn status_error(
     body: Option<&serde_json::Value>,
 ) -> CtError {
     let message = body.and_then(|value| {
-        let message = error_message(value)?;
+        let message = enrich_error_message(value)?;
         Some(with_next_step(status, value, message))
     });
     let error = match status_line(status, headers, message) {
@@ -124,7 +141,7 @@ fn status_error(
         },
         other => other,
     };
-    let Some(id) = request_id(headers) else {
+    let Some(id) = request_id(headers, body) else {
         crate::cli_log::warn(&format!("API error {status}"));
         return error;
     };
@@ -138,6 +155,139 @@ fn status_error(
             }),
         },
         other => other,
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum FieldPathSegment {
+    Str(String),
+    Int(i64),
+}
+
+impl std::fmt::Display for FieldPathSegment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Str(s) => f.write_str(s),
+            Self::Int(n) => write!(f, "{n}"),
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ApiFieldErrorItem {
+    #[serde(default)]
+    path: Vec<FieldPathSegment>,
+    #[serde(default)]
+    field: Option<String>,
+    message: String,
+}
+
+fn format_field_errors(value: &serde_json::Value) -> Option<String> {
+    const MAX_SHOWN: usize = 5;
+    let raw = value.pointer("/error/field_errors")?;
+    let items: Vec<ApiFieldErrorItem> = serde_json::from_value(raw.clone()).ok()?;
+    let formatted: Vec<String> = items
+        .into_iter()
+        .filter_map(|item| {
+            let msg = item.message.trim();
+            if msg.is_empty() {
+                return None;
+            }
+            let field_name = if !item.path.is_empty() {
+                item.path
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(".")
+            } else {
+                item.field
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            if field_name.is_empty() {
+                Some(msg.to_owned())
+            } else {
+                Some(format!("{field_name}: {msg}"))
+            }
+        })
+        .collect();
+    if formatted.is_empty() {
+        return None;
+    }
+    let total = formatted.len();
+    if total <= MAX_SHOWN {
+        Some(formatted.join("; "))
+    } else {
+        let rest = total - MAX_SHOWN;
+        Some(format!(
+            "{}; and {rest} more",
+            formatted[..MAX_SHOWN].join("; ")
+        ))
+    }
+}
+
+fn action_label(action: &str) -> String {
+    match action {
+        "fix_input" => "fix input".into(),
+        "open_settings" => "open settings".into(),
+        "contact_admin" => "contact a workspace admin".into(),
+        "upgrade" => "upgrade plan".into(),
+        "buy_credits" => "buy credits".into(),
+        "reconnect" => "reconnect".into(),
+        "retry" => "retry".into(),
+        "reload" => "reload".into(),
+        "sign_in" => "sign in".into(),
+        "sso_login" => "sign in with SSO".into(),
+        "copy_error_id" => "share the request id with support".into(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn format_action_hint(value: &serde_json::Value) -> Option<String> {
+    let action = value
+        .pointer("/error/action")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let target = value
+        .pointer("/error/action_target")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (action, target) {
+        (Some(action), Some(target)) => Some(format!("Next: {} ({target}).", action_label(action))),
+        (Some(action), None) => Some(format!("Next: {}.", action_label(action))),
+        (None, Some(target)) => Some(format!("See: {target}.")),
+        (None, None) => None,
+    }
+}
+
+fn append_sentence(base: String, addition: &str) -> String {
+    if base.ends_with(['.', '!', '?']) {
+        format!("{base} {addition}")
+    } else {
+        format!("{base}. {addition}")
+    }
+}
+
+fn enrich_error_message(value: &serde_json::Value) -> Option<String> {
+    let base = error_message(value);
+    let fields = format_field_errors(value);
+    let combined = match (base, fields) {
+        (Some(msg), Some(fields)) => Some(format!("{msg} ({fields})")),
+        (Some(msg), None) => Some(msg),
+        (None, Some(fields)) => Some(fields),
+        (None, None) => None,
+    };
+    let action_hint = format_action_hint(value);
+    match (combined, action_hint) {
+        (Some(msg), Some(hint)) => Some(append_sentence(msg, &hint)),
+        (Some(msg), None) => Some(msg),
+        (None, Some(hint)) => Some(hint),
+        (None, None) => None,
     }
 }
 
@@ -453,5 +603,65 @@ pub(crate) async fn to_ct_error(err: ApiError<()>) -> CtError {
 }
 
 pub(crate) fn transport_error(error: &reqwest::Error) -> CtError {
-    CtError::Transport(NetFailure::classify(error).to_string())
+    let failure = NetFailure::classify(error);
+    if error.is_timeout() || matches!(failure, NetFailure::Timeout { .. }) {
+        CtError::Timeout(failure.to_string())
+    } else {
+        CtError::Transport(failure.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::{HeaderMap, HeaderValue};
+    use serde_json::json;
+
+    #[test]
+    fn renders_field_errors_action_target_and_body_request_id() {
+        let headers = HeaderMap::new();
+        let body = json!({
+            "error": {
+                "code": "validation_error",
+                "message": "Invalid request",
+                "action": "fix_input",
+                "action_target": "/docs/connections",
+                "field_errors": [
+                    {"path": ["body", "timeout"], "code": "le", "message": "must be <= 600"},
+                    {"path": ["connection_id"], "code": "uuid", "message": "invalid UUID"}
+                ]
+            },
+            "request_id": "req-body-42"
+        });
+        let err = status_error(422, &headers, Some(&body));
+        let rendered = err.to_string();
+        assert!(rendered.contains("Invalid request"), "{rendered}");
+        assert!(
+            rendered.contains("body.timeout: must be <= 600; connection_id: invalid UUID"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Next: fix input (/docs/connections)."),
+            "{rendered}"
+        );
+        assert!(rendered.contains("[code: validation_error]"), "{rendered}");
+        assert!(rendered.contains("(request id: req-body-42)"), "{rendered}");
+    }
+
+    #[test]
+    fn header_request_id_takes_precedence_over_body_request_id() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-request-id", HeaderValue::from_static("req-header-9"));
+        let body = json!({
+            "error": {
+                "code": "not_found",
+                "message": "Connection not found"
+            },
+            "request_id": "req-body-9"
+        });
+        let err = status_error(404, &headers, Some(&body));
+        let rendered = err.to_string();
+        assert!(rendered.contains("(request id: req-header-9)"), "{rendered}");
+        assert!(!rendered.contains("req-body-9"), "{rendered}");
+    }
 }

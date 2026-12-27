@@ -2,6 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::auth::store::config_dir;
 use crate::redact::Redactor;
@@ -18,7 +19,7 @@ pub enum Level {
 
 struct Logger {
     path: PathBuf,
-    verbose: bool,
+    verbose: AtomicBool,
     redactor: Redactor,
 }
 
@@ -29,14 +30,28 @@ pub fn log_path() -> Option<PathBuf> {
 }
 
 pub fn init(verbose: bool) {
+    if let Some(logger) = LOGGER.get() {
+        if verbose {
+            logger.verbose.store(true, Ordering::Relaxed);
+        }
+        return;
+    }
     if let Some(path) = log_path() {
         LOGGER
             .set(Logger {
                 path,
-                verbose,
+                verbose: AtomicBool::new(verbose),
                 redactor: Redactor::new(false),
             })
             .ok();
+    }
+}
+
+pub fn set_verbose(verbose: bool) {
+    if let Some(logger) = LOGGER.get() {
+        logger.verbose.store(verbose, Ordering::Relaxed);
+    } else if verbose {
+        init(true);
     }
 }
 
@@ -61,7 +76,7 @@ fn write(level: Level, message: &str) {
         "{stamp} {label} {}",
         logger.redactor.apply(message).replace('\n', " ")
     );
-    if logger.verbose {
+    if logger.verbose.load(Ordering::Relaxed) {
         writeln!(std::io::stderr(), "{line}").ok();
     }
     append(&logger.path, &line).ok();

@@ -27,7 +27,7 @@ pub fn emit_approval_page(page: &ApprovalPage, json: bool) -> Result<(), String>
                 .map(|view| {
                     vec![
                         view.request_id.to_string(),
-                        view.kind.label().to_string(),
+                        terminal_text(view.kind.label()),
                         view.asked_at.to_rfc3339(),
                         view.expires_at.to_rfc3339(),
                         terminal_text(view.requester.name.as_deref().unwrap_or("unknown")),
@@ -92,7 +92,7 @@ fn render_page(out: &mut impl Write, page: &ApprovalPage) -> Result<(), String> 
             &format!(
                 "{}\t{}\t{}\t{}\t{}\t{}",
                 view.request_id,
-                view.kind.label(),
+                terminal_text(view.kind.label()),
                 view.asked_at.to_rfc3339(),
                 view.expires_at.to_rfc3339(),
                 terminal_text(view.requester.name.as_deref().unwrap_or("unknown")),
@@ -110,7 +110,7 @@ fn render_request(out: &mut impl Write, view: &ApprovalView) -> Result<(), Strin
         out,
         &format!("action:    {}", terminal_text(&view.object.label)),
     )?;
-    write_line(out, &format!("kind:      {}", view.kind.label()))?;
+    write_line(out, &format!("kind:      {}", terminal_text(view.kind.label())))?;
     write_line(
         out,
         &format!(

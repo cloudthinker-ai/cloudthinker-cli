@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
@@ -12,12 +13,14 @@ use cloudthinker_client::{
 use crate::engine::confirm::{self, Consent};
 use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;
+use crate::engine::render::{self, OutputFormat, RenderConfig};
 use crate::engine::watch::{Poll, WatchConfig, watch};
 
 use super::chat::listen_for_interrupt;
 use super::{build_client, env_token_is_set};
 
 const BODY_MAX_BYTES: u64 = 256 * 1024;
+const ACCUMULATED_OUTPUT_MAX_BYTES: usize = 16 * 1024 * 1024;
 const ARG_WORKSPACE: &str = "workspace";
 const ARG_BODY: &str = "body";
 const ARG_SET: &str = "set";
@@ -41,14 +44,211 @@ pub enum Target {
     Api(Vec<String>),
 }
 
+#[derive(Debug, Default)]
+struct ExtractedGlobals {
+    url: Option<String>,
+    workspace: Option<String>,
+    format: Option<OutputFormat>,
+    json: bool,
+    quiet: bool,
+    verbose: bool,
+    no_header: bool,
+    rest: Vec<String>,
+}
+
+fn is_public_api_boolean_flag(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--all" | "--wait" | "--yes" | "-y" | "--help" | "-h" | "--version" | "-V"
+    )
+}
+
+fn is_public_api_value_flag(arg: &str) -> bool {
+    if arg.contains('=') || is_public_api_boolean_flag(arg) {
+        return false;
+    }
+    // Every non-boolean `--<flag>` on public API commands (static flags like
+    // --body/--set/--query/--key/--etag/--poll-interval/--wait-timeout as well as
+    // every OpenAPI-generated query parameter like --cursor/--limit/--since)
+    // consumes the next token as its value.
+    arg.starts_with("--") && arg.len() > 2
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PublicOutputOptions {
+    quiet: bool,
+}
+
+fn resolve_output_options(
+    extracted: &ExtractedGlobals,
+    global: RenderConfig,
+) -> Result<PublicOutputOptions, CtError> {
+    let format = extracted.format.or(global.format);
+    let no_header = extracted.no_header || global.no_header;
+    let quiet = extracted.quiet || global.quiet;
+    if let Some(other) = format
+        && other != OutputFormat::Json
+    {
+        return Err(CtError::Usage(format!(
+            "public API commands return JSON only and do not support --format {}; use --format json or omit --format",
+            other.as_str()
+        )));
+    }
+    if no_header {
+        return Err(CtError::Usage(
+            "public API commands return JSON only and do not support --no-header; remove --no-header"
+                .into(),
+        ));
+    }
+    let _ = extracted.json;
+    Ok(PublicOutputOptions { quiet })
+}
+
+fn extract_global_flags(argv: Vec<String>) -> Result<ExtractedGlobals, CtError> {
+    let mut out = ExtractedGlobals::default();
+    let mut iter = argv.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            out.rest.push(arg);
+            out.rest.extend(iter);
+            break;
+        }
+        match arg.as_str() {
+            "--url" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| CtError::Usage("--url requires a value".into()))?;
+                if value.trim().is_empty() {
+                    return Err(CtError::Usage("`url` needs a non-blank value".into()));
+                }
+                out.url = Some(value);
+            }
+            "--workspace" | "-w" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| CtError::Usage("--workspace requires a value".into()))?;
+                if value.trim().is_empty() {
+                    return Err(CtError::Usage(
+                        "Pass a workspace ID or leave out --workspace.".into(),
+                    ));
+                }
+                out.workspace = Some(value);
+            }
+            "--format" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| CtError::Usage("--format requires a value".into()))?;
+                let parsed = OutputFormat::parse(&value).ok_or_else(|| {
+                    CtError::Usage(format!(
+                        "invalid value '{value}' for '--format'; expected one of: table, tsv, csv, json, toon, id"
+                    ))
+                })?;
+                out.format = Some(parsed);
+            }
+            "--json" => {
+                out.json = true;
+            }
+            "--quiet" | "-q" => {
+                out.quiet = true;
+            }
+            "--verbose" => {
+                out.verbose = true;
+            }
+            "--no-header" => {
+                out.no_header = true;
+            }
+            other if other.starts_with("--url=") => {
+                let value = &other["--url=".len()..];
+                if value.trim().is_empty() {
+                    return Err(CtError::Usage("`url` needs a non-blank value".into()));
+                }
+                out.url = Some(value.to_owned());
+            }
+            other if other.starts_with("--workspace=") => {
+                let value = &other["--workspace=".len()..];
+                if value.trim().is_empty() {
+                    return Err(CtError::Usage(
+                        "Pass a workspace ID or leave out --workspace.".into(),
+                    ));
+                }
+                out.workspace = Some(value.to_owned());
+            }
+            other if other.starts_with("-w=") => {
+                let value = &other["-w=".len()..];
+                if value.trim().is_empty() {
+                    return Err(CtError::Usage(
+                        "Pass a workspace ID or leave out --workspace.".into(),
+                    ));
+                }
+                out.workspace = Some(value.to_owned());
+            }
+            other if other.starts_with("--format=") => {
+                let value = &other["--format=".len()..];
+                let parsed = OutputFormat::parse(value).ok_or_else(|| {
+                    CtError::Usage(format!(
+                        "invalid value '{value}' for '--format'; expected one of: table, tsv, csv, json, toon, id"
+                    ))
+                })?;
+                out.format = Some(parsed);
+            }
+            other if is_public_api_value_flag(other) => {
+                out.rest.push(arg);
+                if let Some(value) = iter.next() {
+                    out.rest.push(value);
+                }
+            }
+            _ => out.rest.push(arg),
+        }
+    }
+    Ok(out)
+}
+
 pub async fn run(base_url: &str, workspace: Option<&str>, yes: bool, target: Target) -> ExitCode {
     if let Target::Command(argv, cli) = &target
         && let Some(usage) = hand_conflict(cli, argv)
     {
         return clap_exit(&usage);
     }
-    let store_workspace = if env_token_is_set() { None } else { workspace };
-    let client = match build_client(base_url, store_workspace) {
+    let (extracted, target) = match target {
+        Target::Command(argv, cli) => match extract_global_flags(argv) {
+            Ok(mut extracted) => {
+                let rest = std::mem::take(&mut extracted.rest);
+                (extracted, Target::Command(rest, cli))
+            }
+            Err(err) => return exit::report(&err),
+        },
+        Target::Api(argv) => match extract_global_flags(argv) {
+            Ok(mut extracted) => {
+                let rest = std::mem::take(&mut extracted.rest);
+                (extracted, Target::Api(rest))
+            }
+            Err(err) => return exit::report(&err),
+        },
+    };
+    let output_opts = match resolve_output_options(&extracted, render::current()) {
+        Ok(opts) => opts,
+        Err(err) => return exit::report(&err),
+    };
+    if extracted.verbose {
+        cloudthinker_client::cli_log::set_verbose(true);
+    }
+    let effective_url = extracted.url.as_deref().unwrap_or(base_url);
+    let effective_workspace = extracted.workspace.as_deref().or(workspace);
+    let store_workspace = if env_token_is_set() {
+        if let Some(raw) = effective_workspace {
+            if uuid::Uuid::parse_str(raw).is_err() {
+                return exit::report(&CtError::Usage(format!(
+                    "with CLOUDTHINKER_TOKEN, pass the workspace as a UUID, not '{raw}'"
+                )));
+            }
+            Some(raw)
+        } else {
+            None
+        }
+    } else {
+        effective_workspace
+    };
+    let client = match build_client(effective_url, store_workspace) {
         Ok(client) => client,
         Err(err) => return exit::report(&err),
     };
@@ -62,7 +262,7 @@ pub async fn run(base_url: &str, workspace: Option<&str>, yes: bool, target: Tar
             };
         }
     };
-    if spec.freshness == SpecFreshness::Offline {
+    if spec.freshness == SpecFreshness::Offline && !output_opts.quiet {
         output::warn("the server is unreachable; using the saved public API spec");
     }
     let parsed = match target {
@@ -79,7 +279,7 @@ pub async fn run(base_url: &str, workspace: Option<&str>, yes: bool, target: Tar
         .ok()
         .flatten()
         .map(String::as_str)
-        .or(workspace)
+        .or(effective_workspace)
         .map(str::to_string);
     let explicit = match explicit {
         None if op.workspace_scoped && raw_path.is_none() => {
@@ -94,7 +294,7 @@ pub async fn run(base_url: &str, workspace: Option<&str>, yes: bool, target: Tar
         Ok(call) => call,
         Err(err) => return exit::report(&err),
     };
-    let wait_opts = parse_wait_options(&matches);
+    let wait_opts = parse_wait_options(&matches, output_opts.quiet);
     let yes = yes
         || matches
             .try_get_one::<bool>(ARG_YES)
@@ -108,7 +308,7 @@ pub async fn run(base_url: &str, workspace: Option<&str>, yes: bool, target: Tar
         return code;
     }
     match wait_opts {
-        None => send(&client, &call).await,
+        None => send(&client, &call, output_opts.quiet).await,
         Some(opts) => {
             send_and_wait(
                 &client,
@@ -520,6 +720,7 @@ fn with_write_args(mut cmd: Command, op: &Operation) -> Command {
             Arg::new(ARG_IDEMPOTENCY)
                 .long(ARG_IDEMPOTENCY)
                 .value_name("KEY")
+                .allow_hyphen_values(true)
                 .help("Retry-safe key for this write; a fresh one is sent when omitted"),
         );
     }
@@ -529,6 +730,7 @@ fn with_write_args(mut cmd: Command, op: &Operation) -> Command {
             Arg::new(ARG_IF_MATCH)
                 .long(ARG_IF_MATCH)
                 .value_name("ETAG")
+                .allow_hyphen_values(true)
                 .required(required)
                 .help("Only write when the resource still has this ETag (from a previous get)"),
         );
@@ -563,7 +765,7 @@ fn query_arg(param: &Param) -> Arg {
         .required(param.required)
         .help(param_help(param, "VALUE"));
     match &param.kind {
-        ParamKind::String => arg.value_name("TEXT"),
+        ParamKind::String => arg.value_name("TEXT").allow_hyphen_values(true),
         ParamKind::Integer { .. } => arg.value_name("N").value_parser(value_parser!(i64)),
         ParamKind::Number { .. } => arg.value_name("N").value_parser(value_parser!(f64)),
         ParamKind::Boolean => arg
@@ -574,6 +776,7 @@ fn query_arg(param: &Param) -> Arg {
             let arg = arg.action(ArgAction::Append);
             match items.as_ref() {
                 ParamKind::Enum { values } => arg.value_parser(values.clone()),
+                ParamKind::String => arg.value_name("VALUE").allow_hyphen_values(true),
                 _ => arg.value_name("VALUE"),
             }
         }
@@ -665,6 +868,7 @@ fn build_call(
             .flatten()
             .copied()
             .unwrap_or(false),
+        timeout: None,
     })
 }
 
@@ -768,9 +972,10 @@ fn read_body(value: &str) -> Result<String, CtError> {
 struct WaitOptions {
     poll_interval: Duration,
     timeout: Duration,
+    quiet: bool,
 }
 
-fn parse_wait_options(matches: &ArgMatches) -> Option<WaitOptions> {
+fn parse_wait_options(matches: &ArgMatches, quiet: bool) -> Option<WaitOptions> {
     let enabled = matches
         .try_get_one::<bool>(ARG_WAIT)
         .ok()
@@ -795,19 +1000,20 @@ fn parse_wait_options(matches: &ArgMatches) -> Option<WaitOptions> {
     Some(WaitOptions {
         poll_interval: Duration::from_secs(interval_secs),
         timeout: Duration::from_secs(timeout_secs),
+        quiet,
     })
 }
 
 fn is_pending_status(status: &str) -> bool {
     matches!(
         status,
-        "queued" | "pending" | "running" | "in_progress" | "approved" | "cancelling"
+        "queued" | "pending" | "running" | "in_progress" | "cancelling"
     )
 }
 
 fn terminal_exit_code(status: &str) -> ExitCode {
     match status {
-        "succeeded" | "completed" | "ok" => ExitCode::Ok,
+        "succeeded" | "completed" | "ok" | "approved" => ExitCode::Ok,
         "awaiting_approval" => ExitCode::ApprovalRequired,
         _ => ExitCode::JobFailed,
     }
@@ -837,19 +1043,25 @@ fn workspace_from_path(path: &str) -> Option<&str> {
     rest.split('/').next().filter(|id| !id.is_empty())
 }
 
-fn emit_reply(reply: &PublicReply, status: Option<&str>) -> ExitCode {
-    let code = exit::finish_output(output::emit_public_body(&reply.body, reply.etag.as_deref()));
+fn emit_reply(reply: &PublicReply, status: Option<&str>, quiet: bool) -> ExitCode {
+    let etag = (!quiet).then_some(reply.etag.as_deref()).flatten();
+    let code = exit::finish_output(output::emit_public_body(&reply.body, etag));
     if code != ExitCode::Ok {
         return code;
     }
     status.map_or(ExitCode::Ok, terminal_exit_code)
 }
 
-async fn send(client: &CtClient, call: &PublicCall) -> ExitCode {
+async fn send(client: &CtClient, call: &PublicCall, quiet: bool) -> ExitCode {
     match client.public_call(call).await {
-        Ok(reply) => emit_reply(&reply, None),
+        Ok(reply) => emit_reply(&reply, None, quiet),
         Err(err) => exit::report(&err),
     }
+}
+
+struct PollState {
+    query: Vec<QueryValue>,
+    accumulated_output: String,
 }
 
 async fn send_and_wait(
@@ -861,16 +1073,21 @@ async fn send_and_wait(
     explicit_workspace: Option<&str>,
     wait_opts: WaitOptions,
 ) -> ExitCode {
+    let quiet = wait_opts.quiet;
     let initial = match client.public_call(call).await {
         Ok(reply) => reply,
         Err(err) => return exit::report(&err),
     };
     let Some(state) = initial.body.operation_status() else {
-        output::warn("response has no { id, status } fields to wait on; printing it as returned");
-        return emit_reply(&initial, None);
+        if !quiet {
+            output::warn(
+                "response has no { id, status } fields to wait on; printing it as returned",
+            );
+        }
+        return emit_reply(&initial, None, quiet);
     };
     if !is_pending_status(&state.status) {
-        return emit_reply(&initial, Some(&state.status));
+        return emit_reply(&initial, Some(&state.status), quiet);
     }
     let Some(poll_op) = find_poll_operation(table, op) else {
         let err = CtError::Usage(format!(
@@ -894,21 +1111,52 @@ async fn send_and_wait(
         Ok(path) => path,
         Err(err) => return exit::report(&CtError::Usage(err.to_string())),
     };
-    let poll_call = PublicCall {
-        method: Method::Get,
-        path: poll_path,
-        query: Vec::new(),
-        body: BodyInput::default(),
-        idempotency_key: None,
-        if_match: None,
-        all_pages: false,
-    };
+    let supports_since = poll_op
+        .query_params
+        .iter()
+        .any(|param| param.name == "since");
+    let mut initial_query: Vec<QueryValue> = call
+        .query
+        .iter()
+        .filter(|q| {
+            q.name != "cursor"
+                && poll_op.query_params.iter().any(|param| param.name == q.name)
+        })
+        .cloned()
+        .collect();
+    let mut accumulated_output = String::new();
+    if supports_since
+        && let Some(cursor) = initial.body.next_cursor()
+        && advance_since(&mut initial_query, cursor)
+        && let Some(chunk) = initial.body.output_chunk()
+    {
+        append_capped(&mut accumulated_output, chunk, ACCUMULATED_OUTPUT_MAX_BYTES);
+    }
+    let poll_state = Mutex::new(PollState {
+        query: initial_query,
+        accumulated_output,
+    });
     let cfg = WatchConfig::every(wait_opts.poll_interval, wait_opts.timeout);
     let mut interrupted = listen_for_interrupt();
     let result = tokio::select! {
         outcome = watch(
             || async {
-                let reply = client.public_call(&poll_call).await?;
+                let query = poll_state
+                    .lock()
+                    .map_err(|_| CtError::Protocol("poll state lock poisoned".into()))?
+                    .query
+                    .clone();
+                let poll_call = PublicCall {
+                    method: Method::Get,
+                    path: poll_path.clone(),
+                    query,
+                    body: BodyInput::default(),
+                    idempotency_key: None,
+                    if_match: None,
+                    all_pages: false,
+                    timeout: None,
+                };
+                let mut reply = client.public_call(&poll_call).await?;
                 let current = reply.body.operation_status().ok_or_else(|| {
                     CtError::Protocol(format!(
                         "{} answered without {{ id, status }} fields while polling {}",
@@ -916,8 +1164,40 @@ async fn send_and_wait(
                     ))
                 })?;
                 if is_pending_status(&current.status) {
+                    if supports_since
+                        && let Some(cursor) = reply.body.next_cursor()
+                    {
+                        let mut guard = poll_state
+                            .lock()
+                            .map_err(|_| CtError::Protocol("poll state lock poisoned".into()))?;
+                        if advance_since(&mut guard.query, cursor)
+                            && let Some(chunk) = reply.body.output_chunk()
+                        {
+                            append_capped(
+                                &mut guard.accumulated_output,
+                                chunk,
+                                ACCUMULATED_OUTPUT_MAX_BYTES,
+                            );
+                        }
+                    }
                     Ok(Poll::Pending)
                 } else {
+                    if supports_since {
+                        let mut guard = poll_state
+                            .lock()
+                            .map_err(|_| CtError::Protocol("poll state lock poisoned".into()))?;
+                        if !guard.accumulated_output.is_empty() {
+                            if let Some(chunk) = reply.body.output_chunk() {
+                                append_capped(
+                                    &mut guard.accumulated_output,
+                                    chunk,
+                                    ACCUMULATED_OUTPUT_MAX_BYTES,
+                                );
+                            }
+                            let merged = std::mem::take(&mut guard.accumulated_output);
+                            reply.body.set_output(merged);
+                        }
+                    }
                     Ok(Poll::Terminal((reply, current.status)))
                 }
             },
@@ -930,9 +1210,56 @@ async fn send_and_wait(
             output::eprintln_error("Stopped waiting; the operation continues server-side.");
             ExitCode::Interrupted
         }
-        Some(Ok((reply, status))) => emit_reply(&reply, Some(&status)),
+        Some(Ok((reply, status))) => emit_reply(&reply, Some(&status), quiet),
         Some(Err(err)) => exit::report(&err),
     }
+}
+
+fn current_query_param<'a>(query: &'a [QueryValue], name: &str) -> Option<&'a str> {
+    query
+        .iter()
+        .rev()
+        .find(|param| param.name == name)
+        .map(|param| param.value.as_str())
+}
+
+fn should_advance_since(current: Option<&str>, incoming: &str) -> bool {
+    match current.and_then(|value| value.parse::<u64>().ok()) {
+        Some(cur) => incoming.parse::<u64>().is_ok_and(|next| next >= cur),
+        None => true,
+    }
+}
+
+fn advance_since(query: &mut Vec<QueryValue>, incoming: String) -> bool {
+    if !should_advance_since(current_query_param(query, "since"), &incoming) {
+        return false;
+    }
+    set_query_param(query, "since", incoming);
+    true
+}
+
+fn append_capped(buf: &mut String, chunk: &str, max_bytes: usize) {
+    if chunk.is_empty() || buf.len() >= max_bytes {
+        return;
+    }
+    let remaining = max_bytes - buf.len();
+    if chunk.len() <= remaining {
+        buf.push_str(chunk);
+        return;
+    }
+    let mut end = remaining;
+    while end > 0 && !chunk.is_char_boundary(end) {
+        end -= 1;
+    }
+    buf.push_str(&chunk[..end]);
+}
+
+fn set_query_param(query: &mut Vec<QueryValue>, name: &str, value: String) {
+    query.retain(|param| param.name != name);
+    query.push(QueryValue {
+        name: name.to_owned(),
+        value,
+    });
 }
 
 pub fn annotate_help(mut root: Command, base_url: &str) -> Command {
@@ -1024,4 +1351,199 @@ fn collisions(root: &Command, table: &OperationTable) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_global_flags_parses_trailing_globals_and_preserves_rest() {
+        let argv = vec![
+            "connections",
+            "targets",
+            "list",
+            "--json",
+            "--format",
+            "json",
+            "--url",
+            "https://dev.cloudthinker.io",
+            "--workspace=11111111-1111-4111-8111-111111111111",
+            "-q",
+            "--verbose",
+            "--no-header",
+            "--limit",
+            "10",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let extracted = extract_global_flags(argv).unwrap();
+        assert!(extracted.json);
+        assert_eq!(extracted.format, Some(OutputFormat::Json));
+        assert_eq!(
+            extracted.url.as_deref(),
+            Some("https://dev.cloudthinker.io")
+        );
+        assert_eq!(
+            extracted.workspace.as_deref(),
+            Some("11111111-1111-4111-8111-111111111111")
+        );
+        assert!(extracted.quiet);
+        assert!(extracted.verbose);
+        assert!(extracted.no_header);
+        assert_eq!(
+            extracted.rest,
+            vec!["connections", "targets", "list", "--limit", "10"]
+        );
+    }
+
+    #[test]
+    fn extract_global_flags_rejects_invalid_format_and_missing_values() {
+        assert!(extract_global_flags(vec!["api".into(), "--format".into(), "bogus".into()]).is_err());
+        assert!(extract_global_flags(vec!["api".into(), "--url".into()]).is_err());
+        assert!(extract_global_flags(vec!["api".into(), "--workspace".into()]).is_err());
+    }
+
+    #[test]
+    fn extract_global_flags_never_steals_values_of_value_taking_flags() {
+        let argv = vec![
+            "connections",
+            "writes",
+            "create",
+            "--key",
+            "-q",
+            "--cursor",
+            "--json",
+            "--etag",
+            "-w",
+            "--set",
+            "x=--url=https://evil.example",
+            "--body",
+            r#"{"--workspace":"x"}"#,
+            "--all",
+            "--json",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let extracted = extract_global_flags(argv).unwrap();
+        assert!(extracted.json);
+        assert!(!extracted.quiet);
+        assert!(extracted.url.is_none());
+        assert!(extracted.workspace.is_none());
+        assert_eq!(
+            extracted.rest,
+            vec![
+                "connections",
+                "writes",
+                "create",
+                "--key",
+                "-q",
+                "--cursor",
+                "--json",
+                "--etag",
+                "-w",
+                "--set",
+                "x=--url=https://evil.example",
+                "--body",
+                r#"{"--workspace":"x"}"#,
+                "--all",
+            ]
+        );
+
+        let url_in_body = extract_global_flags(
+            vec!["connections", "reads", "create", "--body", "--url=https://evil.example"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        )
+        .unwrap();
+        assert!(url_in_body.url.is_none());
+        assert_eq!(
+            url_in_body.rest,
+            vec![
+                "connections",
+                "reads",
+                "create",
+                "--body",
+                "--url=https://evil.example"
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_output_options_accepts_json_and_quiet_and_rejects_unsupported_formats() {
+        let base_global = RenderConfig {
+            format: None,
+            default_format: Some(OutputFormat::Table),
+            no_header: false,
+            quiet: false,
+        };
+        let ok = resolve_output_options(
+            &ExtractedGlobals {
+                format: Some(OutputFormat::Json),
+                json: true,
+                quiet: true,
+                ..ExtractedGlobals::default()
+            },
+            base_global,
+        )
+        .unwrap();
+        assert_eq!(ok, PublicOutputOptions { quiet: true });
+
+        let bad_tsv = resolve_output_options(
+            &ExtractedGlobals {
+                format: Some(OutputFormat::Tsv),
+                ..ExtractedGlobals::default()
+            },
+            base_global,
+        )
+        .unwrap_err();
+        assert!(matches!(bad_tsv, CtError::Usage(_)), "{bad_tsv:?}");
+        assert!(bad_tsv.to_string().contains("--format tsv"), "{bad_tsv}");
+
+        let bad_no_header = resolve_output_options(
+            &ExtractedGlobals {
+                no_header: true,
+                ..ExtractedGlobals::default()
+            },
+            base_global,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(bad_no_header, CtError::Usage(_)),
+            "{bad_no_header:?}"
+        );
+        assert!(
+            bad_no_header.to_string().contains("--no-header"),
+            "{bad_no_header}"
+        );
+    }
+
+    #[test]
+    fn since_guard_is_monotonic_and_output_cap_respects_utf8_boundaries() {
+        assert!(should_advance_since(None, "1"));
+        assert!(should_advance_since(None, "opaque"));
+        assert!(should_advance_since(Some("10"), "10"));
+        assert!(should_advance_since(Some("10"), "25"));
+        assert!(!should_advance_since(Some("10"), "9"));
+        assert!(!should_advance_since(Some("10"), "opaque"));
+
+        let mut buf = String::new();
+        append_capped(&mut buf, "hi", 5);
+        append_capped(&mut buf, "éé", 5); // "hi" (2) + "é" (2) = 4 bytes <= 5; second "é" would be 6
+        assert_eq!(buf, "hié");
+    }
+
+    #[test]
+    fn approved_is_terminal_with_ok_exit_code() {
+        assert!(!is_pending_status("approved"));
+        assert_eq!(terminal_exit_code("approved"), ExitCode::Ok);
+        assert_eq!(
+            terminal_exit_code("awaiting_approval"),
+            ExitCode::ApprovalRequired
+        );
+        assert!(is_pending_status("running"));
+    }
 }

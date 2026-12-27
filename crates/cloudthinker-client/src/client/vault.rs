@@ -536,7 +536,7 @@ mod tests {
 
         assert!(
             matches!(&error, CtError::Api { status: 403, detail: Some(detail) }
-                if detail == "You don't have permission to do that. Ask a workspace admin. [code: insufficient_permissions]"),
+                if detail == "You don't have permission to do that. Ask a workspace admin. [code: insufficient_permissions] (request id: req-1)"),
             "{error:?}"
         );
     }

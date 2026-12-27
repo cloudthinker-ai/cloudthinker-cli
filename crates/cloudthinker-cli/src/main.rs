@@ -99,6 +99,8 @@ enum ApprovalKindArg {
     ChatToolCall,
     Subagent,
     RunbookExecution,
+    #[value(name = "connection_exec_write", alias = "connection-exec-write")]
+    ConnectionExecWrite,
 }
 
 impl From<ApprovalKindArg> for ApprovalKind {
@@ -108,6 +110,7 @@ impl From<ApprovalKindArg> for ApprovalKind {
             ApprovalKindArg::ChatToolCall => ApprovalKind::ChatToolCall,
             ApprovalKindArg::Subagent => ApprovalKind::Subagent,
             ApprovalKindArg::RunbookExecution => ApprovalKind::RunbookExecution,
+            ApprovalKindArg::ConnectionExecWrite => ApprovalKind::ConnectionExecWrite,
         }
     }
 }
@@ -271,8 +274,8 @@ struct ApiArgs {
     #[arg(help = "List every public operation with its command, name, method and permission")]
     #[arg(long, conflicts_with = "args")]
     list: bool,
-    #[arg(help = "Print the --list table as JSON")]
-    #[arg(long, requires = "list")]
+    #[arg(help = "Print JSON on stdout")]
+    #[arg(long)]
     json: bool,
     #[arg(
         help = "Check a public API spec file for command collisions with hand-made commands, then exit"
@@ -2285,13 +2288,16 @@ fn main() -> std::process::ExitCode {
     let _ = anstyle_query::windows::enable_ansi_colors();
     let cli_config = LazyCliConfig::new();
     let mut command = Cli::command();
-    if std::env::args()
-        .skip(1)
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args
+        .iter()
         .any(|arg| matches!(arg.as_str(), "-h" | "--help" | "help"))
     {
-        let explicit = std::env::var(cloudthinker_client::URL_ENV_VAR)
-            .ok()
-            .filter(|url| !url.trim().is_empty());
+        let explicit = extract_help_url(&raw_args).or_else(|| {
+            std::env::var(cloudthinker_client::URL_ENV_VAR)
+                .ok()
+                .filter(|url| !url.trim().is_empty())
+        });
         let base_url = resolve_base_url(explicit, &cli_config);
         command = commands::public_api::annotate_help(command, &base_url);
     }
@@ -2438,6 +2444,33 @@ fn origin_source_with_config(
     }
 }
 
+fn extract_help_url(args: &[String]) -> Option<String> {
+    let mut found = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        let arg = args[idx].as_str();
+        if arg == "--" {
+            break;
+        }
+        if arg == "--url" {
+            if let Some(value) = args.get(idx + 1)
+                && !value.trim().is_empty()
+            {
+                found = Some(value.clone());
+            }
+            idx += 2;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--url=")
+            && !value.trim().is_empty()
+        {
+            found = Some(value.to_owned());
+        }
+        idx += 1;
+    }
+    found
+}
+
 fn resolve_base_url(explicit: Option<String>, cli_config: &LazyCliConfig) -> String {
     if let Some(url) = explicit.filter(|url| !url.trim().is_empty()) {
         return url;
@@ -2542,12 +2575,15 @@ async fn dispatch(
             ..
         })
     );
-    if workspace.is_some()
+    if let Some(raw) = workspace.as_deref()
         && commands::env_token_is_set()
+        && Uuid::parse_str(raw).is_err()
         && !review_setup
         && !matches!(&command, Command::Doctor { .. })
     {
-        engine::output::eprintln_error("--workspace cannot be used with CLOUDTHINKER_TOKEN");
+        engine::output::eprintln_error(&format!(
+            "with CLOUDTHINKER_TOKEN, pass the workspace as a UUID, not '{raw}'"
+        ));
         return ExitCode::Usage;
     }
     if workspace.is_some()
@@ -4133,6 +4169,44 @@ mod tests {
                 !wants_json(local, parsed.format),
                 "{label}: --format table keeps non-json"
             );
+        }
+    }
+
+    #[test]
+    fn extract_help_url_handles_separate_equals_and_double_dash() {
+        let to_vec = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            extract_help_url(&to_vec(&["--url", "https://dev.cloudthinker.io", "--help"])).as_deref(),
+            Some("https://dev.cloudthinker.io")
+        );
+        assert_eq!(
+            extract_help_url(&to_vec(&["connections", "--help", "--url=https://dev.cloudthinker.io"]))
+                .as_deref(),
+            Some("https://dev.cloudthinker.io")
+        );
+        assert_eq!(
+            extract_help_url(&to_vec(&["--help", "--", "--url", "https://ignored.example"])),
+            None
+        );
+    }
+
+    #[test]
+    fn approval_kind_arg_accepts_connection_exec_write_snake_and_kebab() {
+        for flag in ["connection_exec_write", "connection-exec-write"] {
+            let parsed = Cli::try_parse_from(["cloudthinker", "approvals", "list", "--kind", flag])
+                .expect("parse approval kind");
+            match parsed.command {
+                Some(Command::Approvals(ApprovalsArgs {
+                    command: ApprovalsSub::List { kind, .. },
+                })) => {
+                    assert_eq!(kind.len(), 1);
+                    assert_eq!(
+                        ApprovalKind::from(kind[0]),
+                        ApprovalKind::ConnectionExecWrite
+                    );
+                }
+                other => panic!("unexpected command: {other:?}"),
+            }
         }
     }
 }

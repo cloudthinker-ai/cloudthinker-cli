@@ -130,7 +130,7 @@ impl fmt::Display for NetFailure {
             ),
             Self::Timeout { host } => write!(
                 f,
-                "{host} did not answer in time. Check the network or set HTTPS_PROXY, then try again."
+                "{host} did not answer before the request timeout."
             ),
             Self::WebPage { host } => write!(
                 f,
@@ -189,6 +189,9 @@ impl NetFailure {
                 host: target,
                 proxy: via.is_some(),
             };
+        }
+        if error.is_timeout() && !error.is_connect() {
+            return Self::Timeout { host };
         }
         let why = match seen.kind {
             Some(ErrorKind::ConnectionRefused) => Some(Why::Refused),

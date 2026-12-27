@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cloudthinker_spec::{Method, Operation, OperationTable, SpecError};
 use serde::de::DeserializeOwned;
@@ -28,6 +28,13 @@ const BODY_MAX_BYTES: usize = 256 * 1024;
 const SPEC_FRESH_SECS: u64 = 6 * 60 * 60;
 const MAX_ITEMS: usize = 10_000;
 const MAX_HEADER_BYTES: usize = 255;
+const DIRECT_EXEC_DEFAULT_TIMEOUT_SECS: u64 = 120;
+const DIRECT_EXEC_MIN_TIMEOUT_SECS: i64 = 1;
+const DIRECT_EXEC_MAX_TIMEOUT_SECS: i64 = 600;
+const DIRECT_EXEC_HEADROOM_SECS: u64 = 30;
+const DIRECT_EXEC_MAX_HTTP_TIMEOUT_SECS: u64 = 660;
+const SURFACE_HEADER: &str = "X-CloudThinker-Surface";
+const SURFACE_CLI: &str = "cli";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpecFreshness {
@@ -69,6 +76,7 @@ pub struct PublicCall {
     pub idempotency_key: Option<String>,
     pub if_match: Option<String>,
     pub all_pages: bool,
+    pub timeout: Option<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,7 +188,9 @@ impl CtClient {
                     detail: Some(format!("could not read the public API spec at {url}")),
                 });
             }
-            (Err(error), Some(cache)) if error.is_transport() => {
+            (Err(error), Some(cache))
+                if error.is_transport() || matches!(error, CtError::Timeout(_)) =>
+            {
                 return Ok(PublicSpec {
                     table: parse_spec(&cache.spec)?,
                     freshness: SpecFreshness::Offline,
@@ -213,6 +223,7 @@ impl CtClient {
             .get(format!("{}{TOKEN_SELF_PATH}", self.base_url))
             .header(reqwest::header::AUTHORIZATION, bearer)
             .header(reqwest::header::ACCEPT, "application/json")
+            .header(SURFACE_HEADER, SURFACE_CLI)
             .send()
             .await
             .map_err(|e| transport_error(&e))?;
@@ -280,6 +291,7 @@ impl CtClient {
             idempotency_key: None,
             if_match: None,
             all_pages: false,
+            timeout: None,
         };
         let key = match idempotency_key {
             Some(key) => Some(check_idempotency_key(key)?),
@@ -318,18 +330,34 @@ impl CtClient {
     }
 
     pub fn public_workspace(&self, explicit: Option<&str>) -> CtResult<Uuid> {
-        if let Some(raw) = explicit {
-            return Uuid::parse_str(raw).or_else(|_| {
-                if EnvTokenStore::from_env().is_some() {
-                    Err(CtError::Usage(format!(
-                        "with CLOUDTHINKER_TOKEN, pass the workspace as a UUID, not '{raw}'"
-                    )))
-                } else {
-                    self.stored_workspace()
-                }
-            });
+        let Some(raw) = explicit else {
+            return self.stored_workspace();
+        };
+        if let Ok(id) = Uuid::parse_str(raw) {
+            return Ok(id);
         }
-        self.stored_workspace()
+        if self.store.source() == crate::CredentialSource::Environment
+            || EnvTokenStore::from_env().is_some()
+        {
+            return Err(CtError::Usage(format!(
+                "with CLOUDTHINKER_TOKEN, pass the workspace as a UUID, not '{raw}'"
+            )));
+        }
+        let matching: Vec<Uuid> = self
+            .store
+            .workspaces()?
+            .into_iter()
+            .filter_map(|ws| (ws.workspace_name.as_deref() == Some(raw)).then_some(ws.workspace_id))
+            .collect();
+        match matching.as_slice() {
+            [only] => Ok(*only),
+            [_, _, ..] => Err(CtError::Usage(format!(
+                "workspace name '{raw}' is ambiguous; pass a workspace UUID with --workspace <uuid>"
+            ))),
+            [] => Err(CtError::Usage(format!(
+                "workspace '{raw}' is not a valid workspace UUID; pass a workspace UUID with --workspace <uuid>"
+            ))),
+        }
     }
 
     fn stored_workspace(&self) -> CtResult<Uuid> {
@@ -359,9 +387,21 @@ impl CtClient {
         let mut merged: Vec<serde_json::Value> = Vec::new();
         let mut seen_cursors = HashSet::new();
         loop {
-            let reply = self
+            let reply = match self
                 .public_send(call, &query, body.as_deref(), idempotency_key.as_deref())
-                .await?;
+                .await
+            {
+                Ok(reply) => reply,
+                Err(CtError::Timeout(detail)) if call.method.is_write() => {
+                    if let Some(key) = idempotency_key.as_deref() {
+                        return Err(CtError::Timeout(format!(
+                            "{detail} Do not retry blindly: check the execution first or reuse --key {key} (Idempotency-Key: {key})."
+                        )));
+                    }
+                    return Err(CtError::Timeout(detail));
+                }
+                Err(error) => return Err(error),
+            };
             check_status(
                 &reply,
                 &self.base_url,
@@ -472,6 +512,7 @@ impl CtClient {
         let mut bearer = reqwest::header::HeaderValue::from_str(&format!("Bearer {access}"))
             .map_err(|e| CtError::Auth(format!("invalid token header: {e}")))?;
         bearer.set_sensitive(true);
+        let timeout = self.effective_timeout(call, body);
         let mut request = self
             .probe_http()?
             .request(
@@ -481,7 +522,8 @@ impl CtClient {
             .query(&pairs)
             .header(reqwest::header::AUTHORIZATION, bearer)
             .header(reqwest::header::ACCEPT, "application/json")
-            .timeout(self.request_timeout);
+            .header(SURFACE_HEADER, SURFACE_CLI)
+            .timeout(timeout);
         if let Some(key) = idempotency_key {
             request = request.header("Idempotency-Key", key);
         }
@@ -496,6 +538,66 @@ impl CtClient {
         let response = request.send().await.map_err(|e| transport_error(&e))?;
         read_reply(response, RESPONSE_MAX_BYTES).await
     }
+
+    fn effective_timeout(&self, call: &PublicCall, body: Option<&[u8]>) -> Duration {
+        if let Some(explicit) = call.timeout {
+            return explicit;
+        }
+        if call.method == Method::Post
+            && let Some(kind) = direct_connection_exec_kind(&call.path)
+            && let Some(desired) = direct_exec_http_timeout(kind, body)
+        {
+            return self.request_timeout.max(desired);
+        }
+        self.request_timeout
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirectExecKind {
+    Create,
+    Resume,
+}
+
+#[derive(Deserialize)]
+struct DirectExecTimeoutBody {
+    #[serde(default)]
+    timeout: Option<i64>,
+    #[serde(default)]
+    run_in_background: Option<bool>,
+}
+
+fn direct_connection_exec_kind(path: &str) -> Option<DirectExecKind> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.ends_with("/connections/reads") || trimmed.ends_with("/connections/writes") {
+        return Some(DirectExecKind::Create);
+    }
+    if let Some((_, rest)) = trimmed.split_once("/connections/writes/")
+        && matches!(rest.split_once('/'), Some((id, "resume")) if !id.is_empty())
+    {
+        return Some(DirectExecKind::Resume);
+    }
+    None
+}
+
+fn direct_exec_http_timeout(kind: DirectExecKind, body: Option<&[u8]>) -> Option<Duration> {
+    let parsed = body.and_then(|bytes| serde_json::from_slice::<DirectExecTimeoutBody>(bytes).ok());
+    if kind == DirectExecKind::Create
+        && parsed
+            .as_ref()
+            .is_some_and(|payload| payload.run_in_background == Some(true))
+    {
+        return None;
+    }
+    let body_secs = parsed
+        .and_then(|payload| payload.timeout)
+        .map_or(DIRECT_EXEC_DEFAULT_TIMEOUT_SECS, |secs| {
+            secs.clamp(DIRECT_EXEC_MIN_TIMEOUT_SECS, DIRECT_EXEC_MAX_TIMEOUT_SECS) as u64
+        });
+    let total_secs = body_secs
+        .saturating_add(DIRECT_EXEC_HEADROOM_SECS)
+        .min(DIRECT_EXEC_MAX_HTTP_TIMEOUT_SECS);
+    Some(Duration::from_secs(total_secs))
 }
 
 impl JsonDocument {
@@ -511,6 +613,29 @@ impl JsonDocument {
             id: id.to_owned(),
             status: status.to_owned(),
         })
+    }
+
+    pub fn next_cursor(&self) -> Option<String> {
+        let value = self.0.as_object()?.get("next_cursor")?;
+        match value {
+            serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
+    pub fn output_chunk(&self) -> Option<&str> {
+        self.0
+            .as_object()?
+            .get("output")?
+            .as_str()
+            .filter(|chunk| !chunk.is_empty())
+    }
+
+    pub fn set_output(&mut self, output: String) {
+        if let Some(object) = self.0.as_object_mut() {
+            object.insert("output".into(), serde_json::Value::String(output));
+        }
     }
 }
 
@@ -690,7 +815,9 @@ pub fn check_access_token(token: &str) -> CtResult<()> {
 }
 
 pub fn cached_public_spec(base_url: &str) -> Option<OperationTable> {
-    let cache = read_cache(&spec_cache_paths(base_url).ok()?, base_url)?;
+    let origin = super::origin_of(base_url)
+        .unwrap_or_else(|_| base_url.trim_end_matches('/').to_owned());
+    let cache = read_cache(&spec_cache_paths(&origin).ok()?, &origin)?;
     cloudthinker_spec::parse(&cache.spec).ok()
 }
 
@@ -816,6 +943,7 @@ mod pagination_tests {
             idempotency_key: None,
             if_match: None,
             all_pages: true,
+            timeout: None,
         };
         (server, client, call)
     }
@@ -869,6 +997,7 @@ mod pagination_tests {
             idempotency_key: None,
             if_match: None,
             all_pages: false,
+            timeout: None,
         };
         let error = client.public_call(&call).await.unwrap_err();
         assert!(
@@ -914,6 +1043,7 @@ mod pagination_tests {
                 idempotency_key: None,
                 if_match: None,
                 all_pages: false,
+                timeout: None,
             };
             let error = client.public_call(&call).await.unwrap_err();
             assert!(error.to_string().contains(expected), "got {error:?}");
@@ -944,6 +1074,7 @@ mod pagination_tests {
             idempotency_key: None,
             if_match: None,
             all_pages: false,
+            timeout: None,
         };
         let error = client.public_call(&call).await.unwrap_err();
         assert!(
@@ -1057,5 +1188,290 @@ mod pagination_tests {
         }
         assert!(check_access_token(&format!("ct_oat_{body}")).is_err());
         assert!(check_access_token("ct_sat_short").is_err());
+    }
+
+    #[test]
+    fn direct_exec_timeout_matches_paths_and_clamps_body_timeout() {
+        assert_eq!(
+            direct_connection_exec_kind(
+                "/v1/workspaces/11111111-1111-1111-1111-111111111111/connections/reads"
+            ),
+            Some(DirectExecKind::Create)
+        );
+        assert_eq!(
+            direct_connection_exec_kind(
+                "/v1/workspaces/11111111-1111-1111-1111-111111111111/connections/writes"
+            ),
+            Some(DirectExecKind::Create)
+        );
+        assert_eq!(
+            direct_connection_exec_kind(
+                "/v1/workspaces/11111111-1111-1111-1111-111111111111/connections/writes/exec-1/resume"
+            ),
+            Some(DirectExecKind::Resume)
+        );
+        assert_eq!(
+            direct_connection_exec_kind(
+                "/v1/workspaces/11111111-1111-1111-1111-111111111111/connections/executions/exec-1"
+            ),
+            None
+        );
+        assert_eq!(
+            direct_exec_http_timeout(DirectExecKind::Create, None),
+            Some(Duration::from_secs(150))
+        );
+        assert_eq!(
+            direct_exec_http_timeout(DirectExecKind::Create, Some(br#"{"timeout": 60}"#)),
+            Some(Duration::from_secs(90))
+        );
+        assert_eq!(
+            direct_exec_http_timeout(DirectExecKind::Create, Some(br#"{"timeout": 0}"#)),
+            Some(Duration::from_secs(31))
+        );
+        assert_eq!(
+            direct_exec_http_timeout(DirectExecKind::Create, Some(br#"{"timeout": 600}"#)),
+            Some(Duration::from_secs(630))
+        );
+        assert_eq!(
+            direct_exec_http_timeout(DirectExecKind::Create, Some(br#"{"timeout": 9999}"#)),
+            Some(Duration::from_secs(630))
+        );
+        assert_eq!(
+            direct_exec_http_timeout(
+                DirectExecKind::Create,
+                Some(br#"{"run_in_background": true, "timeout": 600}"#)
+            ),
+            None
+        );
+        assert_eq!(
+            direct_exec_http_timeout(
+                DirectExecKind::Resume,
+                Some(br#"{"run_in_background": true, "timeout": 300}"#)
+            ),
+            Some(Duration::from_secs(330))
+        );
+    }
+
+    #[test]
+    fn effective_timeout_keeps_request_timeout_for_background_exec_and_extends_sync() {
+        let client = CtClient::with_request_timeout(
+            "http://127.0.0.1:9".to_string(),
+            Arc::new(MockTokenStore::read_only(Some(stored("fixture", "unused")))),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        let make_call = |path: &str| PublicCall {
+            method: Method::Post,
+            path: path.into(),
+            query: Vec::new(),
+            body: BodyInput::default(),
+            idempotency_key: None,
+            if_match: None,
+            all_pages: false,
+            timeout: None,
+        };
+
+        let reads_call = make_call("/v1/workspaces/test/connections/reads");
+        assert_eq!(
+            client.effective_timeout(
+                &reads_call,
+                Some(br#"{"run_in_background": true, "timeout": 600}"#)
+            ),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            client.effective_timeout(
+                &reads_call,
+                Some(br#"{"run_in_background": false, "timeout": 300}"#)
+            ),
+            Duration::from_secs(330)
+        );
+
+        let writes_call = make_call("/v1/workspaces/test/connections/writes");
+        assert_eq!(
+            client.effective_timeout(
+                &writes_call,
+                Some(br#"{"run_in_background": true, "timeout": 600}"#)
+            ),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            client.effective_timeout(
+                &writes_call,
+                Some(br#"{"run_in_background": false, "timeout": 300}"#)
+            ),
+            Duration::from_secs(330)
+        );
+
+        let resume_call = make_call("/v1/workspaces/test/connections/writes/exec-1/resume");
+        assert_eq!(
+            client.effective_timeout(&resume_call, Some(br#"{"timeout": 300}"#)),
+            Duration::from_secs(330)
+        );
+    }
+
+    #[tokio::test]
+    async fn public_call_sends_surface_header_and_extends_direct_exec_timeout() {
+        use wiremock::matchers::header;
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/public/v1/workspaces/test/connections/reads"))
+            .and(header("X-CloudThinker-Surface", "cli"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(200))
+                    .set_body_json(json!({"id": "exec-1", "status": "succeeded"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = CtClient::with_request_timeout(
+            server.uri(),
+            Arc::new(MockTokenStore::read_only(Some(stored("fixture", "unused")))),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        let call = PublicCall {
+            method: Method::Post,
+            path: "/v1/workspaces/test/connections/reads".into(),
+            query: Vec::new(),
+            body: BodyInput {
+                raw: Some("{}".into()),
+                fields: Vec::new(),
+            },
+            idempotency_key: None,
+            if_match: None,
+            all_pages: false,
+            timeout: None,
+        };
+        let reply = client.public_call(&call).await.unwrap();
+        assert_eq!(reply.body.operation_status().unwrap().status, "succeeded");
+    }
+
+    #[tokio::test]
+    async fn write_timeout_returns_ct_timeout_with_idempotency_key_warning() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/public/v1/workspaces/test/connections/writes"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(400))
+                    .set_body_json(json!({"id": "exec-2", "status": "succeeded"})),
+            )
+            .mount(&server)
+            .await;
+
+        let client = CtClient::new(
+            server.uri(),
+            Arc::new(MockTokenStore::read_only(Some(stored("fixture", "unused")))),
+        )
+        .unwrap();
+        let call = PublicCall {
+            method: Method::Post,
+            path: "/v1/workspaces/test/connections/writes".into(),
+            query: Vec::new(),
+            body: BodyInput {
+                raw: Some("{}".into()),
+                fields: Vec::new(),
+            },
+            idempotency_key: Some("write-key-123".into()),
+            if_match: None,
+            all_pages: false,
+            timeout: Some(Duration::from_millis(60)),
+        };
+        let err = client.public_call(&call).await.unwrap_err();
+        assert!(matches!(err, CtError::Timeout(_)), "got {err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains("write-key-123"), "{msg}");
+        assert!(msg.contains("Do not retry blindly"), "{msg}");
+        assert!(!msg.contains("HTTPS_PROXY"), "{msg}");
+    }
+
+    #[test]
+    fn public_workspace_rejects_typo_instead_of_falling_back_to_active() {
+        let store = Arc::new(MockTokenStore::new(Some(stored("tok", "ref"))));
+        let client = CtClient::new("http://127.0.0.1:9", store).unwrap();
+        let err = client
+            .public_workspace(Some("staging-typo"))
+            .unwrap_err();
+        assert!(matches!(err, CtError::Usage(_)), "got {err:?}");
+        assert!(
+            err.to_string().contains("not a valid workspace UUID"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn public_workspace_resolves_stored_name_and_never_falls_back_on_typo() {
+        use crate::auth::store::TokenStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credentials.json");
+        let prod_id = Uuid::from_u128(0x11);
+        let staging_id = Uuid::from_u128(0x22);
+        let store = Arc::new(crate::FileStore::new(path, "http://127.0.0.1:9"));
+        let mut staging_tok = stored("staging-tok", "staging-ref");
+        staging_tok.workspace_id = Some(staging_id);
+        staging_tok.workspace_name = Some("Staging".into());
+        store.save(&staging_tok).unwrap();
+        let mut prod_tok = stored("prod-tok", "prod-ref");
+        prod_tok.workspace_id = Some(prod_id);
+        prod_tok.workspace_name = Some("Production".into());
+        store.save(&prod_tok).unwrap();
+
+        let client = CtClient::new("http://127.0.0.1:9", store).unwrap();
+        assert_eq!(client.public_workspace(None).unwrap(), prod_id);
+        assert_eq!(client.public_workspace(Some("Staging")).unwrap(), staging_id);
+        assert_eq!(
+            client
+                .public_workspace(Some(&staging_id.to_string()))
+                .unwrap(),
+            staging_id
+        );
+        let err = client
+            .public_workspace(Some("staging-typo"))
+            .unwrap_err();
+        assert!(matches!(err, CtError::Usage(_)), "got {err:?}");
+        assert!(
+            err.to_string().contains("not a valid workspace UUID"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_timeout_maps_to_ct_timeout_without_proxy_hint_or_write_warning() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/public/v1/workspaces/test/items"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(400))
+                    .set_body_json(json!({"items": []})),
+            )
+            .mount(&server)
+            .await;
+
+        let client = CtClient::new(
+            server.uri(),
+            Arc::new(MockTokenStore::read_only(Some(stored("fixture", "unused")))),
+        )
+        .unwrap();
+        let call = PublicCall {
+            method: Method::Get,
+            path: "/v1/workspaces/test/items".into(),
+            query: Vec::new(),
+            body: BodyInput::default(),
+            idempotency_key: None,
+            if_match: None,
+            all_pages: false,
+            timeout: Some(Duration::from_millis(60)),
+        };
+        let err = client.public_call(&call).await.unwrap_err();
+        assert!(matches!(err, CtError::Timeout(_)), "got {err:?}");
+        let msg = err.to_string();
+        assert!(!msg.contains("HTTPS_PROXY"), "{msg}");
+        assert!(!msg.contains("Do not retry blindly"), "{msg}");
     }
 }
