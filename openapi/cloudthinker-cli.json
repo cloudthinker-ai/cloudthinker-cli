@@ -5615,6 +5615,11 @@
       "FileDownload": {
         "additionalProperties": false,
         "properties": {
+          "agent_send": {
+            "default": false,
+            "title": "Agent Send",
+            "type": "boolean"
+          },
           "kind": {
             "enum": [
               "file_download"

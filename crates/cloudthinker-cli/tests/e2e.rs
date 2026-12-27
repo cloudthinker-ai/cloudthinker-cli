@@ -7651,6 +7651,7 @@ mod remote {
 type Route = (String, &'static str, String);
 
 struct RoutedApi {
+    operation_results: std::sync::mpsc::Receiver<serde_json::Value>,
     base_url: String,
     requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
@@ -7666,6 +7667,7 @@ impl RoutedApi {
         routes: Vec<Route>,
         reply: impl Fn(&str, &[String]) -> Option<(String, String)> + Send + 'static,
     ) -> Self {
+        let (results, operation_results) = std::sync::mpsc::channel();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -7696,6 +7698,13 @@ impl RoutedApi {
                             .next()
                             .unwrap_or_default();
                         let route = format!("{method} {path}");
+                        if method == "POST"
+                            && path.ends_with("/result")
+                            && let Some((_, body)) = request.split_once("\r\n\r\n")
+                            && let Ok(value) = serde_json::from_str(body)
+                        {
+                            let _ = results.send(value);
+                        }
                         let special = {
                             let mut seen = requests_thread.lock().unwrap();
                             let special = reply(&route, &seen);
@@ -7723,6 +7732,7 @@ impl RoutedApi {
             }
         });
         Self {
+            operation_results,
             base_url: format!("http://{addr}"),
             requests,
             stop,
@@ -12122,4 +12132,63 @@ esac
         "{stderr}"
     );
     assert!(!stderr.contains("cloudthinker worker doctor"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_download_refuses_in_tree_symlinks() {
+    for (path, guarded, expected) in [
+        ("output/proof", false, 200),
+        ("output/proof", true, 200),
+        ("output/link", true, 404),
+        ("alias/proof", true, 404),
+        ("output/missing", true, 404),
+    ] {
+        let home = doctor_home();
+        let root = home.path().join("served");
+        std::fs::create_dir_all(root.join("output")).unwrap();
+        std::fs::write(root.join("output/proof"), b"proof").unwrap();
+        std::os::unix::fs::symlink("proof", root.join("output/link")).unwrap();
+        std::os::unix::fs::symlink("output", root.join("alias")).unwrap();
+        let run = format!("/api/v1/executor-workers/assignments/{ASSIGNMENT_ID}");
+        let mut routes = assignment_routes(&assignment_lease("2099-01-01T00:00:00Z"));
+        let mut operation = script_operation("", 10.0);
+        operation["effect"] = serde_json::json!("read");
+        operation["payload"] = serde_json::json!({"kind":"file_download","path":path});
+        if guarded {
+            operation["payload"]["agent_send"] = serde_json::json!(true);
+        }
+        routes.extend([
+            (
+                format!("GET {run}/operations"),
+                "200 OK",
+                serde_json::json!([operation]).to_string(),
+            ),
+            (format!("GET {run}/operations"), "200 OK", "[]".into()),
+            (
+                format!("POST {run}/operations/{OPERATION_ID}/start"),
+                "204 No Content",
+                String::new(),
+            ),
+            (
+                format!("POST {run}/operations/{OPERATION_ID}/result"),
+                "404 Not Found",
+                "{}".into(),
+            ),
+        ]);
+        let api = RoutedApi::start(routes);
+        let mut child = assignment_worker(&api, home.path(), "/usr/bin:/bin")
+            .spawn()
+            .unwrap();
+        let result = api.operation_results.recv_timeout(Duration::from_secs(15));
+        child.kill().ok();
+        child.wait().unwrap();
+        let body = result.unwrap_or_else(|_| {
+            panic!(
+                "missing worker result for {path}: {:?}",
+                api.requests.lock().unwrap()
+            )
+        });
+        assert_eq!(body["result"]["status_code"], expected, "{path}: {body}");
+    }
 }

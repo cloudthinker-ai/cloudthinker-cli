@@ -610,6 +610,13 @@ fn build_call(
     raw_path: Option<String>,
     workspace: Option<&str>,
 ) -> Result<PublicCall, CtError> {
+    let query = match raw_path {
+        Some(_) => raw_query(
+            op,
+            matches.get_many::<String>(ARG_QUERY).into_iter().flatten(),
+        )?,
+        None => typed_query(op, matches),
+    };
     let path = match raw_path {
         Some(path) => path,
         None => {
@@ -625,11 +632,6 @@ fn build_call(
             op.fill_path(workspace_id.as_deref(), &values)
                 .map_err(|e| CtError::Usage(e.to_string()))?
         }
-    };
-    let query = match matches.try_get_many::<String>(ARG_QUERY) {
-        Ok(Some(raw)) => raw_query(op, raw)?,
-        Ok(None) => Vec::new(),
-        Err(_) => typed_query(op, matches),
     };
     let body = BodyInput {
         raw: match matches.try_get_one::<String>(ARG_BODY).ok().flatten() {

@@ -1,6 +1,6 @@
 # Call the CloudThinker public API
 
-Use this module to read or change workspace data through the public API: incidents and signals, reviews, Review Issues and releases, Optimize Issues, Cyber apps and findings, Connections, runs and pending approvals.
+Use this module to read or change workspace data through the public API: incidents and signals, reviews, Review Issues and releases, Optimize Issues, Cyber apps and findings, Library pages and files, Connections, runs and pending approvals.
 Establish the host and workspace with `cloudthinker whoami` first.
 
 ## Find the operation
@@ -56,6 +56,19 @@ cloudthinker chat runs create --body @run.json --key retry-1
 - Every write carries an `Idempotency-Key`. Pass your own with `--key` and reuse it to retry an uncertain write safely; never retry a write without it.
 - `412` means the resource changed since you read it: get it again, check the change still makes sense, then retry with the new ETag.
 - A write runs when the token's role and the user's current workspace role both allow it. An operation that asks first (every delete by default) refuses with exit 2 when no terminal can answer. Confirm the exact action with the user, then run it again with `--yes`.
+
+## Library
+
+```bash
+cloudthinker library items list --search "payment retry"   # names and text, in every folder
+cloudthinker library items list --folder-id "$FOLDER_ID"   # one folder; without it, the top-level folders
+cloudthinker library items get "$ITEM_ID"                  # text and the ETag
+cloudthinker library items create --body @page.json        # {"kind":"page","name":"Payments.md","folder_id":"...","text":"..."}
+cloudthinker library items update "$ITEM_ID" --body @text.json --etag "$ETAG"
+```
+
+- Search before you create, and update the page that already covers the topic. A page or file whose name is taken in the folder is saved with a number at the end.
+- `update` replaces the whole text and keeps the history. Get the item again after `412` or `409`. One update can change up to 256 KB. Folders, Artifacts and binary files cannot be updated.
 
 ## Errors
 

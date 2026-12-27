@@ -1,3 +1,13 @@
+## [0.13.22]
+
+- API list commands now send their filters. Released builds dropped `--status`, `--limit`, `--search` and every other typed option without an error, so the default list came back (APT-6921).
+- `cloudthinker library items list`, `get`, `create` and `update` search, read and save Library pages and files, and `cloudthinker --skill api` shows agents how (APT-6919). The commands appear when the server you use supports them.
+- Also ships the unpublished 0.13.21: Workers refuse symbolic links when an agent sends a file (APT-6891).
+
+## [0.13.21]
+
+- Workers refuse symbolic links when an agent sends a file (APT-6891).
+
 ## [0.13.20]
 
 - CLI error recovery now gives actionable next steps without dead ends: `chat` prints the server's workspace/organization BYOK guidance on model authentication failures; persistent 5xx errors point to `cloudthinker doctor --report`; `doctor --report` routes saved reports to your install administrator on self-hosted installs instead of `support@cloudthinker.io`; workspace-access errors under `CLOUDTHINKER_TOKEN` tell you to update the token instead of passing `--workspace`; `login --token` exits 3 without a crash report when a token reaches zero workspaces and gives a next step when rejected; PKCE browser login failures keep `--url`; `worker outpost archive` blockers point to the Settings > Sandboxes removal dialog and mention workspace admins only for restricted runs; worker target mismatches exit 2 naming the matching self-hosted sandbox ID; and `worker doctor`, the egress proxy, and worker credential messages reflect self-hosted sandbox ownership and Settings > Sandboxes (APT-6486).

@@ -286,7 +286,15 @@ impl WorkdirExecutor {
             Err(code) => (
                 json!({"status":"error","error":{"code":code,"message":code},"message":code}),
                 None,
-                422,
+                match &envelope.payload {
+                    api::Payload::FileDownload(_) => match code {
+                        "FILE_TOO_LARGE" => 413,
+                        "FILE_NOT_FOUND" | "FILE_NOT_REGULAR" => 404,
+                        "TRUSTED_ROOT_REJECTED" => 403,
+                        _ => 500,
+                    },
+                    _ => 422,
+                },
                 api::WorkerOperationResultState::Failed,
             ),
         };
@@ -419,8 +427,7 @@ impl WorkdirExecutor {
                         files::content(&dir, request).map(|v| (v, None))
                     }
                     api::Payload::FileDownload(request) => {
-                        files::read(&dir, &request.path, files::MAX_BYTES)
-                            .map(|v| (Value::Null, Some(v)))
+                        files::download(&dir, request).map(|v| (Value::Null, Some(v)))
                     }
                     _ => Err("EXECUTOR_OPERATION_UNSUPPORTED"),
                 })

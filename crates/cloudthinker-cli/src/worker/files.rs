@@ -38,6 +38,40 @@ pub fn relative(path: &str) -> Result<&Path, &'static str> {
     })
 }
 
+pub fn download(dir: &Dir, request: &api::FileDownload) -> Result<Vec<u8>, &'static str> {
+    if !request.agent_send {
+        return read(dir, &request.path, MAX_BYTES);
+    }
+    use rustix::fs::{Mode, OFlags, openat};
+    let path = relative(&request.path)?;
+    let name = path.file_name().ok_or("FILE_NOT_REGULAR")?;
+    let mut parent = rustix::io::dup(dir).map_err(|e| io_error(e.into()))?;
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for part in path.parent().ok_or("FILE_NOT_REGULAR")?.components() {
+        parent = openat(
+            &parent,
+            part.as_os_str(),
+            flags | OFlags::DIRECTORY,
+            Mode::empty(),
+        )
+        .map_err(|_| "FILE_NOT_FOUND")?;
+    }
+    let fd = openat(&parent, name, flags | OFlags::NONBLOCK, Mode::empty())
+        .map_err(|_| "FILE_NOT_FOUND")?;
+    let file = std::fs::File::from(fd);
+    if !file.metadata().map_err(io_error)?.is_file() {
+        return Err("FILE_NOT_REGULAR");
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() > MAX_BYTES {
+        return Err("FILE_TOO_LARGE");
+    }
+    Ok(bytes)
+}
+
 pub fn read(dir: &Dir, path: &str, limit: usize) -> Result<Vec<u8>, &'static str> {
     let bytes = read_prefix(dir, path, limit.min(MAX_BYTES) + 1)?;
     if bytes.len() > limit.min(MAX_BYTES) {

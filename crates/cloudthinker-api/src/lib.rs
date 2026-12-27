@@ -10520,6 +10520,8 @@ pub mod types {
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     #[serde(deny_unknown_fields)]
     pub struct FileDownload {
+        #[serde(default)]
+        pub agent_send: bool,
         pub kind: FileDownloadKind,
         pub path: ::std::string::String,
     }
