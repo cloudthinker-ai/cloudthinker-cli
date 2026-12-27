@@ -1884,6 +1884,13 @@ enum VaultSub {
         #[arg(long, help = "Store as a plain (non-secret) configuration value.")]
         plain: bool,
         #[arg(
+            long = "allowed-hosts",
+            value_delimiter = ',',
+            value_name = "HOST",
+            help = "Public hostnames this secret may be sent to (e.g. api.stripe.com,*.acme.dev). Required for secret keys when host limits are enabled."
+        )]
+        allowed_hosts: Vec<String>,
+        #[arg(
             long,
             short = 'y',
             help = "Overwrite an existing key without prompting."
@@ -1905,6 +1912,13 @@ enum VaultSub {
             help = "Target Vault scope: personal or shared."
         )]
         scope: VaultWriteScopeArg,
+        #[arg(
+            long = "allowed-hosts",
+            value_delimiter = ',',
+            value_name = "HOST",
+            help = "Public hostnames applied to imported secret keys (e.g. api.stripe.com,*.acme.dev)."
+        )]
+        allowed_hosts: Vec<String>,
         #[arg(
             long,
             help = "Preview creates and overwrites without writing to Vault."
@@ -3207,6 +3221,7 @@ async fn run_command(
                 from_env,
                 description,
                 plain,
+                allowed_hosts,
                 yes: set_yes,
                 json,
             } => {
@@ -3224,6 +3239,7 @@ async fn run_command(
                         from_env: from_env.as_deref(),
                         description: description.as_deref(),
                         plain,
+                        allowed_hosts: &allowed_hosts,
                         yes: yes || set_yes,
                         json: wants_json(json, output_format),
                     },
@@ -3233,6 +3249,7 @@ async fn run_command(
             VaultSub::Import {
                 path,
                 scope,
+                allowed_hosts,
                 dry_run,
                 yes: import_yes,
                 json,
@@ -3247,6 +3264,7 @@ async fn run_command(
                     commands::vault::ImportOptions {
                         path: &path,
                         scope,
+                        allowed_hosts: &allowed_hosts,
                         dry_run,
                         yes: yes || import_yes,
                         json: wants_json(json, output_format),

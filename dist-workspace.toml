@@ -15,7 +15,7 @@ x86_64-unknown-linux-gnu = "2.17"
 aarch64-unknown-linux-gnu = "2.17"
 
 [dist.github-custom-runners]
-aarch64-apple-darwin = "macos-15"
+aarch64-apple-darwin = "macos-26"
 
 [[dist.extra-artifacts]]
 build = ["bash", "agent-cli/scripts/release-artifacts.sh"]

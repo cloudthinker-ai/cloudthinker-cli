@@ -7821,6 +7821,15 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct ConnectionSetupScriptVariant {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub action_label: ::std::option::Option<::std::string::String>,
+        pub id: ::std::string::String,
+        pub label: ::std::string::String,
+        pub script: ::std::string::String,
+    }
+
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     pub struct ConnectionSetupStep {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub action_label: ::std::option::Option<::std::string::String>,
@@ -7828,6 +7837,8 @@ pub mod types {
         pub field_key: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub script: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub script_variants: ::std::vec::Vec<ConnectionSetupScriptVariant>,
         pub title: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub url: ::std::option::Option<::std::string::String>,

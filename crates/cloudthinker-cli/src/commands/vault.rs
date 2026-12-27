@@ -28,17 +28,25 @@ pub async fn run_list(
         Ok(listed) => {
             let spec = TableSpec {
                 name: "vault_keys",
-                columns: &["KEY", "SCOPE", "KIND", "DESCRIPTION"],
+                columns: &["KEY", "SCOPE", "KIND", "ALLOWED HOSTS", "DESCRIPTION"],
                 rows: listed
                     .keys
                     .iter()
                     .map(|row| {
                         let kind = if row.is_secret { "secret" } else { "plain" };
+                        let hosts = if !row.allowed_hosts.is_empty() {
+                            row.allowed_hosts.join(", ")
+                        } else if row.is_secret {
+                            "Needs hosts".into()
+                        } else {
+                            "-".into()
+                        };
                         let desc = row.description.as_deref().unwrap_or("-");
                         vec![
                             row.key.clone(),
                             row.scope.label().into(),
                             kind.into(),
+                            hosts,
                             desc.into(),
                         ]
                     })
@@ -59,6 +67,7 @@ pub struct SetOptions<'a> {
     pub from_env: Option<&'a str>,
     pub description: Option<&'a str>,
     pub plain: bool,
+    pub allowed_hosts: &'a [String],
     pub yes: bool,
     pub json: bool,
 }
@@ -99,6 +108,11 @@ pub async fn run_set(base_url: &str, workspace: Option<&str>, options: SetOption
         }
     }
     let is_secret = if options.plain { Some(false) } else { None };
+    let allowed_hosts = if options.allowed_hosts.is_empty() {
+        None
+    } else {
+        Some(options.allowed_hosts)
+    };
     let result = client
         .set_vault_key(
             options.scope,
@@ -106,6 +120,7 @@ pub async fn run_set(base_url: &str, workspace: Option<&str>, options: SetOption
             &value,
             options.description,
             is_secret,
+            allowed_hosts,
         )
         .await;
     render_fetched(result, options.json, |saved| {
@@ -207,6 +222,7 @@ fn check_value_size(value: String) -> Result<String, CtError> {
 pub struct ImportOptions<'a> {
     pub path: &'a Path,
     pub scope: VaultScope,
+    pub allowed_hosts: &'a [String],
     pub dry_run: bool,
     pub yes: bool,
     pub json: bool,
@@ -266,10 +282,21 @@ pub async fn run_import(
         VaultScope::Personal => VaultListScope::Personal,
         VaultScope::Shared => VaultListScope::Shared,
     };
-    let existing: BTreeSet<String> = match client.list_vault_keys(list_scope, None).await {
-        Ok(listed) => listed.keys.into_iter().map(|row| row.key).collect(),
-        Err(error) => return exit::report(&error),
-    };
+    let (existing, existing_plain): (BTreeSet<String>, BTreeSet<String>) =
+        match client.list_vault_keys(list_scope, None).await {
+            Ok(listed) => {
+                let mut all = BTreeSet::new();
+                let mut plain = BTreeSet::new();
+                for row in listed.keys {
+                    if !row.is_secret {
+                        plain.insert(row.key.clone());
+                    }
+                    all.insert(row.key);
+                }
+                (all, plain)
+            }
+            Err(error) => return exit::report(&error),
+        };
     let mut to_create = Vec::new();
     let mut to_update = Vec::new();
     for (key, _) in &entries {
@@ -339,8 +366,23 @@ pub async fn run_import(
             }
         };
         let is_existing = existing.contains(&key);
+        let is_existing_plain = existing_plain.contains(&key);
+        let (is_secret, allowed_hosts) = if is_existing_plain {
+            (Some(false), None)
+        } else if options.allowed_hosts.is_empty() {
+            (None, None)
+        } else {
+            (None, Some(options.allowed_hosts))
+        };
         match client
-            .set_vault_key(options.scope, &key, &checked, None, None)
+            .set_vault_key(
+                options.scope,
+                &key,
+                &checked,
+                None,
+                is_secret,
+                allowed_hosts,
+            )
             .await
         {
             Ok(_) => {

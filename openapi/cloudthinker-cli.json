@@ -4172,6 +4172,34 @@
         "title": "ConnectionRecoveryAction",
         "type": "string"
       },
+      "ConnectionSetupScriptVariant": {
+        "properties": {
+          "action_label": {
+            "nullable": true,
+            "title": "Action Label",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "script"
+        ],
+        "title": "ConnectionSetupScriptVariant",
+        "type": "object"
+      },
       "ConnectionSetupStep": {
         "properties": {
           "action_label": {
@@ -4188,6 +4216,13 @@
             "nullable": true,
             "title": "Script",
             "type": "string"
+          },
+          "script_variants": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionSetupScriptVariant"
+            },
+            "title": "Script Variants",
+            "type": "array"
           },
           "title": {
             "title": "Title",

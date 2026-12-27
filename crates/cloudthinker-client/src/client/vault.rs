@@ -37,6 +37,7 @@ pub struct VaultKeyView {
     pub is_secret: bool,
     pub description: Option<String>,
     pub overrides_shared: bool,
+    pub allowed_hosts: Vec<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -74,6 +75,8 @@ struct SharedKeyWire {
     key: String,
     description: Option<String>,
     is_secret: bool,
+    #[serde(default)]
+    allowed_hosts: Vec<String>,
     updated_at: DateTime<Utc>,
 }
 
@@ -89,6 +92,8 @@ struct PersonalKeyWire {
     description: Option<String>,
     is_secret: bool,
     overrides_shared: bool,
+    #[serde(default)]
+    allowed_hosts: Vec<String>,
     updated_at: DateTime<Utc>,
 }
 
@@ -99,6 +104,8 @@ struct ReplaceBody<'a> {
     description: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_secret: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allowed_hosts: Option<&'a [String]>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,6 +261,7 @@ impl CtClient {
                     is_secret: row.is_secret,
                     description: row.description,
                     overrides_shared: row.overrides_shared,
+                    allowed_hosts: row.allowed_hosts,
                     updated_at: row.updated_at,
                 });
             }
@@ -279,6 +287,7 @@ impl CtClient {
                     is_secret: row.is_secret,
                     description: row.description,
                     overrides_shared: false,
+                    allowed_hosts: row.allowed_hosts,
                     updated_at: row.updated_at,
                 });
             }
@@ -296,6 +305,7 @@ impl CtClient {
         value: &str,
         description: Option<&str>,
         is_secret: Option<bool>,
+        allowed_hosts: Option<&[String]>,
     ) -> CtResult<VaultSetOutcome> {
         validate_vault_key(key)?;
         if value.is_empty() {
@@ -312,6 +322,7 @@ impl CtClient {
             value,
             description,
             is_secret,
+            allowed_hosts,
         })
         .map_err(|e| CtError::Protocol(format!("failed to encode Vault payload: {e}")))?;
         let (_, body) = self
@@ -370,7 +381,7 @@ fn parse_error_message(body: &str) -> Option<String> {
 mod tests {
     use std::sync::Arc;
 
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -410,6 +421,7 @@ mod tests {
                     "description": "Personal OpenRouter",
                     "is_secret": true,
                     "overrides_shared": false,
+                    "allowed_hosts": ["openrouter.ai"],
                     "created_at": "2026-12-14T00:00:00Z",
                     "updated_at": "2026-12-14T00:00:00Z"
                 }],
@@ -437,6 +449,9 @@ mod tests {
             .and(path(format!(
                 "/api/v1/workspaces/{WS}/credentials/personal/OPENROUTER_API_KEY"
             )))
+            .and(body_partial_json(serde_json::json!({
+                "allowed_hosts": ["openrouter.ai"]
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "id": Uuid::from_u128(100),
                 "key": "OPENROUTER_API_KEY",
@@ -465,7 +480,9 @@ mod tests {
             .expect("list");
         assert_eq!(listed.keys.len(), 2);
         assert_eq!(listed.keys[0].scope, VaultScope::Personal);
+        assert_eq!(listed.keys[0].allowed_hosts, vec!["openrouter.ai"]);
         assert_eq!(listed.keys[1].scope, VaultScope::Shared);
+        assert!(listed.keys[1].allowed_hosts.is_empty());
 
         let saved = client
             .set_vault_key(
@@ -474,6 +491,7 @@ mod tests {
                 "sk-or-v1-secret",
                 Some("Personal OpenRouter"),
                 None,
+                Some(&["openrouter.ai".to_string()]),
             )
             .await
             .expect("set");
