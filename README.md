@@ -572,6 +572,11 @@ cloudthinker review watch <MR_URL> --fail-on high
 
 Run `cloudthinker review status <MR_URL> --json` to see up to 20 attempts, their phase times, and recorded retry bookings.
 
+Except for `review setup`, every `cloudthinker review` command in this section treats
+`--format json` the same as `--json`. Any other `--format` value or `--quiet` exits 2 before
+the review or a request starts, even with `--json`. A saved `default.format`, or
+`format` in `.cloudthinker.yaml`, does not change their output.
+
 ## Policy files
 
 Export your workspace's Policy, edit the file, and preview its changes before applying:
@@ -582,7 +587,8 @@ cloudthinker policy import policy.yaml
 cloudthinker policy import policy.yaml --apply --json
 ```
 
-Export without `--output` prints only YAML. An output file must not exist;
+Export without `--output` prints only YAML by default, or JSON with `--format json`
+or `--json`. Other `--format` values and `--quiet` exit 2. An output file must not exist;
 the CLI publishes it privately after the download completes. Relative paths
 use your current directory, and parent directories must already exist.
 

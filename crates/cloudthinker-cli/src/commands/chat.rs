@@ -172,11 +172,10 @@ pub async fn run_prompt(options: PromptOptions<'_>) -> ExitCode {
         &client,
         WaitOptions {
             run_id,
-            json: options.json,
             timeout_secs: options.timeout_secs,
             resume: &format!("cloudthinker chat status {run_id}"),
             decide_here: !options.json && confirm::interactive(),
-            suppress_answer_stdout: false,
+            finish: FinishOptions::plain(options.json),
         },
         interrupted,
     )
@@ -202,6 +201,7 @@ async fn stream_and_finish(
     let started = Instant::now();
     let timeout = Duration::from_secs(timeout_secs);
     let mut streamed_any_text = false;
+    let mut stream_errors: Vec<String> = Vec::new();
     let mut interrupted_signal = false;
 
     let stream_fut = async {
@@ -233,6 +233,7 @@ async fn stream_and_finish(
                         }
                         ChatStreamEvent::Error { message } => {
                             output::eprintln_error(&message);
+                            stream_errors.push(output::terminal_text(&message));
                         }
                         ChatStreamEvent::Interrupt | ChatStreamEvent::Complete => {}
                     }
@@ -273,21 +274,19 @@ async fn stream_and_finish(
         return ExitCode::Interrupted;
     }
 
+    let finish = FinishOptions {
+        json,
+        suppress_answer_stdout: streamed_any_text,
+        compact_ndjson: json,
+        reported_errors: &stream_errors,
+    };
     match outcome {
-        Some(Ok(Ok(StreamOutcome::Failed))) => {
-            if streamed_any_text && !json {
-                let _ = output::print_text("\n");
-            }
-            ExitCode::JobFailed
-        }
-        Some(Ok(Ok(StreamOutcome::Completed))) => {
+        Some(Ok(Ok(StreamOutcome::Completed | StreamOutcome::Failed))) => {
             if streamed_any_text && !json {
                 let _ = output::print_text("\n");
             }
             match client.get_run(run_id).await {
-                Ok(view) if view.status.is_terminal() => {
-                    finish_with_mode(&view, json, streamed_any_text, json)
-                }
+                Ok(view) if view.status.is_terminal() => finish_run(&view, finish),
                 Ok(_) => {
                     let remaining = timeout_secs
                         .saturating_sub(started.elapsed().as_secs())
@@ -296,11 +295,10 @@ async fn stream_and_finish(
                         client,
                         WaitOptions {
                             run_id,
-                            json,
                             timeout_secs: remaining,
                             resume: &format!("cloudthinker chat status {run_id}"),
                             decide_here: !json && confirm::interactive(),
-                            suppress_answer_stdout: streamed_any_text,
+                            finish,
                         },
                         listen_for_interrupt(),
                     )
@@ -333,11 +331,10 @@ async fn stream_and_finish(
                 client,
                 WaitOptions {
                     run_id,
-                    json,
                     timeout_secs: remaining,
                     resume: &format!("cloudthinker chat status {run_id}"),
                     decide_here: !json && confirm::interactive(),
-                    suppress_answer_stdout: streamed_any_text,
+                    finish,
                 },
                 listen_for_interrupt(),
             )
@@ -375,11 +372,10 @@ pub(crate) fn listen_for_interrupt() -> Interrupted {
 
 struct WaitOptions<'a> {
     run_id: Uuid,
-    json: bool,
     timeout_secs: u64,
     resume: &'a str,
     decide_here: bool,
-    suppress_answer_stdout: bool,
+    finish: FinishOptions<'a>,
 }
 
 async fn wait_for_run(
@@ -391,7 +387,13 @@ async fn wait_for_run(
     let outcome = tokio::select! {
         outcome = tokio::time::timeout(
             timeout,
-            watch_run(client, options.run_id, options.json, options.decide_here, timeout),
+            watch_run(
+                client,
+                options.run_id,
+                options.finish.json,
+                options.decide_here,
+                timeout,
+            ),
         ) => outcome,
         () = interrupted => {
             output::progress(&format!(
@@ -403,7 +405,7 @@ async fn wait_for_run(
     };
 
     match outcome {
-        Ok(Ok(view)) => finish_with_options(&view, options.json, options.suppress_answer_stdout),
+        Ok(Ok(view)) => finish_run(&view, options.finish),
         Ok(Err(CtError::Timeout(_))) | Err(_) => {
             output::progress(&format!(
                 "Timed out. The run continues server-side — resume with: {}",
@@ -588,11 +590,10 @@ pub async fn run_status(
             &client,
             WaitOptions {
                 run_id,
-                json,
                 timeout_secs,
                 resume: &format!("cloudthinker chat status {run_id} --wait"),
                 decide_here: false,
-                suppress_answer_stdout: false,
+                finish: FinishOptions::plain(json),
             },
             listen_for_interrupt(),
         )
@@ -712,16 +713,38 @@ pub async fn run_list(
     }
 }
 
-fn finish_with_options(view: &RunView, json: bool, suppress_answer_stdout: bool) -> ExitCode {
-    finish_with_mode(view, json, suppress_answer_stdout, false)
-}
-
-fn finish_with_mode(
-    view: &RunView,
+#[derive(Clone, Copy)]
+struct FinishOptions<'a> {
     json: bool,
     suppress_answer_stdout: bool,
     compact_ndjson: bool,
-) -> ExitCode {
+    reported_errors: &'a [String],
+}
+
+impl FinishOptions<'_> {
+    fn plain(json: bool) -> Self {
+        Self {
+            json,
+            suppress_answer_stdout: false,
+            compact_ndjson: false,
+            reported_errors: &[],
+        }
+    }
+
+    fn already_reported(&self, reason: &str) -> bool {
+        !self.reported_errors.is_empty()
+            && (reason == "the run failed"
+                || self.reported_errors.iter().any(|error| error == reason))
+    }
+}
+
+fn finish_run(view: &RunView, options: FinishOptions<'_>) -> ExitCode {
+    let FinishOptions {
+        json,
+        suppress_answer_stdout,
+        compact_ndjson,
+        ..
+    } = options;
     if json {
         let emitted = if compact_ndjson {
             serde_json::to_string(&ChatEnvelope::from_view(view))
@@ -751,7 +774,10 @@ fn finish_with_mode(
         }
         RunStatus::Failed => {
             if !json {
-                output::eprintln_error(&output::run_failure_message(view));
+                let reason = output::run_failure_message(view);
+                if !options.already_reported(&reason) {
+                    output::eprintln_error(&reason);
+                }
             }
             ExitCode::JobFailed
         }

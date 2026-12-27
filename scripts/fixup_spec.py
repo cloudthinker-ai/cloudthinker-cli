@@ -142,19 +142,57 @@ def _normalize_error_responses(spec: dict) -> None:
                     responses.pop(status)
 
 
-def _require_discriminator_tags(spec: dict) -> None:
-    schemas = spec.get("components", {}).get("schemas", {})
+def _require_tags_for_discriminator(schemas: dict[str, object], container: dict[str, object]) -> None:
+    discriminator = container.get("discriminator")
+    if not isinstance(discriminator, dict):
+        return
+    key = discriminator.get("propertyName")
+    if not isinstance(key, str) or not key:
+        return
+    references: list[str] = []
+    mapping = discriminator.get("mapping")
+    if isinstance(mapping, dict) and mapping:
+        references = [ref for ref in mapping.values() if isinstance(ref, str)]
+    else:
+        for combinator in ("oneOf", "anyOf"):
+            members = container.get(combinator)
+            if isinstance(members, list):
+                references.extend(
+                    member["$ref"]
+                    for member in members
+                    if isinstance(member, dict) and isinstance(member.get("$ref"), str)
+                )
+    for reference in references:
+        variant = schemas.get(reference.rsplit("/", 1)[-1])
+        if not isinstance(variant, dict):
+            continue
+        properties = variant.get("properties")
+        tag = properties.get(key) if isinstance(properties, dict) else None
+        if not isinstance(tag, dict):
+            continue
+        enum_values = tag.get("enum")
+        if isinstance(enum_values, list) and len(enum_values) == 1 and tag.get("default") in enum_values:
+            tag.pop("default")
+            required = variant.setdefault("required", [])
+            if isinstance(required, list) and key not in required:
+                required.append(key)
+
+
+def _require_discriminator_tags(spec: dict[str, object]) -> None:
+    components = spec.get("components")
+    schemas = components.get("schemas") if isinstance(components, dict) else None
+    if not isinstance(schemas, dict):
+        return
     for schema in schemas.values():
-        for field in schema.get("properties", {}).values():
-            discriminator = field.get("discriminator", {})
-            key = discriminator.get("propertyName")
-            for reference in discriminator.get("mapping", {}).values():
-                variant = schemas[reference.rsplit("/", 1)[-1]]
-                tag = variant.get("properties", {}).get(key, {})
-                if tag.get("default") in tag.get("enum", []) and len(tag["enum"]) == 1:
-                    tag.pop("default")
-                    if key not in variant.setdefault("required", []):
-                        variant["required"].append(key)
+        if not isinstance(schema, dict):
+            continue
+        _require_tags_for_discriminator(schemas, schema)
+        properties = schema.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        for field in properties.values():
+            if isinstance(field, dict):
+                _require_tags_for_discriminator(schemas, field)
 
 
 _CONSTRAINT_KEYWORDS = ("enum", "pattern", "minLength", "maxLength")

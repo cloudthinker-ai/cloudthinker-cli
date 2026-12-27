@@ -186,7 +186,12 @@ async fn log_in(base_url: &str, options: LoginOptions) -> ExitCode {
         let _ = open::that(&url);
     }
 
-    let waited = offering_copy(offer_copy, url.as_str(), loopback.wait_for_code(LOGIN_WAIT)).await;
+    let waited = offering_copy(
+        offer_copy,
+        url.as_str(),
+        loopback.wait_for_code(LOGIN_WAIT, base_url),
+    )
+    .await;
     let code = match waited {
         None => return ExitCode::Interrupted,
         Some(Ok(code)) => code,
@@ -602,5 +607,4 @@ mod tests {
             "a failed store.save must not report login success"
         );
     }
-
 }

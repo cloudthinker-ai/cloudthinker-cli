@@ -9,6 +9,8 @@ import type { ScheduleStore } from "./schedule-store.ts";
 import type { IsolationMode, ScheduledSubagent, SubagentType, ThinkingLevel } from "./types.ts";
 import { errorText } from "./error-text.ts";
 
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+
 export type ScheduleChangeEvent =
   | { type: "added"; job: ScheduledSubagent }
   | { type: "removed"; jobId: string }
@@ -32,6 +34,7 @@ export interface NewJobInput {
 export class SubagentScheduler {
   private jobs = new Map<string, Cron>();
   private intervals = new Map<string, NodeJS.Timeout>();
+  private runningJobs = new Set<string>();
   private store: ScheduleStore | undefined;
   private pi: ExtensionAPI | undefined;
   private ctx: ExtensionContext | undefined;
@@ -53,6 +56,7 @@ export class SubagentScheduler {
     this.jobs.clear();
     for (const t of this.intervals.values()) clearTimeout(t);
     this.intervals.clear();
+    this.runningJobs.clear();
     this.store = undefined;
     this.pi = undefined;
     this.ctx = undefined;
@@ -122,36 +126,97 @@ export class SubagentScheduler {
 
   getNextRun(jobId: string): string | undefined {
     const cron = this.jobs.get(jobId);
-    if (cron) return cron.nextRun()?.toISOString();
+    if (cron) {
+      const next = cron.nextRun();
+      return next && !Number.isNaN(next.getTime()) ? next.toISOString() : undefined;
+    }
     const job = this.store?.get(jobId);
     if (!job?.enabled) return undefined;
     if (job.scheduleType === "once") return job.schedule;
     if (job.scheduleType === "interval" && job.intervalMs) {
-      const base = job.lastRun ? new Date(job.lastRun).getTime() : Date.now();
-      return new Date(base + job.intervalMs).toISOString();
+      const parsedBase = job.lastRun ? new Date(job.lastRun).getTime() : Date.now();
+      const base = Number.isNaN(parsedBase) ? Date.now() : parsedBase;
+      const next = new Date(base + job.intervalMs);
+      return Number.isNaN(next.getTime()) ? undefined : next.toISOString();
     }
     return undefined;
   }
 
 
+  private scheduleDelayed(jobId: string, delayMs: number, onFire: () => void): void {
+    const remaining = Math.max(0, delayMs);
+    if (remaining > MAX_TIMEOUT_MS) {
+      const targetTime = Date.now() + remaining;
+      const t = setTimeout(() => {
+        if (!this.intervals.has(jobId)) return;
+        this.intervals.delete(jobId);
+        this.scheduleDelayed(jobId, targetTime - Date.now(), onFire);
+      }, MAX_TIMEOUT_MS);
+      this.intervals.set(jobId, t);
+      return;
+    }
+    const t = setTimeout(() => {
+      if (!this.intervals.has(jobId)) return;
+      this.intervals.delete(jobId);
+      onFire();
+    }, remaining);
+    this.intervals.set(jobId, t);
+  }
+
   private scheduleJob(job: ScheduledSubagent): void {
     const store = this.store;
     if (!store) return;
     try {
-      if (job.scheduleType === "interval" && job.intervalMs) {
-        const t = setInterval(() => this.executeJob(job.id), job.intervalMs);
-        this.intervals.set(job.id, t);
+      if (job.scheduleType === "interval" && job.intervalMs && job.intervalMs > 0) {
+        const intervalMs = job.intervalMs;
+        const scheduleNext = () => {
+          this.scheduleDelayed(job.id, intervalMs, () => {
+            if (!this.store) return;
+            let shouldReschedule = true;
+            try {
+              const current = this.store.get(job.id);
+              if (!current?.enabled) {
+                shouldReschedule = false;
+                return;
+              }
+              this.executeJob(job.id);
+            } catch (err) {
+              this.emit({ type: "error", jobId: job.id, error: errorText(err) });
+            } finally {
+              if (shouldReschedule && this.store && !this.intervals.has(job.id)) {
+                let stillEnabled = true;
+                try {
+                  stillEnabled = Boolean(this.store.get(job.id)?.enabled);
+                } catch (err) {
+                  this.emit({ type: "error", jobId: job.id, error: errorText(err) });
+                }
+                if (stillEnabled && this.store && !this.intervals.has(job.id)) {
+                  scheduleNext();
+                }
+              }
+            }
+          });
+        };
+        scheduleNext();
       } else if (job.scheduleType === "once") {
         const target = new Date(job.schedule).getTime();
         const delay = target - Date.now();
         if (delay > 0) {
-          const t = setTimeout(() => {
-            this.executeJob(job.id);
-            store.update(job.id, { enabled: false });
-            const updated = store.get(job.id);
-            if (updated) this.emit({ type: "updated", job: updated });
-          }, delay);
-          this.intervals.set(job.id, t);
+          this.scheduleDelayed(job.id, delay, () => {
+            try {
+              this.executeJob(job.id);
+            } catch (err) {
+              this.emit({ type: "error", jobId: job.id, error: errorText(err) });
+            } finally {
+              try {
+                store.update(job.id, { enabled: false });
+                const updated = store.get(job.id);
+                if (updated) this.emit({ type: "updated", job: updated });
+              } catch (err) {
+                this.emit({ type: "error", jobId: job.id, error: errorText(err) });
+              }
+            }
+          });
         } else {
           store.update(job.id, { enabled: false, lastStatus: "error" });
           this.emit({ type: "error", jobId: job.id, error: `Scheduled time ${job.schedule} is in the past` });
@@ -185,19 +250,22 @@ export class SubagentScheduler {
     const ctx = this.ctx;
     const manager = this.manager;
     if (!store || !pi || !ctx || !manager) return;
+    if (this.runningJobs.has(id)) return;
     const job = store.get(id);
     if (!job?.enabled) return;
 
-    store.update(id, { lastStatus: "running" });
-
-    let resolvedModel: any | undefined;
-    if (job.model) {
-      const r = resolveModel(job.model, ctx.modelRegistry);
-      if (typeof r !== "string") resolvedModel = r;
-    }
+    this.runningJobs.add(id);
 
     let agentId: string;
     try {
+      store.update(id, { lastStatus: "running" });
+
+      let resolvedModel: any | undefined;
+      if (job.model) {
+        const r = resolveModel(job.model, ctx.modelRegistry);
+        if (typeof r !== "string") resolvedModel = r;
+      }
+
       const dispatch = resolveSpawnType(job.subagent_type);
       if (!dispatch.ok) throw new Error(dispatch.message);
       agentId = manager.spawn(pi, ctx, dispatch.type, job.prompt, {
@@ -218,8 +286,11 @@ export class SubagentScheduler {
         },
       });
     } catch (err) {
+      this.runningJobs.delete(id);
       const error = errorText(err);
-      store.update(id, { lastRun: new Date().toISOString(), lastStatus: "error" });
+      try {
+        store.update(id, { lastRun: new Date().toISOString(), lastStatus: "error" });
+      } catch {}
       this.emit({ type: "error", jobId: id, error });
       return;
     }
@@ -227,14 +298,19 @@ export class SubagentScheduler {
     this.emit({ type: "fired", jobId: id, agentId, name: job.name });
 
     const finalize = (status: "success" | "error") => {
-      const next = this.getNextRun(id);
-      const current = store.get(id);
-      store.update(id, {
-        lastRun: new Date().toISOString(),
-        lastStatus: status,
-        runCount: (current?.runCount ?? 0) + 1,
-        nextRun: next,
-      });
+      this.runningJobs.delete(id);
+      try {
+        const next = this.getNextRun(id);
+        const current = store.get(id);
+        store.update(id, {
+          lastRun: new Date().toISOString(),
+          lastStatus: status,
+          runCount: (current?.runCount ?? 0) + 1,
+          nextRun: next,
+        });
+      } catch (err) {
+        this.emit({ type: "error", jobId: id, error: errorText(err) });
+      }
     };
 
     manager.awaitStartup(agentId)
@@ -288,7 +364,8 @@ export class SubagentScheduler {
       };
     }
     try {
-      new Cron(expr, () => {});
+      const cron = new Cron(expr, { paused: true });
+      cron.stop();
       return { valid: true };
     } catch (e) {
       return { valid: false, error: e instanceof Error ? e.message : "Invalid cron expression" };
@@ -298,13 +375,23 @@ export class SubagentScheduler {
   static parseRelativeTime(s: string): string | null {
     const m = s.match(/^\+(\d+)(s|m|h|d)$/);
     if (!m) return null;
-    const ms = parseInt(m[1]!, 10) * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
-    return new Date(Date.now() + ms).toISOString();
+    const amount = parseInt(m[1]!, 10);
+    if (amount <= 0) return null;
+    const ms = amount * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
+    if (!Number.isFinite(ms)) return null;
+    const target = new Date(Date.now() + ms);
+    if (Number.isNaN(target.getTime())) return null;
+    return target.toISOString();
   }
 
   static parseInterval(s: string): number | null {
     const m = s.match(/^(\d+)(s|m|h|d)$/);
     if (!m) return null;
-    return parseInt(m[1]!, 10) * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
+    const amount = parseInt(m[1]!, 10);
+    if (amount <= 0) return null;
+    const ms = amount * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
+    if (!Number.isFinite(ms)) return null;
+    if (Number.isNaN(new Date(Date.now() + ms).getTime())) return null;
+    return ms;
   }
 }

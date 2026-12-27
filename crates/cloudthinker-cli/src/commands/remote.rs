@@ -154,7 +154,7 @@ mod listing {
     }
 
     fn show_saved(saved: &[Saved], json: bool) -> Result<(), String> {
-        if json {
+        if crate::engine::render::wants_json_current(json) {
             return emit_json(&SavedMachines {
                 machines: saved
                     .iter()
@@ -187,7 +187,7 @@ mod listing {
     }
 
     fn show_agents(machine: &Machine, json: bool) -> Result<(), String> {
-        if json {
+        if crate::engine::render::wants_json_current(json) {
             return emit_json(&RunningAgents {
                 target: &machine.target,
                 agents: machine

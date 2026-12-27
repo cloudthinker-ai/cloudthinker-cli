@@ -974,8 +974,13 @@ impl CtClient {
                     .and_then(|token| token.workspace_id)
                     .map(|id| format!(" ({id})"))
                     .unwrap_or_default();
+                let switch_step = if self.store.source() == crate::CredentialSource::Environment {
+                    format!("set {TOKEN_ENV_VAR} to a token for that workspace")
+                } else {
+                    "pick another with --workspace".into()
+                };
                 CtError::WorkspaceAccess(format!(
-                    "You do not have access to this workspace{workspace}. Ask a workspace admin to add you, or pick another with --workspace.{}",
+                    "You do not have access to this workspace{workspace}. Ask a workspace admin to add you, or {switch_step}.{}",
                     reference_suffix(&detail)
                 ))
             }
@@ -1118,13 +1123,17 @@ pub(crate) fn device_code_expired(base_url: &str) -> CtError {
 }
 
 pub fn login_command(url: &str) -> String {
-    login_command_for(url, &crate::cli_config::effective_default_url())
+    server_command("login", url)
 }
 
-fn login_command_for(url: &str, effective_default: &str) -> String {
+pub fn server_command(command: &str, url: &str) -> String {
+    server_command_for(command, url, &crate::cli_config::effective_default_url())
+}
+
+fn server_command_for(command: &str, url: &str, effective_default: &str) -> String {
     match explicit_url_for(url, effective_default) {
-        Some(url) => format!("cloudthinker login --url {url}"),
-        None => "cloudthinker login".into(),
+        Some(url) => format!("cloudthinker {command} --url {}", crate::shell_word(&url)),
+        None => format!("cloudthinker {command}"),
     }
 }
 
@@ -1139,7 +1148,7 @@ fn explicit_url_for(url: &str, effective_default: &str) -> Option<String> {
         (Ok(_), Ok(parsed)) if matches!(parsed.path(), "" | "/") => {
             Some(parsed.origin().ascii_serialization())
         }
-        (Ok(_), Ok(_)) => Some(url.trim_end_matches('/').to_string()),
+        (Ok(_), Ok(parsed)) => Some(parsed.as_str().trim_end_matches('/').to_string()),
         _ => None,
     }
 }

@@ -222,9 +222,12 @@ impl CtClient {
                 let found: TokenView = serde_json::from_slice(&reply.body).map_err(|_| {
                     CtError::Protocol("the token check answered an unknown shape".into())
                 })?;
-                if found.workspace_ids.is_empty()
-                    || found.workspace_ids.len() > MAX_TOKEN_WORKSPACES
-                {
+                if found.workspace_ids.is_empty() {
+                    return Err(CtError::WorkspaceAccess(
+                        "This token reaches no workspace; ask a workspace admin to add you, or create a new token.".into(),
+                    ));
+                }
+                if found.workspace_ids.len() > MAX_TOKEN_WORKSPACES {
                     return Err(CtError::Protocol(format!(
                         "the token covers {} workspaces; expected 1 to {MAX_TOKEN_WORKSPACES}",
                         found.workspace_ids.len()
@@ -232,10 +235,22 @@ impl CtClient {
                 }
                 Ok(found)
             }
-            401 => Err(CtError::Auth(
-                "the server rejected this token; it may be revoked, expired or for another host"
-                    .into(),
-            )),
+            401 => {
+                let next = if self.store.source() == crate::CredentialSource::Environment {
+                    format!(
+                        "Check --url or set {} to a valid token.",
+                        crate::TOKEN_ENV_VAR
+                    )
+                } else {
+                    format!(
+                        "Check --url or create a new token, then run `{} --token`.",
+                        crate::login_command(&self.base_url)
+                    )
+                };
+                Err(CtError::Auth(format!(
+                    "the server rejected this token; it may be revoked, expired, or for another host. {next}"
+                )))
+            }
             status => {
                 check_redirect(&reply)?;
                 Err(reply_error(
@@ -274,7 +289,11 @@ impl CtClient {
             .public_send(&call, query, body, key.as_deref())
             .await
             .map_err(|error| self.reclassify(error))?;
-        check_status(&reply, &self.base_url)?;
+        check_status(
+            &reply,
+            &self.base_url,
+            self.store.source() == crate::CredentialSource::Environment,
+        )?;
         serde_json::from_slice(&reply.body).map_err(|_| {
             CtError::Protocol(format!(
                 "the public API answered {} with an unknown shape",
@@ -343,7 +362,11 @@ impl CtClient {
             let reply = self
                 .public_send(call, &query, body.as_deref(), idempotency_key.as_deref())
                 .await?;
-            check_status(&reply, &self.base_url)?;
+            check_status(
+                &reply,
+                &self.base_url,
+                self.store.source() == crate::CredentialSource::Environment,
+            )?;
             if !call.all_pages {
                 return done(reply);
             }
@@ -508,7 +531,7 @@ fn check_redirect(reply: &Reply) -> CtResult<()> {
     )))
 }
 
-fn check_status(reply: &Reply, origin: &str) -> CtResult<()> {
+fn check_status(reply: &Reply, origin: &str, env_token: bool) -> CtResult<()> {
     if (200..=299).contains(&reply.status) {
         return Ok(());
     }
@@ -518,10 +541,17 @@ fn check_status(reply: &Reply, origin: &str) -> CtResult<()> {
         CtError::Api {
             status,
             detail: Some(detail),
-        } if is_lost_workspace(status, &detail) => CtError::WorkspaceAccess(format!(
-            "The workspace does not exist, or you do not have access to it. Ask a workspace admin to add you, or pick another with --workspace.{}",
-            reference_suffix(&detail)
-        )),
+        } if is_lost_workspace(status, &detail) => {
+            let switch_step = if env_token {
+                format!("set {} to a token for that workspace", crate::TOKEN_ENV_VAR)
+            } else {
+                "pick another with --workspace".into()
+            };
+            CtError::WorkspaceAccess(format!(
+                "The workspace does not exist, or you do not have access to it. Ask a workspace admin to add you, or {switch_step}.{}",
+                reference_suffix(&detail)
+            ))
+        }
         other => other,
     })
 }
@@ -862,7 +892,7 @@ mod pagination_tests {
                 ResponseTemplate::new(404).set_body_json(json!({
                     "error": {"code": "workspace_not_found", "message": "gone"}
                 })),
-                "pick another with --workspace",
+                "set CLOUDTHINKER_TOKEN to a token for that workspace",
             ),
         ] {
             let server = MockServer::start().await;
@@ -889,9 +919,45 @@ mod pagination_tests {
             assert!(error.to_string().contains(expected), "got {error:?}");
             assert_eq!(
                 matches!(error, CtError::WorkspaceAccess(_)),
-                expected.contains("--workspace")
+                expected.contains("CLOUDTHINKER_TOKEN")
             );
         }
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/public/v1/workspaces/test/items"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "error": {"code": "workspace_not_found", "message": "gone"}
+            })))
+            .mount(&server)
+            .await;
+        let client = CtClient::new(
+            server.uri(),
+            Arc::new(MockTokenStore::new(Some(stored("fixture", "refresh")))),
+        )
+        .unwrap();
+        let call = PublicCall {
+            method: Method::Get,
+            path: "/v1/workspaces/test/items".into(),
+            query: Vec::new(),
+            body: BodyInput::default(),
+            idempotency_key: None,
+            if_match: None,
+            all_pages: false,
+        };
+        let error = client.public_call(&call).await.unwrap_err();
+        assert!(
+            matches!(error, CtError::WorkspaceAccess(_)),
+            "got {error:?}"
+        );
+        assert!(
+            error.to_string().contains("pick another with --workspace"),
+            "got {error:?}"
+        );
+        assert!(
+            !error.to_string().contains("CLOUDTHINKER_TOKEN"),
+            "got {error:?}"
+        );
     }
 
     #[tokio::test]

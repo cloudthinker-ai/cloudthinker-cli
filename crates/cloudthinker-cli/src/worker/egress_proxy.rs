@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
@@ -19,6 +19,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TUNNEL_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_CONNECTIONS: usize = 512;
 const RELOAD_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_ALLOWLIST_BYTES: usize = 1024 * 1024;
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 pub type ResolveFuture = Pin<Box<dyn Future<Output = io::Result<Vec<SocketAddr>>> + Send>>;
 pub type Resolver = Arc<dyn Fn(String, u16) -> ResolveFuture + Send + Sync>;
@@ -216,6 +218,138 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     !blocked.iter().any(|(net, prefix)| in_v6(ip, *net, *prefix))
 }
 
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    dev: u64,
+    ino: u64,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+    len: u64,
+}
+
+#[cfg(not(unix))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: std::time::SystemTime,
+    len: u64,
+}
+
+fn file_stamp(meta: &std::fs::Metadata) -> Option<FileStamp> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(FileStamp {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_sec: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+            len: meta.len(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(FileStamp {
+            modified: meta.modified().ok()?,
+            len: meta.len(),
+        })
+    }
+}
+
+fn open_allowlist_file(path: &std::path::Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags = rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC;
+        options.custom_flags(flags.bits().cast_signed());
+    }
+    options.open(path)
+}
+
+enum ReloadOutcome {
+    Unchanged,
+    Loaded(FileStamp, Arc<Vec<Pattern>>),
+    Failed,
+}
+
+fn read_bounded_allowlist<R: std::io::Read>(
+    reader: R,
+    expected_len: u64,
+    max_bytes: usize,
+) -> Option<String> {
+    use std::io::Read;
+
+    let max_u64 = max_bytes as u64;
+    if expected_len > max_u64 {
+        return None;
+    }
+    let cap = usize::try_from(expected_len)
+        .unwrap_or(max_bytes)
+        .min(max_bytes);
+    let mut bytes = Vec::with_capacity(cap);
+    if reader
+        .take(max_u64.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return None;
+    }
+    if bytes.len() > max_bytes || u64::try_from(bytes.len()).ok() != Some(expected_len) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn read_allowlist_from_file<F: FnOnce()>(
+    file: &mut std::fs::File,
+    cached_stamp: Option<FileStamp>,
+    before_read: F,
+) -> ReloadOutcome {
+    let Ok(meta) = file.metadata() else {
+        return ReloadOutcome::Failed;
+    };
+    if !meta.file_type().is_file() {
+        return ReloadOutcome::Failed;
+    }
+    let max_bytes = MAX_ALLOWLIST_BYTES as u64;
+    if meta.len() > max_bytes {
+        return ReloadOutcome::Failed;
+    }
+    let Some(stamp) = file_stamp(&meta) else {
+        return ReloadOutcome::Failed;
+    };
+    if cached_stamp == Some(stamp) {
+        return ReloadOutcome::Unchanged;
+    }
+    before_read();
+    let Some(text) = read_bounded_allowlist(&mut *file, meta.len(), MAX_ALLOWLIST_BYTES) else {
+        return ReloadOutcome::Failed;
+    };
+    let Ok(post_meta) = file.metadata() else {
+        return ReloadOutcome::Failed;
+    };
+    if !post_meta.file_type().is_file() || file_stamp(&post_meta) != Some(stamp) {
+        return ReloadOutcome::Failed;
+    }
+    ReloadOutcome::Loaded(stamp, Arc::new(parse_allowlist(&text)))
+}
+
+fn read_allowlist_if_changed(
+    path: &std::path::Path,
+    cached_stamp: Option<FileStamp>,
+) -> ReloadOutcome {
+    let Ok(mut file) = open_allowlist_file(path) else {
+        return ReloadOutcome::Failed;
+    };
+    read_allowlist_from_file(&mut file, cached_stamp, || {})
+}
+
 struct Allowlist {
     path: PathBuf,
     state: Mutex<AllowlistState>,
@@ -223,8 +357,25 @@ struct Allowlist {
 
 struct AllowlistState {
     checked: Option<Instant>,
-    stamp: Option<(SystemTime, u64)>,
+    stamp: Option<FileStamp>,
     patterns: Arc<Vec<Pattern>>,
+}
+
+impl AllowlistState {
+    fn apply_reload(&mut self, outcome: ReloadOutcome, now: Instant) {
+        match outcome {
+            ReloadOutcome::Unchanged => {}
+            ReloadOutcome::Loaded(stamp, patterns) => {
+                self.stamp = Some(stamp);
+                self.patterns = patterns;
+            }
+            ReloadOutcome::Failed => {
+                self.stamp = None;
+                self.patterns = Arc::new(Vec::new());
+            }
+        }
+        self.checked = Some(now);
+    }
 }
 
 impl Allowlist {
@@ -250,20 +401,8 @@ impl Allowlist {
         {
             return state.patterns.clone();
         }
-        state.checked = Some(Instant::now());
-        let stamp = std::fs::metadata(&self.path)
-            .ok()
-            .and_then(|m| Some((m.modified().ok()?, m.len())));
-        if stamp.is_none() {
-            state.stamp = None;
-            state.patterns = Arc::new(Vec::new());
-        } else if stamp != state.stamp {
-            state.patterns = Arc::new(match std::fs::read_to_string(&self.path) {
-                Ok(text) => parse_allowlist(&text),
-                Err(_) => Vec::new(),
-            });
-            state.stamp = stamp;
-        }
+        let outcome = read_allowlist_if_changed(&self.path, state.stamp);
+        state.apply_reload(outcome, Instant::now());
         state.patterns.clone()
     }
 }
@@ -298,7 +437,11 @@ async fn serve_with_limits(
             .map_err(io::Error::other)?;
         let (stream, _) = match listener.accept().await {
             Ok(accepted) => accepted,
-            Err(_) => continue,
+            Err(_) => {
+                drop(permit);
+                tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                continue;
+            }
         };
         let shared = shared.clone();
         tokio::spawn(async move {
@@ -350,7 +493,8 @@ impl Deny {
         match self {
             Deny::NotListed => format!(
                 "Blocked by the Worker egress policy: {host} is not on the allowlist. \
-                 Ask a workspace admin to add it."
+                 For your own self-hosted sandbox, add it under Settings > Sandboxes; \
+                 for a shared one, ask a workspace admin."
             ),
             Deny::Ip => {
                 "Blocked by the Worker egress policy: connect by host name, not by IP address."
@@ -447,6 +591,13 @@ async fn read_head<R: AsyncRead + Unpin>(stream: &mut R) -> io::Result<Option<He
     }
 }
 
+fn parse_port(raw: &str) -> Option<u16> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok()
+}
+
 fn split_authority(authority: &str, default_port: Option<u16>) -> Option<(String, u16)> {
     if authority.is_empty() || authority.contains('@') {
         return None;
@@ -454,16 +605,171 @@ fn split_authority(authority: &str, default_port: Option<u16>) -> Option<(String
     if let Some(rest) = authority.strip_prefix('[') {
         let (inner, after) = rest.split_once(']')?;
         let port = match after.strip_prefix(':') {
-            Some(port) => port.parse().ok()?,
+            Some(port) => parse_port(port)?,
             None if after.is_empty() => default_port?,
             None => return None,
         };
         return Some((format!("[{inner}]"), port));
     }
     match authority.rsplit_once(':') {
-        Some((host, port)) => Some((host.to_string(), port.parse().ok()?)),
+        Some((host, port)) => Some((host.to_string(), parse_port(port)?)),
         None => Some((authority.to_string(), default_port?)),
     }
+}
+
+fn trim_ows(mut bytes: &[u8]) -> &[u8] {
+    while let Some(&first) = bytes.first() {
+        if first == b' ' || first == b'\t' {
+            bytes = &bytes[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&last) = bytes.last() {
+        if last == b' ' || last == b'\t' {
+            bytes = &bytes[..bytes.len() - 1];
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+fn parse_host_header(value: &[u8]) -> Option<(&str, Option<u16>)> {
+    let text = std::str::from_utf8(trim_ows(value)).ok()?;
+    if text.is_empty() || text.contains('@') {
+        return None;
+    }
+    if let Some(rest) = text.strip_prefix('[') {
+        let (inner, after) = rest.split_once(']')?;
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(parse_port(after.strip_prefix(':')?)?)
+        };
+        return Some((&text[..inner.len() + 2], port));
+    }
+    match text.rsplit_once(':') {
+        Some((host, port)) => Some((host, Some(parse_port(port)?))),
+        None => Some((text, None)),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RequestValidationError {
+    DuplicateHost,
+    InvalidHost,
+    MismatchedHost,
+    ConflictingFraming,
+    InvalidContentLength,
+    ConflictingContentLength,
+}
+
+impl RequestValidationError {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::DuplicateHost => "Bad request: multiple Host headers are not allowed.",
+            Self::InvalidHost => "Bad request: invalid Host header.",
+            Self::MismatchedHost => "Bad request: Host header does not match request target.",
+            Self::ConflictingFraming => {
+                "Bad request: Transfer-Encoding and Content-Length cannot both be sent."
+            }
+            Self::InvalidContentLength => "Bad request: invalid Content-Length header.",
+            Self::ConflictingContentLength => {
+                "Bad request: conflicting Content-Length header values."
+            }
+        }
+    }
+}
+
+fn validate_host_header(
+    headers: &[(String, Vec<u8>)],
+    raw_target_host: &str,
+    target_port: u16,
+) -> Result<(), RequestValidationError> {
+    let mut host_value: Option<&[u8]> = None;
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("host") {
+            if host_value.is_some() {
+                return Err(RequestValidationError::DuplicateHost);
+            }
+            host_value = Some(value.as_slice());
+        }
+    }
+    let Some(raw_header) = host_value else {
+        return Ok(());
+    };
+    let Some((header_host, header_port)) = parse_host_header(raw_header) else {
+        return Err(RequestValidationError::InvalidHost);
+    };
+    if header_port.is_some_and(|port| port != target_port) {
+        return Err(RequestValidationError::MismatchedHost);
+    }
+    match normalize_host(raw_target_host) {
+        Ok(target_host) => match normalize_host(header_host) {
+            Ok(normalized_header) if normalized_header == target_host => Ok(()),
+            Ok(_) | Err(_) => Err(RequestValidationError::MismatchedHost),
+        },
+        Err(_) => {
+            let trimmed_target = raw_target_host.strip_suffix('.').unwrap_or(raw_target_host);
+            let trimmed_header = header_host.strip_suffix('.').unwrap_or(header_host);
+            if trimmed_header.eq_ignore_ascii_case(trimmed_target) {
+                Ok(())
+            } else {
+                Err(RequestValidationError::MismatchedHost)
+            }
+        }
+    }
+}
+
+fn validate_framing_headers(headers: &[(String, Vec<u8>)]) -> Result<(), RequestValidationError> {
+    let mut has_transfer_encoding = false;
+    let mut content_length: Option<(u64, &[u8])> = None;
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            has_transfer_encoding = true;
+            if content_length.is_some() {
+                return Err(RequestValidationError::ConflictingFraming);
+            }
+        } else if name.eq_ignore_ascii_case("content-length") {
+            if has_transfer_encoding {
+                return Err(RequestValidationError::ConflictingFraming);
+            }
+            for part in value.split(|&byte| byte == b',') {
+                let token = trim_ows(part);
+                if token.is_empty() || !token.iter().all(u8::is_ascii_digit) {
+                    return Err(RequestValidationError::InvalidContentLength);
+                }
+                let text = std::str::from_utf8(token)
+                    .map_err(|_| RequestValidationError::InvalidContentLength)?;
+                let parsed = text
+                    .parse::<u64>()
+                    .map_err(|_| RequestValidationError::InvalidContentLength)?;
+                match content_length {
+                    None => content_length = Some((parsed, token)),
+                    Some((expected_num, expected_token)) => {
+                        if parsed != expected_num || token != expected_token {
+                            return Err(RequestValidationError::ConflictingContentLength);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_request_headers(
+    head: &Head,
+    connect: bool,
+    raw_target_host: &str,
+    target_port: u16,
+) -> Result<(), RequestValidationError> {
+    validate_host_header(&head.headers, raw_target_host, target_port)?;
+    if !connect {
+        validate_framing_headers(&head.headers)?;
+    }
+    Ok(())
 }
 
 fn enable_keepalive(stream: TcpStream) -> io::Result<TcpStream> {
@@ -605,10 +911,13 @@ async fn handle(client: TcpStream, shared: &Shared) -> io::Result<()> {
         )
         .await;
     };
-    let addrs = match check(shared, &raw_host, port).await {
+    if let Err(err) = validate_request_headers(&head, connect, &raw_host, port) {
+        return respond(&mut client, "400 Bad Request", err.message()).await;
+    }
+    let (target_host, addrs) = match check(shared, &raw_host, port).await {
         Ok((host, addrs)) => {
             log_decision(&host, port, "allow", "allowlisted");
-            addrs
+            (host, addrs)
         }
         Err((host, deny)) => {
             log_decision(&host, port, "deny", deny.reason());
@@ -634,7 +943,9 @@ async fn handle(client: TcpStream, shared: &Shared) -> io::Result<()> {
                 upstream.write_all(&head.rest).await?;
             }
         } else {
-            upstream.write_all(&rewrite_request(&head, &path)).await?;
+            upstream
+                .write_all(&rewrite_request(&head, &path, &target_host, port))
+                .await?;
             upstream.write_all(&head.rest).await?;
         }
         io::Result::Ok(())
@@ -671,14 +982,21 @@ fn connection_names_header(headers: &[(String, Vec<u8>)], target: &str) -> bool 
     })
 }
 
-fn rewrite_request(head: &Head, path: &str) -> Vec<u8> {
+fn is_protected_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("host")
+        || name.eq_ignore_ascii_case("content-length")
+        || name.eq_ignore_ascii_case("transfer-encoding")
+}
+
+fn rewrite_request(head: &Head, path: &str, host: &str, port: u16) -> Vec<u8> {
     let has_connection = head
         .headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("connection"));
     let cap = head.method.len()
         + path.len()
-        + 12
+        + host.len()
+        + 28
         + head
             .headers
             .iter()
@@ -689,9 +1007,21 @@ fn rewrite_request(head: &Head, path: &str) -> Vec<u8> {
     out.extend_from_slice(head.method.as_bytes());
     out.extend_from_slice(b" ");
     out.extend_from_slice(path.as_bytes());
-    out.extend_from_slice(b" HTTP/1.1\r\n");
+    out.extend_from_slice(b" HTTP/1.1\r\nHost: ");
+    out.extend_from_slice(host.as_bytes());
+    if port != 80 {
+        let _ = std::io::Write::write_fmt(&mut out, format_args!(":{port}"));
+    }
+    out.extend_from_slice(b"\r\n");
     for (name, value) in &head.headers {
-        if is_hop_by_hop(name) || (has_connection && connection_names_header(&head.headers, name)) {
+        if name.eq_ignore_ascii_case("host") {
+            continue;
+        }
+        if is_hop_by_hop(name)
+            || (has_connection
+                && !is_protected_header(name)
+                && connection_names_header(&head.headers, name))
+        {
             continue;
         }
         out.extend_from_slice(name.as_bytes());
@@ -738,7 +1068,15 @@ async fn check(
 }
 
 async fn connect_any(addrs: &[SocketAddr]) -> Option<TcpStream> {
+    connect_any_with_timeout(addrs, CONNECT_TIMEOUT).await
+}
+
+async fn connect_any_with_timeout(addrs: &[SocketAddr], timeout: Duration) -> Option<TcpStream> {
+    let deadline = tokio::time::Instant::now() + timeout;
     for addr in addrs {
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
         let socket = match addr {
             SocketAddr::V4(_) => TcpSocket::new_v4(),
             SocketAddr::V6(_) => TcpSocket::new_v6(),
@@ -747,7 +1085,7 @@ async fn connect_any(addrs: &[SocketAddr]) -> Option<TcpStream> {
             continue;
         };
         let _ = socket.set_keepalive(true);
-        if let Ok(Ok(stream)) = tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(*addr)).await {
+        if let Ok(Ok(stream)) = tokio::time::timeout_at(deadline, socket.connect(*addr)).await {
             return Some(stream);
         }
     }

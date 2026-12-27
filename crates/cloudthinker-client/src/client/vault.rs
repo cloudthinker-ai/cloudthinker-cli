@@ -539,5 +539,4 @@ mod tests {
 
         assert_eq!(error.to_string(), "The server refused this request (403).");
     }
-
 }

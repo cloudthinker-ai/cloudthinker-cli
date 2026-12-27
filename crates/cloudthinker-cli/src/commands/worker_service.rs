@@ -6,6 +6,7 @@ use std::process::{Command, Output};
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
+use super::worker::select_credential;
 use clap::{Args, Subcommand};
 use cloudthinker_client::auth::worker_store::{WorkerStore, private_directory};
 use cloudthinker_client::{CtError, CtResult, origin_of};
@@ -675,9 +676,7 @@ fn target(
             Some(selector) => match Uuid::parse_str(selector) {
                 Ok(id) => id,
                 Err(_) => {
-                    WorkerStore::open_default(&origin)?
-                        .load(selector)?
-                        .target_id
+                    select_credential(&WorkerStore::open_default(&origin)?, selector)?.target_id
                 }
             },
             None => WorkerStore::open_default(&origin)?.only()?.target_id,

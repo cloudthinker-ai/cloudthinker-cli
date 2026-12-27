@@ -321,15 +321,18 @@ pub async fn run_logs(
     {
         Ok(list) => {
             if trace {
+                let trace_json = render::wants_json_current(json);
                 let Some(conv_id) = list.data.iter().find_map(|run| run.conversation_id) else {
-                    if json {
+                    if trace_json {
                         return exit::finish_output(output::emit_json(&list));
                     }
                     output::progress("No run with a conversation trace found for this automation.");
                     return ExitCode::Ok;
                 };
                 return match client.conversation_trace(conv_id, 50).await {
-                    Ok(conv_trace) => exit::finish_output(output::emit_trace(&conv_trace, json)),
+                    Ok(conv_trace) => {
+                        exit::finish_output(output::emit_trace(&conv_trace, trace_json))
+                    }
                     Err(err) => exit::report(&err),
                 };
             }

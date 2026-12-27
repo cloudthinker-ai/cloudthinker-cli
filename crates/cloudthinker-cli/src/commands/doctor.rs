@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use cloudthinker_client::doctor::{Area, Cause, Check, Fix, Report, Runner, Status};
 use cloudthinker_client::report::{self, Row};
+use cloudthinker_client::worker_api::InstallKind;
 use cloudthinker_client::{
     CliConfig, OriginSource, ServerCheck, ServerEvidence, TOKEN_ENV_VAR, agent_bin_root,
     any_agent_installed, cli_config_path, config_dir, diagnose, installed_agent_binary,
@@ -83,7 +84,7 @@ pub async fn run(
             .iter()
             .map(Row::from_check)
             .collect();
-        return deliver(base_url, rows, &args, yes).await;
+        return deliver(base_url, diagnosis.install_kind, rows, &args, yes).await;
     }
     let code = exit::for_doctor(diagnosis.report.outcome());
     let report = std::mem::replace(&mut diagnosis.report, Report::new("doctor", CLI_VERSION));
@@ -108,15 +109,46 @@ fn ask(question: &str) -> bool {
     confirm::ask(question, "nothing was sent", &mut std::io::stdin().lock())
 }
 
-async fn deliver(base_url: &str, rows: Vec<Row>, args: &ReportArgs, yes: bool) -> ExitCode {
+fn is_saas(base_url: &str, install_kind: Option<InstallKind>) -> bool {
+    match install_kind {
+        Some(InstallKind::Saas) => true,
+        Some(InstallKind::SelfHosted | InstallKind::Enterprise) => false,
+        None => report::is_cloud_server(base_url),
+    }
+}
+
+fn share_report_tail(base_url: &str, install_kind: Option<InstallKind>) -> &'static str {
+    if is_saas(base_url, install_kind) {
+        "email it to support@cloudthinker.io."
+    } else {
+        "send it to your install administrator."
+    }
+}
+
+fn share_report_sentence(base_url: &str, install_kind: Option<InstallKind>) -> &'static str {
+    if is_saas(base_url, install_kind) {
+        "Email it to support@cloudthinker.io."
+    } else {
+        "Send it to your install administrator."
+    }
+}
+
+async fn deliver(
+    base_url: &str,
+    install_kind: Option<InstallKind>,
+    rows: Vec<Row>,
+    args: &ReportArgs,
+    yes: bool,
+) -> ExitCode {
     let mut problem = match report::issue(args.message.as_deref(), &rows) {
         Ok(problem) => problem,
         Err(error) => return exit::report(&error),
     };
     let interactive = confirm::interactive();
+    let share_tail = share_report_tail(base_url, install_kind);
     if args.out.is_none() && report::reports_disabled() {
         output::eprintln_error(&format!(
-            "Reports are turned off by {}. Save the report with --out <FILE> and email it to support@cloudthinker.io.",
+            "Reports are turned off by {}. Save the report with --out <FILE> and {share_tail}",
             report::NO_REPORTS_ENV
         ));
         return ExitCode::Usage;
@@ -136,8 +168,9 @@ async fn deliver(base_url: &str, rows: Vec<Row>, args: &ReportArgs, yes: bool) -
             return exit::report(&error);
         }
         let line = format!(
-            "Saved to {}. Email it to support@cloudthinker.io.",
-            output::terminal_text(&path.display().to_string())
+            "Saved to {}. {}",
+            output::terminal_text(&path.display().to_string()),
+            share_report_sentence(base_url, install_kind)
         );
         return exit::finish_output(output::print_lines(&[line]));
     }
@@ -161,8 +194,16 @@ async fn deliver(base_url: &str, rows: Vec<Row>, args: &ReportArgs, yes: bool) -
             "Sent. Reference: {reference}"
         )])),
         Err(error) => {
+            let line = match &error {
+                cloudthinker_client::CtError::Api {
+                    status: 500..=599, ..
+                } => error
+                    .to_string()
+                    .replace(cloudthinker_client::REPORT_FAILURE_HINT, ""),
+                _ => error.to_string(),
+            };
             output::eprintln_error(&format!(
-                "{error} Save the report with --out <FILE> and email it to support@cloudthinker.io."
+                "{line} Save the report with --out <FILE> and {share_tail}"
             ));
             exit::code_for(&error)
         }

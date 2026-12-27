@@ -203,7 +203,8 @@ fn poll_error_reason(error: &CtError) -> &'static str {
         CtError::Auth(_)
         | CtError::ObsoleteCredentials { .. }
         | CtError::WorkspaceAccess(_)
-        | CtError::WorkerAddress(_) => "auth",
+        | CtError::WorkerAddress(_)
+        | CtError::WorkerEnrollment(_) => "auth",
         CtError::Api { status, .. } if *status >= 500 => "server",
         _ => "other",
     }

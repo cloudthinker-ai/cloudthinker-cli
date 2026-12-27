@@ -42,7 +42,7 @@ pub use connections::{
     ConnectLink, emit_connect_link, emit_connection, emit_connection_disconnect,
     emit_connection_test, emit_connections,
 };
-pub use policy::{emit_policy_export, emit_policy_import};
+pub use policy::{PolicyExportFormat, emit_policy_export, emit_policy_import};
 
 pub use worker_console::{
     CheckResult, ConsoleEvent, ConsoleStyle, WorkerActivity, WorkerConsole, WorkerHeader, short_id,
@@ -340,17 +340,7 @@ fn format_whoami(identity: &CliIdentity) -> String {
     }
 }
 
-pub fn shell_word(value: &str) -> String {
-    let plain = !value.is_empty()
-        && value
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "_@%+=:,./-".contains(character));
-    if plain {
-        value.to_string()
-    } else {
-        format!("'{}'", value.replace('\'', r"'\''"))
-    }
-}
+pub use cloudthinker_client::shell_word;
 
 pub fn terminal_text(value: &str) -> String {
     value
@@ -416,7 +406,7 @@ pub fn failure_reason(kind: &str) -> Option<&'static str> {
             "The conversation is too long for the AI model. Start a new chat instead of continuing this one."
         }
         "authentication" => {
-            "The AI model provider refused the key for this run. If your organization uses its own model key, an organization owner can check it under Organization settings > BYOK. Otherwise, contact CloudThinker support, or your install administrator on a self-hosted install."
+            "The AI model provider refused the key for this run. If you use your own model key, a workspace admin can check the workspace key under Workspace settings > Workspace BYOK, or an organization owner can check the organization key under Organization settings > Organization BYOK. Otherwise, contact CloudThinker support, or ask an install administrator on a self-hosted install."
         }
         "run_deadline" => {
             "The run reached its time limit. Open it in the browser to see where it stopped."
@@ -435,8 +425,10 @@ pub fn failure_reason(kind: &str) -> Option<&'static str> {
 
 pub fn run_failure_message(view: &RunView) -> String {
     let kind = view.failure_kind.as_deref();
-    if matches!(kind, Some("quota_exceeded" | "license_refused"))
-        && let Some(msg) = view.message.as_deref().map(str::trim)
+    if matches!(
+        kind,
+        Some("quota_exceeded" | "license_refused" | "authentication")
+    ) && let Some(msg) = view.message.as_deref().map(str::trim)
         && !msg.is_empty()
         && msg != "the run failed"
         && Some(msg) != kind
@@ -1322,7 +1314,7 @@ pub fn print_document(document: &str) -> Result<(), String> {
 }
 
 pub fn emit_worker<T: Serialize>(value: &T, human: &str, json: bool) -> Result<(), String> {
-    if json {
+    if crate::engine::render::wants_json_current(json) {
         emit_json(value)
     } else {
         print_answer(human)
@@ -1434,7 +1426,7 @@ pub fn emit_auth_status(status: &AuthStatus, login: &str, json: bool) -> Result<
 }
 
 pub fn emit_cloud(result: &cloudthinker_client::CloudResult, json: bool) -> Result<(), String> {
-    if json {
+    if crate::engine::render::wants_json_current(json) {
         return emit_json(result);
     }
     use cloudthinker_client::{CloudResult, cloud_types as api};
@@ -1800,5 +1792,4 @@ mod tests {
         );
         assert!(lines.iter().all(|line| !line.contains('\u{1b}')));
     }
-
 }

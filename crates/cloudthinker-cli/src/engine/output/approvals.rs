@@ -218,5 +218,4 @@ mod tests {
             "REQUEST ID\tKIND\tASKED AT\tEXPIRES AT\tREQUESTER\tTITLE\n00000000-0000-0000-0000-000000000001\tagent CLI write\t2026-11-06T19:25:02+00:00\t2026-11-06T19:25:02+00:00\tSteve Tran\tScale payments-api[2J\n"
         );
     }
-
 }

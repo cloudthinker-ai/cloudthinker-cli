@@ -500,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "cloudthinker-cli"
-version = "0.13.18"
+version = "0.13.20"
 dependencies = [
  "anstyle-query",
  "assert_cmd",
@@ -535,6 +535,7 @@ dependencies = [
  "seccompiler",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "sha2",
  "strsim",
  "supports-color",

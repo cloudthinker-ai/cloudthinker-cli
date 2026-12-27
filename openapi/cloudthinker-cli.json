@@ -1512,6 +1512,11 @@
             "title": "Is Sandbox Supported",
             "type": "boolean"
           },
+          "is_usable": {
+            "description": "Whether agents and jobs can use this Connection now, also while a working one is tested again",
+            "title": "Is Usable",
+            "type": "boolean"
+          },
           "locations": {
             "description": "Saved URL, host, region and tenant values, shown so the user sees where the Connection points",
             "items": {
@@ -1740,6 +1745,11 @@
           },
           "is_sandbox_supported": {
             "title": "Is Sandbox Supported",
+            "type": "boolean"
+          },
+          "is_usable": {
+            "description": "Whether agents and jobs can use this Connection now, also while a working one is tested again",
+            "title": "Is Usable",
             "type": "boolean"
           },
           "name": {
@@ -3870,10 +3880,8 @@
         "type": "object"
       },
       "CompletionStopRule": {
-        "additionalProperties": false,
         "properties": {
           "kind": {
-            "default": "completion",
             "enum": [
               "completion"
             ],
@@ -3888,6 +3896,9 @@
             "type": "integer"
           }
         },
+        "required": [
+          "kind"
+        ],
         "title": "CompletionStopRule",
         "type": "object"
       },
@@ -5174,7 +5185,6 @@
         "type": "string"
       },
       "CyberReportPreferences": {
-        "additionalProperties": false,
         "properties": {
           "instructions": {
             "default": "",
@@ -5207,7 +5217,6 @@
         "type": "string"
       },
       "DurationStopRule": {
-        "additionalProperties": false,
         "properties": {
           "hours": {
             "maximum": 168,
@@ -5216,7 +5225,6 @@
             "type": "integer"
           },
           "kind": {
-            "default": "duration",
             "enum": [
               "duration"
             ],
@@ -5225,7 +5233,8 @@
           }
         },
         "required": [
-          "hours"
+          "hours",
+          "kind"
         ],
         "title": "DurationStopRule",
         "type": "object"
@@ -6775,6 +6784,11 @@
             "title": "Id",
             "type": "string"
           },
+          "issue_ref": {
+            "nullable": true,
+            "title": "Issue Ref",
+            "type": "string"
+          },
           "last_confirmed_run": {
             "format": "uuid",
             "title": "Last Confirmed Run",
@@ -8306,6 +8320,11 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_usable": {
+            "description": "Whether agents and jobs can use this Connection now, also while a working one is tested again",
+            "title": "Is Usable",
+            "type": "boolean"
           },
           "kind": {
             "$ref": "#/components/schemas/CustomConnectionKind"
@@ -11221,7 +11240,6 @@
         "type": "string"
       },
       "SavedSelection": {
-        "additionalProperties": false,
         "properties": {
           "option_id": {
             "maxLength": 128,
@@ -11251,7 +11269,6 @@
         "type": "string"
       },
       "ScopeSpec": {
-        "additionalProperties": false,
         "properties": {
           "browser_resource_origins": {
             "items": {
@@ -11725,6 +11742,171 @@
         "title": "SurfaceAssetTypeCount",
         "type": "object"
       },
+      "SurfaceCoverageBucketPublic": {
+        "properties": {
+          "auth_context": {
+            "title": "Auth Context",
+            "type": "string"
+          },
+          "body_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Body Keys",
+            "type": "array"
+          },
+          "depth": {
+            "$ref": "#/components/schemas/SurfaceCoverageDepth"
+          },
+          "finding_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Finding Refs",
+            "type": "array"
+          },
+          "observed_requests": {
+            "default": 0,
+            "title": "Observed Requests",
+            "type": "integer"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/SurfaceCoverageProvenance"
+          },
+          "query_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Query Keys",
+            "type": "array"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/SurfaceCoverageSamplePublic"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status_histogram": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Status Histogram",
+            "type": "object"
+          },
+          "test_class": {
+            "title": "Test Class",
+            "type": "string"
+          }
+        },
+        "required": [
+          "auth_context",
+          "test_class",
+          "depth",
+          "provenance"
+        ],
+        "title": "SurfaceCoverageBucketPublic",
+        "type": "object"
+      },
+      "SurfaceCoverageDepth": {
+        "description": "Granular test-coverage depth derived from passive telemetry.",
+        "enum": [
+          "untested",
+          "touched",
+          "blocked",
+          "probed",
+          "confirmed"
+        ],
+        "title": "SurfaceCoverageDepth",
+        "type": "string"
+      },
+      "SurfaceCoverageProbePublic": {
+        "properties": {
+          "auth_context": {
+            "title": "Auth Context",
+            "type": "string"
+          },
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/SurfaceCoverageProvenance"
+          },
+          "sample": {
+            "default": "",
+            "title": "Sample",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status_histogram": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Status Histogram",
+            "type": "object"
+          },
+          "test_class": {
+            "title": "Test Class",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "auth_context",
+          "test_class",
+          "provenance"
+        ],
+        "title": "SurfaceCoverageProbePublic",
+        "type": "object"
+      },
+      "SurfaceCoverageProvenance": {
+        "description": "Verification strength of the passive telemetry source.",
+        "enum": [
+          "direct_oracle",
+          "runtime_hook",
+          "cmd_heuristic"
+        ],
+        "title": "SurfaceCoverageProvenance",
+        "type": "string"
+      },
+      "SurfaceCoverageSamplePublic": {
+        "properties": {
+          "method": {
+            "default": "",
+            "title": "Method",
+            "type": "string"
+          },
+          "request": {
+            "default": "",
+            "title": "Request",
+            "type": "string"
+          },
+          "response": {
+            "default": "",
+            "title": "Response",
+            "type": "string"
+          },
+          "status": {
+            "default": 0,
+            "title": "Status",
+            "type": "integer"
+          }
+        },
+        "title": "SurfaceCoverageSamplePublic",
+        "type": "object"
+      },
       "SurfaceItemListResponse": {
         "properties": {
           "change_counts": {
@@ -11826,6 +12008,10 @@
           },
           "surface_status": {
             "$ref": "#/components/schemas/SurfaceStatus"
+          },
+          "test_coverage": {
+            "$ref": "#/components/schemas/SurfaceTestCoveragePublic",
+            "nullable": true
           }
         },
         "required": [
@@ -11914,6 +12100,64 @@
           }
         },
         "title": "SurfaceSummary",
+        "type": "object"
+      },
+      "SurfaceTestCoveragePublic": {
+        "description": "Typed summary of passive attack-surface test coverage for one SurfaceItem.",
+        "properties": {
+          "auth_contexts_tested": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Auth Contexts Tested",
+            "type": "array"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/SurfaceCoverageBucketPublic"
+            },
+            "title": "Buckets",
+            "type": "array"
+          },
+          "last_run_id": {
+            "default": "",
+            "title": "Last Run Id",
+            "type": "string"
+          },
+          "last_tested_at": {
+            "default": "",
+            "title": "Last Tested At",
+            "type": "string"
+          },
+          "max_depth": {
+            "$ref": "#/components/schemas/SurfaceCoverageDepth"
+          },
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/SurfaceCoverageProbePublic"
+            },
+            "title": "Probes",
+            "type": "array"
+          },
+          "surface_locator": {
+            "default": "",
+            "title": "Surface Locator",
+            "type": "string"
+          },
+          "test_classes_tested": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Test Classes Tested",
+            "type": "array"
+          },
+          "total_observed_requests": {
+            "default": 0,
+            "title": "Total Observed Requests",
+            "type": "integer"
+          }
+        },
+        "title": "SurfaceTestCoveragePublic",
         "type": "object"
       },
       "TargetConnectionHealth": {

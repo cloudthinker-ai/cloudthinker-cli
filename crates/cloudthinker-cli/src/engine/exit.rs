@@ -38,7 +38,8 @@ pub fn code_for(err: &CtError) -> ExitCode {
         CtError::Auth(_)
         | CtError::ObsoleteCredentials { .. }
         | CtError::WorkspaceAccess(_)
-        | CtError::WorkerAddress(_) => ExitCode::Auth,
+        | CtError::WorkerAddress(_)
+        | CtError::WorkerEnrollment(_) => ExitCode::Auth,
         CtError::Usage(_) => ExitCode::Usage,
         CtError::Timeout(_) => ExitCode::Timeout,
         CtError::LoginDenied => ExitCode::JobFailed,

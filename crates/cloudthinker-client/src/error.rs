@@ -27,6 +27,9 @@ pub enum CtError {
     WorkerAddress(String),
 
     #[error("{0}")]
+    WorkerEnrollment(String),
+
+    #[error("{0}")]
     Transport(String),
 
     #[error("{0}")]
@@ -89,6 +92,8 @@ fn api_line(status: u16, detail: Option<&str>) -> String {
     }
 }
 
+pub const REPORT_FAILURE_HINT: &str = " If it keeps failing, run `cloudthinker doctor --report`.";
+
 const REQUEST_ID_NOTE: &str = "(request id:";
 
 fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
@@ -147,7 +152,7 @@ fn with_next_step(status: u16, body: &serde_json::Value, message: String) -> Str
         .pointer("/error/retryable")
         .and_then(serde_json::Value::as_bool)
         == Some(false);
-    if status < 500 || is_final || message.to_lowercase().contains("try again") {
+    if status < 500 || is_final {
         return message;
     }
     let stop = if message.ends_with(['.', '!', '?']) {
@@ -155,16 +160,53 @@ fn with_next_step(status: u16, body: &serde_json::Value, message: String) -> Str
     } else {
         "."
     };
-    format!("{message}{stop} Try again in a minute.")
+    if message.to_lowercase().contains("try again") {
+        if message.contains("doctor --report") {
+            return message;
+        }
+        return format!("{message}{stop}{REPORT_FAILURE_HINT}");
+    }
+    format!("{message}{stop} Try again in a minute.{REPORT_FAILURE_HINT}")
 }
 
 fn attached_work(body: &serde_json::Value) -> Option<String> {
     const SHOWN: usize = 5;
     let status = body.pointer("/error/context/removal_status")?;
     let total = status.get("blocker_count")?.as_u64()?;
-    let named: Vec<String> = status
-        .get("blockers")?
-        .as_array()?
+    let blockers = status.get("blockers")?.as_array()?;
+    let hidden_in_page = blockers
+        .iter()
+        .filter(|blocker| {
+            blocker
+                .get("restricted")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        })
+        .count() as u64;
+    let has_restricted = hidden_in_page > 0;
+    let unreturned = total.saturating_sub(blockers.len() as u64);
+    let maybe_restricted = has_restricted || unreturned > 0;
+    let has_stoppable = blockers.iter().any(|blocker| {
+        blocker
+            .get("restricted")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+            && blocker
+                .get("can_cancel")
+                .and_then(serde_json::Value::as_bool)
+                != Some(false)
+    });
+    let has_unstoppable = blockers.iter().any(|blocker| {
+        blocker
+            .get("restricted")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+            && blocker
+                .get("can_cancel")
+                .and_then(serde_json::Value::as_bool)
+                == Some(false)
+    });
+    let named: Vec<String> = blockers
         .iter()
         .filter_map(|blocker| {
             let title = blocker.get("title")?.as_str()?;
@@ -179,13 +221,28 @@ fn attached_work(body: &serde_json::Value) -> Option<String> {
     let rest = total.saturating_sub(named.len() as u64);
     let list = match (named.is_empty(), rest) {
         (true, 0) => return None,
+        (true, _) if hidden_in_page > 0 && unreturned > 0 => {
+            let unseen = rest.saturating_sub(unreturned);
+            format!("{unseen} you cannot see, and {unreturned} more")
+        }
         (true, rest) => format!("{rest} you cannot see"),
         (false, 0) => named.join(", "),
         (false, rest) => format!("{}, and {rest} more", named.join(", ")),
     };
-    Some(format!(
-        "Still attached: {list}. Stop your own runs in their conversations, and ask a workspace admin to stop the others."
-    ))
+    let next = if named.is_empty() {
+        if hidden_in_page > 0 && unreturned > 0 {
+            "Check the removal dialog under Settings > Sandboxes, or ask a workspace admin to stop runs you cannot see."
+        } else {
+            "Ask a workspace admin to stop them from the removal dialog under Settings > Sandboxes."
+        }
+    } else if !has_stoppable && has_unstoppable {
+        "Wait for them to finish in the removal dialog under Settings > Sandboxes, or ask a workspace admin to stop runs you cannot stop."
+    } else if maybe_restricted || has_unstoppable {
+        "Stop the ones you can from the removal dialog under Settings > Sandboxes, or ask a workspace admin to stop the others."
+    } else {
+        "Stop them from the removal dialog under Settings > Sandboxes."
+    };
+    Some(format!("Still attached: {list}. {next}"))
 }
 
 fn status_line(

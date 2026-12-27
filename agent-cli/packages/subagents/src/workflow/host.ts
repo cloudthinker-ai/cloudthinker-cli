@@ -29,7 +29,7 @@ function childCwd(record: AgentRecord): string | undefined {
 }
 
 function succeeded(record: AgentRecord | undefined): boolean {
-  return record?.status === "completed" || record?.status === "steered";
+  return (record?.status === "completed" || record?.status === "steered") && !record?.error;
 }
 
 function resolvedInfo(record: AgentRecord | undefined) {
@@ -44,7 +44,7 @@ function resolvedInfo(record: AgentRecord | undefined) {
   };
 }
 
-function toSpawnResult(record: AgentRecord): WorkflowSpawnResult {
+export function toSpawnResult(record: AgentRecord): WorkflowSpawnResult {
   const tokens = getLifetimeTotal(record.lifetimeUsage);
   const outputTokens = record.lifetimeUsage?.output ?? 0;
   const cwd = childCwd(record);

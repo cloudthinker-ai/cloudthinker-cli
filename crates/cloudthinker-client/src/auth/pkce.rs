@@ -113,7 +113,7 @@ impl Loopback {
         self.addr.ip()
     }
 
-    pub async fn wait_for_code(self, timeout: Duration) -> CtResult<String> {
+    pub async fn wait_for_code(self, timeout: Duration, base_url: &str) -> CtResult<String> {
         let (tx, rx) = oneshot::channel::<CallbackOutcome>();
         let shared = Arc::new(Shared {
             expected_state: self.state,
@@ -148,9 +148,7 @@ impl Loopback {
         match outcome {
             CallbackOutcome::Code(code) => Ok(code),
             CallbackOutcome::Denied => Err(CtError::LoginDenied),
-            CallbackOutcome::Failed(reason) => Err(CtError::Auth(format!(
-                "sign-in failed: the server returned {reason}; run `cloudthinker login` again"
-            ))),
+            CallbackOutcome::Failed(code) => Err(CtError::Auth(failure_line(&code, base_url))),
         }
     }
 }
@@ -240,7 +238,11 @@ fn classify(expected_state: &str, params: &HashMap<String, String>) -> Option<Ca
     }
     match params.get("error").map(String::as_str) {
         Some("access_denied") => return Some(CallbackOutcome::Denied),
-        Some(error) => return Some(CallbackOutcome::Failed(error_code(error))),
+        Some(error) => {
+            let code = error_code(error);
+            crate::cli_log::warn(&format!("browser sign-in failed: {code}"));
+            return Some(CallbackOutcome::Failed(code));
+        }
         None => {}
     }
     params
@@ -256,10 +258,30 @@ fn error_code(raw: &str) -> String {
         .take(64)
         .collect();
     if code.is_empty() {
-        "an unknown error".to_string()
+        "unknown".into()
     } else {
         code
     }
+}
+
+fn failure_line(code: &str, base_url: &str) -> String {
+    let login = crate::login_command(base_url);
+    if matches!(code, "server_error" | "temporarily_unavailable") {
+        return format!(
+            "CloudThinker had a problem while signing you in [code: {code}]. Wait a minute, then run `{login}` again."
+        );
+    }
+    let step = if crate::report::is_cloud_server(base_url) {
+        "email support@cloudthinker.io with this code".to_string()
+    } else {
+        format!(
+            "run `{}`",
+            crate::server_command("doctor --report", base_url)
+        )
+    };
+    format!(
+        "The browser sign-in could not be completed [code: {code}]. Run `{login}` again. If it fails the same way, {step}."
+    )
 }
 
 #[cfg(test)]
@@ -300,8 +322,11 @@ mod tests {
     async fn happy_callback_yields_code() {
         let loopback = Loopback::bind("state-ok".into()).unwrap();
         let port = loopback.port();
-        let server =
-            tokio::spawn(async move { loopback.wait_for_code(Duration::from_secs(5)).await });
+        let server = tokio::spawn(async move {
+            loopback
+                .wait_for_code(Duration::from_secs(5), crate::DEFAULT_BASE_URL)
+                .await
+        });
         hit_callback(port, "code=abc123&state=state-ok").await;
         let result = server.await.unwrap();
         assert_eq!(result.unwrap(), "abc123");
@@ -311,8 +336,11 @@ mod tests {
     async fn ca_cli_2_access_denied_maps_to_login_denied() {
         let loopback = Loopback::bind("state-deny".into()).unwrap();
         let port = loopback.port();
-        let server =
-            tokio::spawn(async move { loopback.wait_for_code(Duration::from_secs(5)).await });
+        let server = tokio::spawn(async move {
+            loopback
+                .wait_for_code(Duration::from_secs(5), crate::DEFAULT_BASE_URL)
+                .await
+        });
         hit_callback(port, "error=access_denied&state=state-deny").await;
         let result = server.await.unwrap();
         assert!(
@@ -325,8 +353,11 @@ mod tests {
     async fn ca_cli_3_state_mismatch_is_ignored_until_the_real_callback() {
         let loopback = Loopback::bind("state-real".into()).unwrap();
         let port = loopback.port();
-        let server =
-            tokio::spawn(async move { loopback.wait_for_code(Duration::from_secs(5)).await });
+        let server = tokio::spawn(async move {
+            loopback
+                .wait_for_code(Duration::from_secs(5), crate::DEFAULT_BASE_URL)
+                .await
+        });
         tokio::time::sleep(Duration::from_millis(50)).await;
         for forged in [
             "code=forged&state=state-forged",
@@ -345,26 +376,54 @@ mod tests {
 
     #[tokio::test]
     async fn a_provider_error_with_the_real_state_ends_the_wait() {
-        let loopback = Loopback::bind("state-err".into()).unwrap();
-        let port = loopback.port();
-        let server =
-            tokio::spawn(async move { loopback.wait_for_code(Duration::from_secs(5)).await });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        hit_callback(port, "error=server_error%1b%5B31m&state=state-err").await;
-        let result = server.await.unwrap();
-        match result {
-            Err(CtError::Auth(message)) => {
-                assert!(message.contains("server_error31m"), "{message}");
-                assert!(!message.contains('\u{1b}'), "{message}");
+        for (base_url, login, step) in [
+            (
+                "https://ct.internal",
+                "`cloudthinker login --url https://ct.internal`",
+                "`cloudthinker doctor --report --url https://ct.internal`",
+            ),
+            (
+                "https://ct.internal/$(id)\u{1b}[31m",
+                "`cloudthinker login --url 'https://ct.internal/$(id)%1B[31m'`",
+                "`cloudthinker doctor --report --url 'https://ct.internal/$(id)%1B[31m'`",
+            ),
+            (
+                crate::DEFAULT_BASE_URL,
+                "`cloudthinker login`",
+                "support@cloudthinker.io",
+            ),
+        ] {
+            let loopback = Loopback::bind("state-err".into()).unwrap();
+            let port = loopback.port();
+            let server = tokio::spawn(async move {
+                loopback
+                    .wait_for_code(Duration::from_secs(5), base_url)
+                    .await
+            });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            hit_callback(port, "error=unauthorized_client%1b%5B31m&state=state-err").await;
+            let result = server.await.unwrap();
+            match result {
+                Err(CtError::Auth(message)) => {
+                    assert!(
+                        message.contains("[code: unauthorized_client31m]"),
+                        "{message}"
+                    );
+                    assert!(message.contains(login), "{message}");
+                    assert!(message.contains(step), "{message}");
+                    assert!(!message.contains('\u{1b}'), "{message}");
+                }
+                other => panic!("expected an auth error, got {other:?}"),
             }
-            other => panic!("expected an auth error, got {other:?}"),
         }
     }
 
     #[tokio::test]
     async fn ca_cli_5_login_wait_times_out() {
         let loopback = Loopback::bind("state-timeout".into()).unwrap();
-        let result = loopback.wait_for_code(Duration::from_millis(100)).await;
+        let result = loopback
+            .wait_for_code(Duration::from_millis(100), crate::DEFAULT_BASE_URL)
+            .await;
         assert!(matches!(result, Err(CtError::Timeout(_))), "got {result:?}");
     }
 }

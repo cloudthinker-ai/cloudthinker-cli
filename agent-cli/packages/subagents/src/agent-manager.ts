@@ -9,7 +9,7 @@ import { describeModel } from "./model-resolver.ts";
 import type { AgentInvocation, AgentRecord, AgentTombstone, IsolationMode, MentionResolution, SubagentType, ThinkingLevel } from "./types.ts";
 import { addUsage, type LifetimeUsage } from "./usage.ts";
 import type { CompiledSchema } from "./workflow/json-schema.ts";
-import { cleanupWorktree, createWorktree, isWorktreeIsolationEnabled, pruneWorktrees, } from "./worktree.ts";
+import { cleanupWorktree, createWorktree, isWorktreeIsolationEnabled, pruneWorktrees, type WorktreeCleanupResult } from "./worktree.ts";
 import { errorText } from "./error-text.ts";
 
 export type OnAgentComplete = (record: AgentRecord) => void;
@@ -124,6 +124,38 @@ async function shutdownChildSession(session: AgentSession | undefined): Promise<
     }
   } catch {  }
   try { session?.dispose?.(); } catch {  }
+}
+
+export function applyWorktreeCleanupResult(
+  record: AgentRecord,
+  wtResult: WorktreeCleanupResult,
+  baseCwd: string,
+  customCwd?: string,
+): void {
+  record.worktreeResult = wtResult;
+  if (!wtResult.hasChanges) return;
+  if (wtResult.branch) {
+    const repoNote = customCwd !== undefined ? ` in \`${baseCwd}\`` : "";
+    const note = `Changes saved to branch \`${wtResult.branch}\`${repoNote}. Merge with: \`git merge ${wtResult.branch}\`${customCwd !== undefined ? ` (run in \`${baseCwd}\`)` : ""}`;
+    record.result = record.result ? `${record.result}\n\n---\n${note}` : note;
+    if (record.error) {
+      record.error = `${record.error} — ${note}`;
+    } else if (record.status === "stopped" || record.status === "aborted") {
+      record.error = `${record.status === "stopped" ? "Stopped" : "Aborted"} — ${note}`;
+    }
+    return;
+  }
+  if (wtResult.path) {
+    const detail = wtResult.error ? ` (${wtResult.error})` : "";
+    const notice = `Worktree changes could not be committed${detail}. Worktree preserved at \`${wtResult.path}\`.`;
+    record.error = record.error ? `${record.error} — ${notice}` : notice;
+    if (record.status === "completed" || record.status === "steered") {
+      record.status = "error";
+    }
+    if (record.status !== "error" || record.result) {
+      record.result = record.result ? `${record.result}\n\n---\n${notice}` : notice;
+    }
+  }
 }
 
 export class AgentManager {
@@ -331,7 +363,7 @@ export class AgentManager {
 
       if (record.status !== "running") {
         releaseSlot();
-        record.worktreeResult = await cleanupWorktree(pi, baseCwd, wt, options.description);
+        await this.cleanupAgentWorktree(pi, record, baseCwd, customCwd, options.description);
         this.drainQueue();
         return;
       }
@@ -441,13 +473,7 @@ export class AgentManager {
               await options.onBeforeWorktreeCleanup(record.worktree.path);
             } catch {  }
           }
-          const wtResult = await cleanupWorktree(pi, baseCwd, record.worktree, options.description);
-          record.worktreeResult = wtResult;
-          if (wtResult.hasChanges && wtResult.branch) {
-            const repoNote = customCwd !== undefined ? ` in \`${baseCwd}\`` : "";
-            record.result = (record.result ?? "") +
-              `\n\n---\nChanges saved to branch \`${wtResult.branch}\`${repoNote}. Merge with: \`git merge ${wtResult.branch}\`${customCwd !== undefined ? ` (run in \`${baseCwd}\`)` : ""}`;
-          }
+          await this.cleanupAgentWorktree(pi, record, baseCwd, customCwd, options.description);
         }
 
         this.abortOwnedChildren(id);
@@ -470,10 +496,7 @@ export class AgentManager {
         }
 
         if (record.worktree) {
-          try {
-            const wtResult = await cleanupWorktree(pi, baseCwd, record.worktree, options.description);
-            record.worktreeResult = wtResult;
-          } catch {  }
+          await this.cleanupAgentWorktree(pi, record, baseCwd, customCwd, options.description);
         }
 
         this.abortOwnedChildren(id);
@@ -485,6 +508,27 @@ export class AgentManager {
     record.promise = promise;
 
     options.onSpawned?.(id);
+  }
+
+  private async cleanupAgentWorktree(
+    pi: ExtensionAPI,
+    record: AgentRecord,
+    baseCwd: string,
+    customCwd: string | undefined,
+    description: string,
+  ): Promise<void> {
+    if (!record.worktree) return;
+    try {
+      const wtResult = await cleanupWorktree(pi, baseCwd, record.worktree, description);
+      applyWorktreeCleanupResult(record, wtResult, baseCwd, customCwd);
+    } catch (err) {
+      applyWorktreeCleanupResult(
+        record,
+        { hasChanges: true, path: record.worktree.path, error: errorText(err) },
+        baseCwd,
+        customCwd,
+      );
+    }
   }
 
   private settleRun(record: AgentRecord, guardCallback: boolean, pool: Pool | undefined): void {

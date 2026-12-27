@@ -16,6 +16,17 @@ pub enum OutputFormat {
 }
 
 impl OutputFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Table => "table",
+            Self::Tsv => "tsv",
+            Self::Csv => "csv",
+            Self::Json => "json",
+            Self::Toon => "toon",
+            Self::Id => "id",
+        }
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "table" => Some(Self::Table),
@@ -72,6 +83,12 @@ pub fn current() -> RenderConfig {
         no_header: false,
         quiet: false,
     })
+}
+pub fn wants_json(local_json: bool, format: Option<OutputFormat>) -> bool {
+    local_json || format == Some(OutputFormat::Json)
+}
+pub fn wants_json_current(local_json: bool) -> bool {
+    wants_json(local_json, current().format)
 }
 
 pub struct TableSpec<'a> {
@@ -293,4 +310,72 @@ fn format_ids(spec: &TableSpec<'_>) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wants_json_honors_local_flag_and_explicit_format_json() {
+        assert!(!wants_json(false, None));
+        assert!(wants_json(true, None));
+        assert!(wants_json(false, Some(OutputFormat::Json)));
+        assert!(wants_json(true, Some(OutputFormat::Json)));
+    }
+
+    #[test]
+    fn wants_json_preserves_default_for_non_json_formats() {
+        for format in [
+            OutputFormat::Table,
+            OutputFormat::Tsv,
+            OutputFormat::Csv,
+            OutputFormat::Toon,
+            OutputFormat::Id,
+        ] {
+            assert!(
+                !wants_json(false, Some(format)),
+                "format {} should not imply json",
+                format.as_str()
+            );
+            assert!(
+                wants_json(true, Some(format)),
+                "explicit --json should win over format {}",
+                format.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn render_config_default_format_does_not_force_wants_json() {
+        let cfg = RenderConfig {
+            format: None,
+            default_format: Some(OutputFormat::Json),
+            no_header: false,
+            quiet: false,
+        };
+        assert!(!wants_json(false, cfg.format));
+        assert_eq!(cfg.resolve(false, false), OutputFormat::Json);
+    }
+
+    #[test]
+    fn list_render_config_honors_format_json_and_quiet_precedence() {
+        let format_json = RenderConfig {
+            format: Some(OutputFormat::Json),
+            default_format: None,
+            no_header: false,
+            quiet: false,
+        };
+        assert_eq!(format_json.resolve(false, true), OutputFormat::Json);
+        assert_eq!(format_json.resolve(false, false), OutputFormat::Json);
+
+        let quiet_and_json = RenderConfig {
+            format: Some(OutputFormat::Json),
+            default_format: None,
+            no_header: false,
+            quiet: true,
+        };
+        assert_eq!(quiet_and_json.resolve(false, true), OutputFormat::Id);
+        assert_eq!(quiet_and_json.resolve(true, false), OutputFormat::Id);
+    }
 }

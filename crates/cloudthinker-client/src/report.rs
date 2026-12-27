@@ -179,12 +179,18 @@ pub fn start_command(command: Option<&str>, flags: &[&str]) {
     breadcrumb("command started", true, None);
 }
 
-pub fn set_server(base_url: &str) {
-    let cloud = url::Url::parse(base_url)
+pub fn is_cloud_server(base_url: &str) -> bool {
+    url::Url::parse(base_url)
         .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .is_some_and(|host| host == CLOUD_DOMAIN || host.ends_with(&format!(".{CLOUD_DOMAIN}")));
-    locked().cloud = cloud;
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+        })
+        .is_some_and(|host| host == CLOUD_DOMAIN || host.ends_with(&format!(".{CLOUD_DOMAIN}")))
+}
+
+pub fn set_server(base_url: &str) {
+    locked().cloud = is_cloud_server(base_url);
 }
 
 pub fn set_step(step: &str) {

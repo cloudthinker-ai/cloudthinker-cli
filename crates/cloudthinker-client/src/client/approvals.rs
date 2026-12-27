@@ -424,5 +424,4 @@ mod tests {
             serde_json::from_value::<PublicApprovalRequest>(wire("withdrawn", None, false));
         assert!(request.is_err());
     }
-
 }

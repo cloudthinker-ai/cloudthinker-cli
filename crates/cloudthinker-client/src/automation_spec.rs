@@ -353,6 +353,17 @@ pub fn validate_action(action: &str) -> Result<(), String> {
 
 pub fn normalize_cron_expression(expr: &str) -> Result<String, String> {
     let trimmed = expr.trim();
+    if let Some((zone, local)) = trimmed
+        .strip_prefix("CRON_TZ=")
+        .and_then(|rest| rest.split_once(char::is_whitespace))
+    {
+        let cron = normalize_cron_expression(local)?;
+        return Ok(if zone == "UTC" {
+            cron
+        } else {
+            format!("CRON_TZ={zone} {cron}")
+        });
+    }
     if trimmed.is_empty() {
         return Err(
             "Schedule must not be blank (omit `schedule` for manual/event-only automations)."
@@ -908,5 +919,4 @@ mod tests {
         assert_eq!(loaded.automations.len(), 1);
         assert_eq!(loaded.automations[0], item);
     }
-
 }

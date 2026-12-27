@@ -337,23 +337,84 @@ def _transitive_schemas(seeds: set[str], schemas: dict[str, object]) -> set[str]
     return seen
 
 
-def _accept_new_response_fields(paths: dict[str, dict], schemas: dict) -> dict:
+def _is_tagged_union(
+    node: dict[str, object],
+    non_null: list[object],
+    schemas: dict[str, object],
+) -> bool:
+    discriminator = node.get("discriminator")
+    if not isinstance(discriminator, dict):
+        return False
+    key = discriminator.get("propertyName")
+    if not isinstance(key, str) or not key:
+        return False
+    mapping = discriminator.get("mapping")
+    if isinstance(mapping, dict) and len(mapping) > 0:
+        return True
+    if not non_null:
+        return False
+    for member in non_null:
+        if not isinstance(member, dict) or not isinstance(member.get("$ref"), str):
+            return False
+        variant = schemas.get(member["$ref"].rsplit("/", 1)[-1])
+        properties = variant.get("properties") if isinstance(variant, dict) else None
+        tag = properties.get(key) if isinstance(properties, dict) else None
+        enum_values = tag.get("enum") if isinstance(tag, dict) else None
+        if not isinstance(enum_values, list) or len(enum_values) != 1:
+            return False
+    return True
+
+
+def _collect_untagged_union_refs(
+    node: object,
+    schemas: dict[str, object],
+    out: set[str],
+) -> None:
+    if isinstance(node, dict):
+        for combinator in ("anyOf", "oneOf"):
+            members = node.get(combinator)
+            if not isinstance(members, list):
+                continue
+            non_null = [
+                member
+                for member in members
+                if not (isinstance(member, dict) and member.get("type") == "null")
+            ]
+            if len(non_null) > 1 and not _is_tagged_union(node, non_null, schemas):
+                for member in non_null:
+                    if isinstance(member, dict) and isinstance(member.get("$ref"), str):
+                        out.add(member["$ref"].rsplit("/", 1)[-1])
+        for value in node.values():
+            _collect_untagged_union_refs(value, schemas, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_untagged_union_refs(item, schemas, out)
+
+
+def _accept_new_response_fields(
+    paths: dict[str, dict[str, object]],
+    schemas: dict[str, object],
+) -> dict[str, object]:
     received: set[str] = set()
     strict: set[str] = set()
     for path, item in paths.items():
+        worker_protocol = path in _WORKER_PATHS | _OUTPOST_PATHS
         for operation in item.values():
             if not isinstance(operation, dict):
                 _collect_refs(operation, strict)
                 continue
-            sent = {key: value for key, value in operation.items() if key != "responses"}
-            _collect_refs(sent, strict)
-            worker_protocol = path in _WORKER_PATHS | _OUTPOST_PATHS
-            _collect_refs(operation.get("responses"), strict if worker_protocol else received)
-    read_only = _transitive_schemas(received, schemas) - _transitive_schemas(strict, schemas)
+            if worker_protocol:
+                _collect_refs(operation, strict)
+            else:
+                _collect_refs(operation.get("responses"), received)
+    _collect_untagged_union_refs(paths, schemas, strict)
+    for schema in schemas.values():
+        _collect_untagged_union_refs(schema, schemas, strict)
+    response_open = _transitive_schemas(received, schemas) - _transitive_schemas(strict, schemas)
     opened = dict(schemas)
-    for name in read_only:
+    for name in response_open:
         schema = schemas[name]
-        if schema.get("additionalProperties") is False:
+        if isinstance(schema, dict) and schema.get("additionalProperties") is False:
             opened[name] = {
                 key: value for key, value in schema.items() if key != "additionalProperties"
             }

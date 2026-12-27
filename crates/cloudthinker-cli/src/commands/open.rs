@@ -8,7 +8,7 @@ pub fn run(base_url: &str, workspace: Option<&str>, target: WebPage, no_browser:
         .ok()
         .and_then(|store| store.load().ok().flatten())
         .and_then(|token| token.workspace_id);
-    let url = match build_web_url(base_url, target, workspace_id, &[]) {
+    let url = match build_web_url(base_url, target, workspace_id, target.query()) {
         Ok(url) => url,
         Err(error) => return exit::report(&error),
     };

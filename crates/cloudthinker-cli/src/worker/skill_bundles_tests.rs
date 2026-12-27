@@ -669,3 +669,387 @@ fn a_chunk_that_contradicts_a_stored_one_is_refused_without_overwriting_it() {
     assert!(store.verify_all().is_ok());
 }
 
+fn raw_tar_gz_with_header(entry_type: tar::EntryType, path: &str, payload: &[u8]) -> Vec<u8> {
+    let mut compressed = GzEncoder::new(Vec::new(), Compression::best());
+    {
+        let mut builder = Builder::new(&mut compressed);
+        let mut header = Header::new_gnu();
+        header.set_entry_type(entry_type);
+        header.set_path(path).unwrap();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, payload).unwrap();
+        let skill = b"---\nname: demo\ndescription: Demo\n---\n";
+        let mut skill_header = Header::new_gnu();
+        skill_header.set_path("SKILL.md").unwrap();
+        skill_header.set_size(skill.len() as u64);
+        skill_header.set_mode(0o644);
+        skill_header.set_cksum();
+        builder.append(&skill_header, skill.as_slice()).unwrap();
+        builder.finish().unwrap();
+    }
+    compressed.finish().unwrap()
+}
+
+fn dir_entry_header(path: &str) -> Header {
+    let mut header = Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Directory);
+    header.set_path(path).unwrap();
+    header.set_size(0);
+    header.set_mode(0o755);
+    header.set_cksum();
+    header
+}
+
+fn file_entry_header(path: &str, len: usize) -> Header {
+    let mut header = Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_path(path).unwrap();
+    header.set_size(len as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    header
+}
+
+#[test]
+fn gzip_bomb_headers_are_rejected_with_too_large() {
+    let bomb_len = (MAX_EXPANDED_BYTES + 8 * 1024 * 1024 + 4096) as usize;
+    let payload = vec![b'a'; bomb_len];
+    let cases = [
+        (
+            "oversized pax extended header",
+            raw_tar_gz_with_header(tar::EntryType::XHeader, "pax_header", &payload),
+        ),
+        (
+            "oversized gnu longname header",
+            raw_tar_gz_with_header(tar::EntryType::GNULongName, "././@LongLink", &payload),
+        ),
+    ];
+    for (name, bytes) in cases {
+        assert!(bytes.len() <= CHUNK_BYTES, "{name} should compress small");
+        let temporary = CacheRoot::new();
+        let store = SkillBundleStore::new(temporary.path());
+        let bundle_chunks = chunks(&bytes);
+        assert_eq!(
+            store.install(&bundle_chunks[0]),
+            Err("BUNDLE_ARCHIVE_TOO_LARGE"),
+            "{name}"
+        );
+        assert!(
+            !store.root().join(&bundle_chunks[0].digest).exists(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn skill_md_directory_is_rejected_by_extract_archive_and_install() {
+    let mut compressed = GzEncoder::new(Vec::new(), Compression::default());
+    {
+        let mut builder = Builder::new(&mut compressed);
+        let dir = dir_entry_header("SKILL.md");
+        builder.append(&dir, &[][..]).unwrap();
+        builder.finish().unwrap();
+    }
+    let bytes = compressed.finish().unwrap();
+    let temporary = CacheRoot::new();
+    let archive_path = temporary.path().join("archive.tar.gz");
+    fs::write(&archive_path, &bytes).unwrap();
+    let state = skill_bundle_archive::BundleState {
+        digest: format!("{:x}", Sha256::digest(&bytes)),
+        archive_size: bytes.len() as u64,
+        chunk_count: 1,
+    };
+    let tree = temporary.path().join("tree");
+    assert_eq!(
+        skill_bundle_archive::extract_archive(&archive_path, &tree, &state).err(),
+        Some("BUNDLE_SKILL_MD_MISSING")
+    );
+
+    let store = SkillBundleStore::new(temporary.path());
+    let bundle_chunks = chunks(&bytes);
+    assert_eq!(
+        store.install(&bundle_chunks[0]),
+        Err("BUNDLE_SKILL_MD_MISSING")
+    );
+}
+
+#[test]
+fn rejects_dir_file_and_trailing_slash_collisions() {
+    let skill = b"---\nname: demo\ndescription: Demo\n---\n";
+    let build = |entries: Vec<(bool, &str, &[u8])>| {
+        let mut compressed = GzEncoder::new(Vec::new(), Compression::default());
+        {
+            let mut builder = Builder::new(&mut compressed);
+            let h = file_entry_header("SKILL.md", skill.len());
+            builder.append(&h, skill.as_slice()).unwrap();
+            for (is_dir, path, body) in entries {
+                if is_dir {
+                    let h = dir_entry_header(path);
+                    builder.append(&h, &[][..]).unwrap();
+                } else {
+                    let h = file_entry_header(path, body.len());
+                    builder.append(&h, body).unwrap();
+                }
+            }
+            builder.finish().unwrap();
+        }
+        compressed.finish().unwrap()
+    };
+
+    let cases = [
+        (
+            "dir slash then file",
+            build(vec![(true, "foo/", &[]), (false, "foo", b"x")]),
+            "BUNDLE_ARCHIVE_DUPLICATE_PATH",
+        ),
+        (
+            "file then nested file",
+            build(vec![(false, "foo", b"x"), (false, "foo/bar", b"y")]),
+            "BUNDLE_ARCHIVE_DUPLICATE_PATH",
+        ),
+        (
+            "nested file then ancestor file",
+            build(vec![(false, "foo/bar", b"y"), (false, "foo", b"x")]),
+            "BUNDLE_ARCHIVE_DUPLICATE_PATH",
+        ),
+        (
+            "dir slash then dir",
+            build(vec![(true, "foo/", &[]), (true, "foo", &[])]),
+            "BUNDLE_ARCHIVE_DUPLICATE_PATH",
+        ),
+        (
+            "reserved marker dir nested",
+            build(vec![(false, ".verified/evil", b"x")]),
+            "BUNDLE_ARCHIVE_UNSAFE_PATH",
+        ),
+    ];
+
+    for (name, bytes, expected) in cases {
+        let temporary = CacheRoot::new();
+        let store = SkillBundleStore::new(temporary.path());
+        let bundle_chunks = chunks(&bytes);
+        assert_eq!(store.install(&bundle_chunks[0]), Err(expected), "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn extracted_files_and_dirs_and_temp_archive_use_private_modes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temporary = CacheRoot::new();
+    let chunks_path = temporary.path().join("chunks");
+    let chunks_dir = private_directory(&chunks_path).unwrap();
+    let bytes = valid_archive();
+    write_private(&chunks_dir, "0", &bytes).unwrap();
+    let archive_path = temporary.path().join("archive.tar.gz");
+    skill_bundle_archive::write_archive(&chunks_dir, &[0], &archive_path).unwrap();
+    assert_eq!(
+        fs::metadata(&archive_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let tree = temporary.path().join("tree");
+    let state = skill_bundle_archive::BundleState {
+        digest: format!("{:x}", Sha256::digest(&bytes)),
+        archive_size: bytes.len() as u64,
+        chunk_count: 1,
+    };
+    skill_bundle_archive::extract_archive(&archive_path, &tree, &state).unwrap();
+    assert_eq!(
+        fs::metadata(&tree).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(tree.join("scripts"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(tree.join("SKILL.md"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(tree.join("scripts/validate.ts"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn write_archive_enforces_max_archive_bytes_and_cleans_temp() {
+    let temporary = CacheRoot::new();
+    let chunks_path = temporary.path().join("chunks");
+    let chunks_dir = private_directory(&chunks_path).unwrap();
+    let full_chunk = vec![0x42_u8; CHUNK_BYTES];
+    write_private(&chunks_dir, "0", &full_chunk).unwrap();
+    let indexes = vec![0_u64; (MAX_CHUNKS + 1) as usize];
+    let archive_path = temporary.path().join("archive.tar.gz");
+    assert_eq!(
+        skill_bundle_archive::write_archive(&chunks_dir, &indexes, &archive_path),
+        Err("BUNDLE_ARCHIVE_TOO_LARGE")
+    );
+    assert!(!archive_path.exists());
+    assert!(!temporary.path().join(".archive.tar.gz.tmp").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_archive_verifies_size_digest_and_nofollow() {
+    let temporary = CacheRoot::new();
+    let bytes = valid_archive();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let archive_path = temporary.path().join("archive.tar.gz");
+    fs::write(&archive_path, &bytes).unwrap();
+
+    let oversize_state = skill_bundle_archive::BundleState {
+        digest: digest.clone(),
+        archive_size: MAX_ARCHIVE_BYTES + 1,
+        chunk_count: MAX_CHUNKS + 1,
+    };
+    assert_eq!(
+        skill_bundle_archive::extract_archive(
+            &archive_path,
+            &temporary.path().join("t1"),
+            &oversize_state
+        )
+        .err(),
+        Some("BUNDLE_ARCHIVE_TOO_LARGE")
+    );
+
+    let wrong_size_state = skill_bundle_archive::BundleState {
+        digest: digest.clone(),
+        archive_size: bytes.len() as u64 + 1,
+        chunk_count: 1,
+    };
+    assert_eq!(
+        skill_bundle_archive::extract_archive(
+            &archive_path,
+            &temporary.path().join("t2"),
+            &wrong_size_state
+        )
+        .err(),
+        Some("BUNDLE_CACHE_CORRUPT")
+    );
+
+    let wrong_digest_state = skill_bundle_archive::BundleState {
+        digest: test_digest(0xaa, 0xbb),
+        archive_size: bytes.len() as u64,
+        chunk_count: 1,
+    };
+    let bad_tree = temporary.path().join("t3");
+    assert_eq!(
+        skill_bundle_archive::extract_archive(&archive_path, &bad_tree, &wrong_digest_state).err(),
+        Some("BUNDLE_DIGEST_MISMATCH")
+    );
+    assert!(!bad_tree.exists());
+
+    let symlink_path = temporary.path().join("link.tar.gz");
+    std::os::unix::fs::symlink(&archive_path, &symlink_path).unwrap();
+    let valid_state = skill_bundle_archive::BundleState {
+        digest,
+        archive_size: bytes.len() as u64,
+        chunk_count: 1,
+    };
+    assert_eq!(
+        skill_bundle_archive::extract_archive(
+            &symlink_path,
+            &temporary.path().join("t4"),
+            &valid_state
+        )
+        .err(),
+        Some("BUNDLE_CACHE_CORRUPT")
+    );
+    assert_eq!(
+        skill_bundle_archive::hash_file(&symlink_path),
+        Err("BUNDLE_CACHE_CORRUPT")
+    );
+
+    let big_file = temporary.path().join("big.tar.gz");
+    let f = fs::File::create(&big_file).unwrap();
+    f.set_len(MAX_ARCHIVE_BYTES + 1).unwrap();
+    drop(f);
+    assert_eq!(
+        skill_bundle_archive::extract_archive(
+            &big_file,
+            &temporary.path().join("t5"),
+            &wrong_size_state
+        )
+        .err(),
+        Some("BUNDLE_ARCHIVE_TOO_LARGE")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_bundle_rejects_symlinks_and_fifos_without_blocking() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let cases = [
+        ("symlink verified", ".verified", "BUNDLE_CACHE_CORRUPT"),
+        (
+            "symlink archive",
+            ".archive.tar.gz",
+            "BUNDLE_DIGEST_MISMATCH",
+        ),
+        ("symlink member", "SKILL.md", "BUNDLE_CACHE_TAMPERED"),
+    ];
+    for (name, target_name, expected) in cases {
+        let temporary = CacheRoot::new();
+        let store = SkillBundleStore::new(temporary.path());
+        let bundle_chunks = chunks(&valid_archive());
+        store.install(&bundle_chunks[0]).unwrap();
+        let final_dir = store.root().join(&bundle_chunks[0].digest);
+        let decoy = temporary.path().join("decoy");
+        fs::write(&decoy, b"decoy").unwrap();
+        fs::set_permissions(&final_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let victim = final_dir.join(target_name);
+        fs::set_permissions(&victim, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::remove_file(&victim).unwrap();
+        std::os::unix::fs::symlink(&decoy, &victim).unwrap();
+        fs::set_permissions(&final_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        assert_eq!(
+            skill_bundle_archive::verify_bundle(&final_dir, &bundle_chunks[0].digest),
+            Err(expected),
+            "{name}"
+        );
+    }
+
+    let temporary = CacheRoot::new();
+    let store = SkillBundleStore::new(temporary.path());
+    let bundle_chunks = chunks(&valid_archive());
+    store.install(&bundle_chunks[0]).unwrap();
+    let final_dir = store.root().join(&bundle_chunks[0].digest);
+    fs::set_permissions(&final_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let verified = final_dir.join(".verified");
+    fs::set_permissions(&verified, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::remove_file(&verified).unwrap();
+    let c_path = std::ffi::CString::new(verified.to_str().unwrap()).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        c_path.as_c_str(),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::from_raw_mode(0o444),
+        0,
+    )
+    .unwrap();
+    fs::set_permissions(&final_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+    assert_eq!(
+        skill_bundle_archive::verify_bundle(&final_dir, &bundle_chunks[0].digest),
+        Err("BUNDLE_CACHE_CORRUPT")
+    );
+}

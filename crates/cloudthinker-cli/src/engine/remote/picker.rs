@@ -825,5 +825,4 @@ mod tests {
             assert!(!line.contains(['\u{1b}', '\u{7}', '\u{202e}']), "{line:?}");
         }
     }
-
 }

@@ -223,6 +223,7 @@ fn mark_used(state: &Path, id: Uuid) -> CtResult<()> {
 
 struct GitOutput {
     ok: bool,
+    exit_code: Option<i32>,
     stdout: String,
     stderr: String,
 }
@@ -279,6 +280,7 @@ fn git(dir: &Path, args: &[&str], timeout: Duration) -> Option<GitOutput> {
     let stderr = err.join().unwrap_or_default();
     Some(GitOutput {
         ok: status.is_some_and(|status| status.success()),
+        exit_code: status.and_then(|status| status.code()),
         stdout,
         stderr,
     })
@@ -310,6 +312,56 @@ pub fn git_supports_worktrees() -> bool {
     git_version().is_some_and(|version| version >= MIN_GIT)
 }
 
+fn is_valid_ref_input(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && !name.chars().any(char::is_control)
+}
+
+fn is_owned_branch(id: Uuid, branch: &str) -> bool {
+    branch.starts_with(BRANCH_PREFIX) && branch == branch_name(id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Check<T> {
+    Ok(T),
+    Invalid,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorktreeHealth {
+    Valid,
+    Invalid,
+    Unknown,
+}
+
+fn is_definitive_repo_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("not a git repository")
+        || lower.contains("invalid gitfile format")
+        || lower.contains("bad gitfile")
+        || lower.contains("no path in gitfile")
+}
+
+fn git_checked_dir(path: &Path, args: &[&str]) -> Check<PathBuf> {
+    let Some(output) = git(path, args, LOCAL_GIT_TIMEOUT) else {
+        return Check::Unknown;
+    };
+    if !output.ok {
+        return if is_definitive_repo_error(&output.stderr) {
+            Check::Invalid
+        } else {
+            Check::Unknown
+        };
+    }
+    let line = output.stdout.trim();
+    if line.is_empty() {
+        return Check::Unknown;
+    }
+    PathBuf::from(line)
+        .canonicalize()
+        .map_or(Check::Unknown, Check::Ok)
+}
+
 fn is_toplevel(path: &Path) -> bool {
     git_line(path, &["rev-parse", "--show-toplevel"])
         .and_then(|top| PathBuf::from(top).canonicalize().ok())
@@ -317,32 +369,128 @@ fn is_toplevel(path: &Path) -> bool {
         .is_some_and(|(top, served)| top == served)
 }
 
-fn local_branch(repository: &Path, name: &str) -> bool {
-    git_ok(
+fn check_toplevel(path: &Path) -> WorktreeHealth {
+    match git_checked_dir(path, &["rev-parse", "--show-toplevel"]) {
+        Check::Ok(top) => match path.canonicalize() {
+            Ok(served) if top == served => WorktreeHealth::Valid,
+            Ok(_) => WorktreeHealth::Invalid,
+            Err(_) => WorktreeHealth::Unknown,
+        },
+        Check::Invalid => WorktreeHealth::Invalid,
+        Check::Unknown => WorktreeHealth::Unknown,
+    }
+}
+
+fn check_same_common_dir(repository: &Path, target: &Path) -> WorktreeHealth {
+    let repo_dir = git_checked_dir(
+        repository,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let target_dir = git_checked_dir(
+        target,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    match (repo_dir, target_dir) {
+        (Check::Ok(repo_dir), Check::Ok(target_dir)) => {
+            if repo_dir == target_dir {
+                WorktreeHealth::Valid
+            } else {
+                WorktreeHealth::Invalid
+            }
+        }
+        (Check::Invalid, _) | (_, Check::Invalid) => WorktreeHealth::Invalid,
+        (Check::Unknown, _) | (_, Check::Unknown) => WorktreeHealth::Unknown,
+    }
+}
+
+fn inspect_worktree_with<T, C>(
+    repository: &Path,
+    target: &Path,
+    toplevel: T,
+    common_dir: C,
+) -> WorktreeHealth
+where
+    T: FnOnce(&Path) -> WorktreeHealth,
+    C: FnOnce(&Path, &Path) -> WorktreeHealth,
+{
+    let metadata = match std::fs::symlink_metadata(target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return WorktreeHealth::Invalid;
+        }
+        Err(_) => return WorktreeHealth::Unknown,
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return WorktreeHealth::Invalid;
+    }
+    match std::fs::symlink_metadata(target.join(".git")) {
+        Ok(git_meta) if git_meta.file_type().is_symlink() => return WorktreeHealth::Invalid,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return WorktreeHealth::Invalid;
+        }
+        Err(_) => return WorktreeHealth::Unknown,
+    }
+    match toplevel(target) {
+        WorktreeHealth::Valid => common_dir(repository, target),
+        other => other,
+    }
+}
+
+fn inspect_worktree(repository: &Path, target: &Path) -> WorktreeHealth {
+    inspect_worktree_with(repository, target, check_toplevel, check_same_common_dir)
+}
+
+fn check_local_branch(repository: &Path, name: &str) -> Check<bool> {
+    if !is_valid_ref_input(name) {
+        return Check::Ok(false);
+    }
+    let Some(output) = git(
         repository,
         &[
             "rev-parse",
             "--verify",
             "--quiet",
+            "--end-of-options",
             &format!("refs/heads/{name}^{{commit}}"),
         ],
-    )
+        LOCAL_GIT_TIMEOUT,
+    ) else {
+        return Check::Unknown;
+    };
+    match output.exit_code {
+        Some(0) => Check::Ok(true),
+        Some(1) => Check::Ok(false),
+        _ => Check::Unknown,
+    }
+}
+
+fn branch_already_exists_error(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().contains("already exists")
+}
+
+fn local_branch(repository: &Path, name: &str) -> bool {
+    check_local_branch(repository, name) == Check::Ok(true)
 }
 
 fn remote_branch(repository: &Path, name: &str) -> bool {
+    if !is_valid_ref_input(name) {
+        return false;
+    }
     git_ok(
         repository,
         &[
             "rev-parse",
             "--verify",
             "--quiet",
+            "--end-of-options",
             &format!("refs/remotes/origin/{name}^{{commit}}"),
         ],
     )
 }
 
 fn start_point(repository: &Path, base: &str) -> Result<String, Failure> {
-    if !git_ok(repository, &["check-ref-format", "--branch", base]) {
+    if !is_valid_ref_input(base) || !git_ok(repository, &["check-ref-format", "--branch", base]) {
         return Err(Failure::BranchMissing(base.to_owned()));
     }
     if local_branch(repository, base) {
@@ -350,7 +498,7 @@ fn start_point(repository: &Path, base: &str) -> Result<String, Failure> {
     }
     let _ = git(
         repository,
-        &["fetch", "--no-tags", "--quiet", "origin", base],
+        &["fetch", "--no-tags", "--quiet", "origin", "--", base],
         FETCH_TIMEOUT,
     );
     if remote_branch(repository, base) {
@@ -360,6 +508,29 @@ fn start_point(repository: &Path, base: &str) -> Result<String, Failure> {
 }
 
 fn ensure(state: &Path, repository: &Path, workspace: &Workspace) -> Result<PathBuf, Failure> {
+    ensure_with(
+        state,
+        repository,
+        workspace,
+        inspect_worktree,
+        check_local_branch,
+        write_record,
+    )
+}
+
+fn ensure_with<I, B, F>(
+    state: &Path,
+    repository: &Path,
+    workspace: &Workspace,
+    inspect: I,
+    branch_probe: B,
+    persist: F,
+) -> Result<PathBuf, Failure>
+where
+    I: FnOnce(&Path, &Path) -> WorktreeHealth,
+    B: FnOnce(&Path, &str) -> Check<bool>,
+    F: FnOnce(&Path, &Record) -> CtResult<()>,
+{
     worktrees_dir(state)
         .map_err(|_| Failure::Other("the worker state directory is unavailable".into()))?;
     let target = state
@@ -369,51 +540,90 @@ fn ensure(state: &Path, repository: &Path, workspace: &Workspace) -> Result<Path
         return Err(Failure::NotGit);
     }
     let recorded = has_record(state, workspace.filesystem_id);
-    if recorded && target.join(".git").exists() && is_toplevel(&target) {
-        return Ok(target.canonicalize().unwrap_or(target));
+    if recorded {
+        match inspect(repository, &target) {
+            WorktreeHealth::Valid => return Ok(target.canonicalize().unwrap_or(target)),
+            WorktreeHealth::Unknown => {
+                return Err(Failure::Other(
+                    "the existing worktree could not be checked".into(),
+                ));
+            }
+            WorktreeHealth::Invalid => {}
+        }
     }
     let branch = branch_name(workspace.filesystem_id);
     let target_text = target.to_string_lossy().into_owned();
-    if !recorded && std::fs::symlink_metadata(&target).is_ok() {
+    let branch_exists = match branch_probe(repository, &branch) {
+        Check::Ok(exists) => exists,
+        Check::Unknown => {
+            return Err(Failure::Other(
+                "the worker branch could not be checked".into(),
+            ));
+        }
+        Check::Invalid => {
+            return Err(Failure::Other(
+                "the worker branch could not be checked".into(),
+            ));
+        }
+    };
+    if std::fs::symlink_metadata(&target).is_ok() {
         discard(repository, &target)?;
     }
     let fresh = std::fs::symlink_metadata(&target).is_err();
     let _ = git(repository, &["worktree", "prune"], LOCAL_GIT_TIMEOUT);
-    let output = if local_branch(repository, &branch) {
-        git(
-            repository,
-            &["worktree", "add", "--quiet", &target_text, &branch],
-            FETCH_TIMEOUT,
+    let (created_branch, output) = if branch_exists {
+        (
+            false,
+            git(
+                repository,
+                &["worktree", "add", "--quiet", "--", &target_text, &branch],
+                FETCH_TIMEOUT,
+            ),
         )
     } else {
         let start = start_point(repository, &workspace.base_branch)?;
-        git(
-            repository,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "--no-track",
-                "-b",
-                &branch,
-                &target_text,
-                &start,
-            ],
-            FETCH_TIMEOUT,
+        (
+            true,
+            git(
+                repository,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--no-track",
+                    "-b",
+                    &branch,
+                    "--",
+                    &target_text,
+                    &start,
+                ],
+                FETCH_TIMEOUT,
+            ),
         )
     };
     match output {
         Some(output) if output.ok => {}
         Some(output) => {
-            if fresh {
-                let _ = discard(repository, &target);
-            }
+            let safe_delete_branch = created_branch && !branch_already_exists_error(&output.stderr);
+            rollback_ensure(
+                repository,
+                workspace.filesystem_id,
+                &target,
+                &branch,
+                fresh,
+                safe_delete_branch,
+            );
             return Err(Failure::Other(first_line(&output.stderr)));
         }
         None => {
-            if fresh {
-                let _ = discard(repository, &target);
-            }
+            rollback_ensure(
+                repository,
+                workspace.filesystem_id,
+                &target,
+                &branch,
+                fresh,
+                created_branch,
+            );
             return Err(Failure::Other("git did not finish".into()));
         }
     }
@@ -426,16 +636,84 @@ fn ensure(state: &Path, repository: &Path, workspace: &Workspace) -> Result<Path
         created_at: now,
         last_used: now,
     };
-    write_record(state, &record)
-        .map_err(|_| Failure::Other("the worktree record could not be saved".into()))?;
+    if persist(state, &record).is_err() {
+        rollback_ensure(
+            repository,
+            workspace.filesystem_id,
+            &target,
+            &record.branch,
+            fresh,
+            created_branch,
+        );
+        return Err(Failure::Other(
+            "the worktree record could not be saved".into(),
+        ));
+    }
     Ok(target.canonicalize().unwrap_or(target))
+}
+
+fn delete_owned_branch(repository: &Path, id: Uuid, branch: &str) {
+    if !is_owned_branch(id, branch) {
+        return;
+    }
+    if local_branch(repository, branch) {
+        let _ = git_ok(repository, &["branch", "-D", "--", branch]);
+    }
+}
+
+fn rollback_ensure(
+    repository: &Path,
+    id: Uuid,
+    target: &Path,
+    branch: &str,
+    fresh: bool,
+    created_branch: bool,
+) {
+    if fresh {
+        let _ = discard(repository, target);
+    }
+    if created_branch {
+        delete_owned_branch(repository, id, branch);
+    }
 }
 
 fn has_record(state: &Path, id: Uuid) -> bool {
     worktrees_dir(state).is_ok_and(|dir| dir.exists(record_name(id)))
 }
 
+fn remove_entry(target: &Path, metadata: &std::fs::Metadata) -> Result<(), Failure> {
+    let removed = if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        std::fs::remove_file(target)
+    } else {
+        std::fs::remove_dir_all(target)
+    };
+    match removed {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(Failure::Other(
+            "an unfinished worktree folder could not be removed".into(),
+        )),
+    }
+}
+
 fn discard(repository: &Path, target: &Path) -> Result<(), Failure> {
+    let metadata = match std::fs::symlink_metadata(target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let _ = git(repository, &["worktree", "prune"], LOCAL_GIT_TIMEOUT);
+            return Ok(());
+        }
+        Err(_) => {
+            return Err(Failure::Other(
+                "an unfinished worktree folder could not be inspected".into(),
+            ));
+        }
+    };
+    if metadata.file_type().is_symlink() {
+        remove_entry(target, &metadata)?;
+        let _ = git(repository, &["worktree", "prune"], LOCAL_GIT_TIMEOUT);
+        return Ok(());
+    }
     let _ = git(
         repository,
         &[
@@ -443,19 +721,13 @@ fn discard(repository: &Path, target: &Path) -> Result<(), Failure> {
             "remove",
             "--force",
             "--force",
+            "--",
             &target.to_string_lossy(),
         ],
         LOCAL_GIT_TIMEOUT,
     );
-    if let Ok(metadata) = std::fs::symlink_metadata(target) {
-        let removed = if metadata.is_dir() {
-            std::fs::remove_dir_all(target)
-        } else {
-            std::fs::remove_file(target)
-        };
-        removed.map_err(|_| {
-            Failure::Other("an unfinished worktree folder could not be removed".into())
-        })?;
+    if let Ok(remaining) = std::fs::symlink_metadata(target) {
+        remove_entry(target, &remaining)?;
     }
     let _ = git(repository, &["worktree", "prune"], LOCAL_GIT_TIMEOUT);
     Ok(())
@@ -574,14 +846,15 @@ pub fn list(state: &Path) -> Vec<Listed> {
             let path = state
                 .join(WORKTREES_DIR)
                 .join(record.filesystem_id.to_string());
-            let status = if !path.exists() {
-                "missing"
-            } else {
-                match is_clean(&path) {
+            let status = match std::fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+                Err(_) => "unreadable",
+                Ok(metadata) if metadata.file_type().is_symlink() => "unreadable",
+                Ok(_) => match is_clean(&path) {
                     Some(true) => "clean",
                     Some(false) => "dirty",
                     None => "unreadable",
-                }
+                },
             };
             Listed {
                 record,
@@ -593,26 +866,28 @@ pub fn list(state: &Path) -> Vec<Listed> {
 }
 
 fn contains_branch(repository: &Path, record: &Record) -> bool {
+    if !is_owned_branch(record.filesystem_id, &record.branch) {
+        return false;
+    }
     let tip = format!("refs/heads/{}", record.branch);
     if !local_branch(repository, &record.branch) {
         return false;
     }
     let pushed = git(
         repository,
-        &["for-each-ref", "--contains", &tip, "refs/remotes"],
+        &["for-each-ref", "--contains", &tip, "--", "refs/remotes"],
         LOCAL_GIT_TIMEOUT,
     )
     .is_some_and(|output| output.ok && !output.stdout.trim().is_empty());
-    let merged = [
-        format!("refs/heads/{}", record.base),
-        format!("refs/remotes/origin/{}", record.base),
-        "HEAD".to_owned(),
-    ]
-    .iter()
-    .any(|base| {
+    let mut bases = vec!["HEAD".to_owned()];
+    if is_valid_ref_input(&record.base) {
+        bases.push(format!("refs/heads/{}", record.base));
+        bases.push(format!("refs/remotes/origin/{}", record.base));
+    }
+    let merged = bases.iter().any(|base| {
         git_ok(
             repository,
-            &["merge-base", "--is-ancestor", &tip, base.as_str()],
+            &["merge-base", "--is-ancestor", "--", &tip, base.as_str()],
         )
     });
     pushed || merged
@@ -640,28 +915,36 @@ pub fn prune(state: &Path, now: SystemTime, max_idle: Duration) -> Vec<Pruned> {
 }
 
 fn prune_one(state: &Path, record: &Record, path: &Path) -> &'static str {
-    if path.exists() {
-        match is_clean(path) {
-            Some(true) => {}
-            Some(false) => return "kept: uncommitted changes",
-            None => return "kept: unreadable",
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return "kept: unexpected symlink";
         }
-        let removed = git_ok(
-            &record.repository,
-            &["worktree", "remove", &path.to_string_lossy()],
-        );
-        if !removed || path.exists() {
-            return "kept: git refused to remove it";
+        Ok(_) => {
+            match is_clean(path) {
+                Some(true) => {}
+                Some(false) => return "kept: uncommitted changes",
+                None => return "kept: unreadable",
+            }
+            let removed = git_ok(
+                &record.repository,
+                &["worktree", "remove", "--", &path.to_string_lossy()],
+            );
+            if !removed || std::fs::symlink_metadata(path).is_ok() {
+                return "kept: git refused to remove it";
+            }
         }
-    } else {
-        let _ = git(
-            &record.repository,
-            &["worktree", "prune"],
-            LOCAL_GIT_TIMEOUT,
-        );
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let _ = git(
+                &record.repository,
+                &["worktree", "prune"],
+                LOCAL_GIT_TIMEOUT,
+            );
+        }
+        Err(_) => return "kept: unreadable",
     }
-    let deleted = contains_branch(&record.repository, record)
-        && git_ok(&record.repository, &["branch", "-D", &record.branch]);
+    let deleted = is_owned_branch(record.filesystem_id, &record.branch)
+        && contains_branch(&record.repository, record)
+        && git_ok(&record.repository, &["branch", "-D", "--", &record.branch]);
     if let Ok(dir) = worktrees_dir(state) {
         let _ = dir.remove_file(record_name(record.filesystem_id));
     }
@@ -881,5 +1164,382 @@ mod tests {
         );
         assert!(local_branch(&repo, &branch_name(clean.filesystem_id)));
         assert_eq!(list(&state).len(), 1);
+    }
+
+    #[test]
+    fn a_broken_recorded_worktree_is_discarded_and_rebuilt() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let path = ensure(&state, &repo, &workspace).unwrap();
+        std::fs::write(path.join("saved.txt"), "kept").unwrap();
+        run(&path, &["add", "."]);
+        run(&path, &["commit", "--quiet", "-m", "saved"]);
+        std::fs::remove_file(path.join(".git")).unwrap();
+        assert!(has_record(&state, workspace.filesystem_id));
+        assert_eq!(inspect_worktree(&repo, &path), WorktreeHealth::Invalid);
+
+        let rebuilt = ensure(&state, &repo, &workspace).unwrap();
+        assert_eq!(rebuilt, path);
+        assert_eq!(inspect_worktree(&repo, &rebuilt), WorktreeHealth::Valid);
+        assert!(rebuilt.join("saved.txt").is_file());
+    }
+
+    #[test]
+    fn transient_validation_failure_keeps_dirty_recorded_worktree() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let path = ensure(&state, &repo, &workspace).unwrap();
+        std::fs::write(path.join("wip.txt"), "precious").unwrap();
+
+        let health =
+            inspect_worktree_with(&repo, &path, check_toplevel, |_, _| WorktreeHealth::Unknown);
+        assert_eq!(health, WorktreeHealth::Unknown);
+
+        let failure = ensure_with(
+            &state,
+            &repo,
+            &workspace,
+            |repo, target| {
+                inspect_worktree_with(repo, target, check_toplevel, |_, _| WorktreeHealth::Unknown)
+            },
+            check_local_branch,
+            write_record,
+        )
+        .unwrap_err();
+        assert_eq!(
+            failure,
+            Failure::Other("the existing worktree could not be checked".into())
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.join("wip.txt")).unwrap(),
+            "precious"
+        );
+        assert_eq!(inspect_worktree(&repo, &path), WorktreeHealth::Valid);
+    }
+
+    #[test]
+    fn corrupt_gitfile_is_classified_as_invalid_and_rebuilt() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let path = ensure(&state, &repo, &workspace).unwrap();
+        std::fs::write(path.join(".git"), "garbage").unwrap();
+        assert_eq!(inspect_worktree(&repo, &path), WorktreeHealth::Invalid);
+        let rebuilt = ensure(&state, &repo, &workspace).unwrap();
+        assert_eq!(inspect_worktree(&repo, &rebuilt), WorktreeHealth::Valid);
+    }
+
+    #[test]
+    fn empty_gitfile_pointer_is_classified_as_invalid_and_rebuilt() {
+        assert!(is_definitive_repo_error(
+            "fatal: no path in gitfile: /tmp/worktree/.git"
+        ));
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let path = ensure(&state, &repo, &workspace).unwrap();
+        std::fs::write(path.join(".git"), "gitdir:\n").unwrap();
+        assert_eq!(inspect_worktree(&repo, &path), WorktreeHealth::Invalid);
+        let rebuilt = ensure(&state, &repo, &workspace).unwrap();
+        assert_eq!(inspect_worktree(&repo, &rebuilt), WorktreeHealth::Valid);
+    }
+
+    #[test]
+    fn transient_branch_probe_failure_preserves_preexisting_worker_branch() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let branch = branch_name(workspace.filesystem_id);
+        run(&repo, &["branch", &branch, "main"]);
+
+        let failure = ensure_with(
+            &state,
+            &repo,
+            &workspace,
+            inspect_worktree,
+            |_, _| Check::Unknown,
+            write_record,
+        )
+        .unwrap_err();
+        assert_eq!(
+            failure,
+            Failure::Other("the worker branch could not be checked".into())
+        );
+        assert!(local_branch(&repo, &branch));
+    }
+
+    #[test]
+    fn stale_absent_probe_never_deletes_branch_that_already_exists() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let branch = branch_name(workspace.filesystem_id);
+        run(&repo, &["branch", &branch, "main"]);
+
+        let failure = ensure_with(
+            &state,
+            &repo,
+            &workspace,
+            inspect_worktree,
+            |_, _| Check::Ok(false),
+            write_record,
+        )
+        .unwrap_err();
+        assert!(matches!(failure, Failure::Other(_)));
+        assert!(local_branch(&repo, &branch));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recorded_worktree_symlink_is_replaced_without_touching_its_target() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let other = temporary.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        run(&other, &["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(other.join("sentinel.txt"), "do not touch").unwrap();
+        run(&other, &["add", "."]);
+        run(&other, &["commit", "--quiet", "-m", "other"]);
+
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let path = ensure(&state, &repo, &workspace).unwrap();
+        discard(&repo, &path).unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert!(has_record(&state, workspace.filesystem_id));
+
+        let rebuilt = ensure(&state, &repo, &workspace).unwrap();
+        let meta = std::fs::symlink_metadata(&rebuilt).unwrap();
+        assert!(!meta.file_type().is_symlink());
+        assert_eq!(inspect_worktree(&repo, &rebuilt), WorktreeHealth::Valid);
+        assert_eq!(
+            std::fs::read_to_string(other.join("sentinel.txt")).unwrap(),
+            "do not touch"
+        );
+    }
+
+    #[test]
+    fn a_recorded_worktree_from_another_repository_is_replaced() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let other = temporary.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        run(&other, &["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(other.join("other.md"), "foreign").unwrap();
+        run(&other, &["add", "."]);
+        run(&other, &["commit", "--quiet", "-m", "other"]);
+
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let path = ensure(&state, &repo, &workspace).unwrap();
+        discard(&repo, &path).unwrap();
+        run(
+            &other,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "other-wt",
+                "--",
+                &path.to_string_lossy(),
+                "main",
+            ],
+        );
+        assert!(is_toplevel(&path));
+        assert_eq!(check_same_common_dir(&repo, &path), WorktreeHealth::Invalid);
+
+        let rebuilt = ensure(&state, &repo, &workspace).unwrap();
+        assert_eq!(
+            check_same_common_dir(&repo, &rebuilt),
+            WorktreeHealth::Valid
+        );
+        assert!(rebuilt.join("readme.md").is_file());
+        assert!(!rebuilt.join("other.md").exists());
+    }
+
+    #[test]
+    fn write_record_failure_rolls_back_fresh_worktree_and_branch() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let branch = branch_name(workspace.filesystem_id);
+        let target = state
+            .join(WORKTREES_DIR)
+            .join(workspace.filesystem_id.to_string());
+
+        let failure = ensure_with(
+            &state,
+            &repo,
+            &workspace,
+            inspect_worktree,
+            check_local_branch,
+            |_, _| Err(CtError::Store("disk full".into())),
+        )
+        .unwrap_err();
+        assert_eq!(
+            failure,
+            Failure::Other("the worktree record could not be saved".into())
+        );
+        assert!(std::fs::symlink_metadata(&target).is_err());
+        assert!(!local_branch(&repo, &branch));
+        assert!(!has_record(&state, workspace.filesystem_id));
+    }
+
+    #[test]
+    fn write_record_failure_preserves_preexisting_branch() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        let workspace = workspace("main");
+        let branch = branch_name(workspace.filesystem_id);
+        let target = state
+            .join(WORKTREES_DIR)
+            .join(workspace.filesystem_id.to_string());
+        run(&repo, &["branch", &branch, "main"]);
+
+        let failure = ensure_with(
+            &state,
+            &repo,
+            &workspace,
+            inspect_worktree,
+            check_local_branch,
+            |_, _| Err(CtError::Store("disk full".into())),
+        )
+        .unwrap_err();
+        assert_eq!(
+            failure,
+            Failure::Other("the worktree record could not be saved".into())
+        );
+        assert!(std::fs::symlink_metadata(&target).is_err());
+        assert!(local_branch(&repo, &branch));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discard_unlinks_symlink_without_removing_its_target() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let victim = temporary.path().join("victim");
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "victim-branch",
+                "--",
+                &victim.to_string_lossy(),
+                "main",
+            ],
+        );
+        std::fs::write(victim.join("sentinel.txt"), "keep").unwrap();
+        let state = state(temporary.path());
+        let link = state.join(WORKTREES_DIR).join("symlink-slot");
+        worktrees_dir(&state).unwrap();
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+
+        discard(&repo, &link).unwrap();
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert_eq!(
+            std::fs::read_to_string(victim.join("sentinel.txt")).unwrap(),
+            "keep"
+        );
+        assert!(is_toplevel(&victim));
+    }
+
+    #[test]
+    fn prune_never_deletes_a_non_worker_branch_from_a_tampered_record() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        run(&repo, &["branch", "keep-me", "main"]);
+        let state = state(temporary.path());
+        let id = Uuid::new_v4();
+        let record = Record {
+            filesystem_id: id,
+            branch: "keep-me".into(),
+            base: "--all".into(),
+            repository: repo.clone(),
+            created_at: 0,
+            last_used: 0,
+        };
+        write_record(&state, &record).unwrap();
+
+        let results = prune(&state, SystemTime::now(), MAX_IDLE);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].outcome, "removed, branch kept");
+        assert!(local_branch(&repo, "keep-me"));
+        assert!(local_branch(&repo, "main"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prune_refuses_to_follow_a_symlink_worktree_path() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let target = temporary.path().join("real-worktree");
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "real-branch",
+                "--",
+                &target.to_string_lossy(),
+                "main",
+            ],
+        );
+        std::fs::write(target.join("keep.txt"), "safe").unwrap();
+
+        let state = state(temporary.path());
+        let id = Uuid::new_v4();
+        let link = state.join(WORKTREES_DIR).join(id.to_string());
+        worktrees_dir(&state).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let record = Record {
+            filesystem_id: id,
+            branch: branch_name(id),
+            base: "main".into(),
+            repository: repo.clone(),
+            created_at: 0,
+            last_used: 0,
+        };
+        write_record(&state, &record).unwrap();
+
+        let listed = list(&state);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].state, "unreadable");
+
+        let results = prune(&state, SystemTime::now(), MAX_IDLE);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].outcome, "kept: unexpected symlink");
+        assert_eq!(
+            std::fs::read_to_string(target.join("keep.txt")).unwrap(),
+            "safe"
+        );
+        assert!(local_branch(&repo, "real-branch"));
+    }
+
+    #[test]
+    fn start_point_rejects_flag_like_and_control_base_branches() {
+        let temporary = tempfile::tempdir().unwrap();
+        let repo = repository(temporary.path());
+        let state = state(temporary.path());
+        for bad in ["--all", "-u", "", "main\n--all"] {
+            let failure = ensure(&state, &repo, &workspace(bad)).unwrap_err();
+            assert_eq!(failure, Failure::BranchMissing(bad.into()));
+        }
     }
 }

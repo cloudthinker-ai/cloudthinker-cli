@@ -355,7 +355,7 @@ enum Command {
     },
     #[command(
         about = "Diagnose this machine: login, API access, Connections, the agent, releases, terminal, and install paths",
-        long_about = "Read the server address and its source, the selected credential source, the signed-in account and workspace, API reachability, and up to 20 recorded Connection test snapshots. Also read the installed agent version, the skills the agent will load, the newest release on your update channel (stable on app.cloudthinker.io, dev elsewhere; skipped when offline), what your terminal supports from its environment, AGENTS.md or CLAUDE.md in this folder, and every install path with the steps to remove CloudThinker. No provider test, retry, repair, browser, login, or model is started.\n\nStored credentials may refresh through the normal guarded authentication flow. Doctor does not inspect or migrate legacy keyring logins. If compatible file credentials are absent, run cloudthinker whoami to inspect or migrate an older login before signing in again. Workspace selection never changes the active login.\n\nRequests use a 3-second timeout, credential locks wait up to 1 second, and Connection reads share a 15-second budget with concurrency 4. Network work is budgeted to finish within 70 seconds; local filesystem stalls are outside this bound. A recorded success can come from persisted Connection status and is not a fresh provider test. Server version compatibility is not checked. A CLOUDTHINKER_URL that differs from the default saved by login --url warns.\n\nStatuses: healthy, warn, error, skipped, unknown. Pending tests and no installed Connections warn without failing. Unknown phases or omitted snapshots fail with exit 1. Exits retain the CLI contract: 0 success/warnings, 1 failed/incomplete checks or transport errors, 2 invalid selection/request, 3 authentication/permission, 4 an explicit diagnostic deadline, 130 interrupted Connection reads.\n\nSomething broke? Run doctor --report to see exactly what would be sent (your last crash, these checks and your --message, with no tokens, environment values, paths or names), then answer y to send it; the recent log goes only if you also say y to that. --out <FILE> saves the report for you to email to support@cloudthinker.io instead.\n\nWant it fixed? Run doctor --fix to start a coding agent on this machine (CloudThinker Agent first, then the first installed of Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Pi, Droid, Antigravity and Kiro; pick one with --agent) with these checks, your last crash and a fix playbook. It asks what went wrong, investigates, runs fixes only after you say yes, and ends with doctor --report when it cannot fix the problem. The session files go to doctor-fix/<time>/ in the CloudThinker settings folder, with your home folder, tokens and environment values removed. --print prints the playbook and facts to paste into any agent instead. Crash reports send by themselves; turn that off with cloudthinker config set reports.auto false, or set CLOUDTHINKER_CLI_NO_REPORTS=1 to never send any."
+        long_about = "Read the server address and its source, the selected credential source, the signed-in account and workspace, API reachability, and up to 20 recorded Connection test snapshots. Also read the installed agent version, the skills the agent will load, the newest release on your update channel (stable on app.cloudthinker.io, dev elsewhere; skipped when offline), what your terminal supports from its environment, AGENTS.md or CLAUDE.md in this folder, and every install path with the steps to remove CloudThinker. No provider test, retry, repair, browser, login, or model is started.\n\nStored credentials may refresh through the normal guarded authentication flow. Doctor does not inspect or migrate legacy keyring logins. If compatible file credentials are absent, run cloudthinker whoami to inspect or migrate an older login before signing in again. Workspace selection never changes the active login.\n\nRequests use a 3-second timeout, credential locks wait up to 1 second, and Connection reads share a 15-second budget with concurrency 4. Network work is budgeted to finish within 70 seconds; local filesystem stalls are outside this bound. A recorded success can come from persisted Connection status and is not a fresh provider test. Server version compatibility is not checked. A CLOUDTHINKER_URL that differs from the default saved by login --url warns.\n\nStatuses: healthy, warn, error, skipped, unknown. Pending tests and no installed Connections warn without failing. Unknown phases or omitted snapshots fail with exit 1. Exits retain the CLI contract: 0 success/warnings, 1 failed/incomplete checks or transport errors, 2 invalid selection/request, 3 authentication/permission, 4 an explicit diagnostic deadline, 130 interrupted Connection reads.\n\nSomething broke? Run doctor --report to see exactly what would be sent (your last crash, these checks and your --message, with no tokens, environment values, paths or names), then answer y to send it; the recent log goes only if you also say y to that. --out <FILE> saves the report for you to share with CloudThinker support (or your install administrator on a self-hosted install) instead.\n\nWant it fixed? Run doctor --fix to start a coding agent on this machine (CloudThinker Agent first, then the first installed of Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, OpenCode, Pi, Droid, Antigravity and Kiro; pick one with --agent) with these checks, your last crash and a fix playbook. It asks what went wrong, investigates, runs fixes only after you say yes, and ends with doctor --report when it cannot fix the problem. The session files go to doctor-fix/<time>/ in the CloudThinker settings folder, with your home folder, tokens and environment values removed. --print prints the playbook and facts to paste into any agent instead. Crash reports send by themselves; turn that off with cloudthinker config set reports.auto false, or set CLOUDTHINKER_CLI_NO_REPORTS=1 to never send any."
     )]
     Doctor {
         #[arg(
@@ -1977,7 +1977,7 @@ struct OpenArgs {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  cloudthinker policy export --output policy.yaml\n  cloudthinker policy import policy.yaml\n  cloudthinker policy import policy.yaml --apply --json\n\nImport previews by default. Only --apply writes changes.\n--prune and --activate are explicit and can also be previewed.\nExport writes YAML only; --output requires a new path.\n\nExit codes: 0 success; 1 output, transport, or apply failure; 2 invalid input or document; 3 login or workspace access denied; 7 permission denied."
+    after_help = "Examples:\n  cloudthinker policy export --output policy.yaml\n  cloudthinker policy export --format json\n  cloudthinker policy import policy.yaml\n  cloudthinker policy import policy.yaml --apply --json\n\nImport previews by default. Only --apply writes changes.\n--prune and --activate are explicit and can also be previewed.\nExport writes YAML by default or JSON with --format json / --json; --output requires a new path.\n\nExit codes: 0 success; 1 output, transport, or apply failure; 2 invalid input, format, or document; 3 login or workspace access denied; 7 permission denied."
 )]
 struct PolicyArgs {
     #[command(subcommand)]
@@ -1986,14 +1986,18 @@ struct PolicyArgs {
 
 #[derive(Debug, Subcommand)]
 enum PolicySub {
-    #[command(about = "Print the workspace Policy as YAML, or save it to a new file.")]
+    #[command(
+        about = "Print the workspace Policy as YAML (or JSON with --format json / --json), or save it to a new file."
+    )]
     Export {
         #[arg(
             long,
             value_name = "PATH",
-            help = "Write a private YAML file; the path must not exist."
+            help = "Write a private Policy file; the path must not exist."
         )]
         output: Option<PathBuf>,
+        #[arg(long, help = "Print or write the Policy as JSON instead of YAML.")]
+        json: bool,
     },
     #[command(about = "Preview a Policy file import; write changes only with --apply.")]
     Import {
@@ -2473,8 +2477,9 @@ async fn dispatch(
     default_format: Option<engine::render::OutputFormat>,
     default_agent: Option<String>,
 ) -> ExitCode {
+    let output_format = cli.format;
     engine::render::set_global(engine::render::RenderConfig {
-        format: cli.format,
+        format: output_format,
         default_format,
         no_header: cli.no_header,
         quiet: cli.quiet,
@@ -2558,6 +2563,7 @@ async fn dispatch(
         default_agent,
         yes,
         origin_source,
+        output_format,
     )
     .await;
     cloudthinker_client::cli_log::info(&format!("command finished, exit code {}", code as u8));
@@ -2579,7 +2585,9 @@ async fn run_command(
     default_agent: Option<String>,
     yes: bool,
     origin_source: OriginSource,
+    output_format: Option<engine::render::OutputFormat>,
 ) -> ExitCode {
+    use engine::render::wants_json;
     match command {
         Command::Login(args) if args.token => {
             commands::login::run_token(base_url, origin_source == OriginSource::Flag).await
@@ -2601,7 +2609,12 @@ async fn run_command(
         }
         Command::Cloud(args) => commands::cloud::run(base_url, workspace.as_deref(), args).await,
         Command::Whoami { json } => {
-            commands::whoami::run(base_url, workspace.as_deref(), json).await
+            commands::whoami::run(
+                base_url,
+                workspace.as_deref(),
+                wants_json(json, output_format),
+            )
+            .await
         }
         Command::Config(args) => commands::config::run(args),
         Command::Doctor { json, report, fix } => {
@@ -2609,7 +2622,7 @@ async fn run_command(
                 base_url,
                 origin_source,
                 workspace.as_deref(),
-                json,
+                wants_json(json, output_format),
                 yes,
                 report,
                 fix,
@@ -2620,7 +2633,12 @@ async fn run_command(
             check: Some(path), ..
         }) => commands::public_api::check(&Cli::command(), &path),
         Command::Api(args) if args.list => {
-            commands::public_api::list(base_url, workspace.as_deref(), args.json).await
+            commands::public_api::list(
+                base_url,
+                workspace.as_deref(),
+                wants_json(args.json, output_format),
+            )
+            .await
         }
         Command::Api(args) => {
             let target = commands::public_api::Target::Api(args.args);
@@ -2649,7 +2667,9 @@ async fn run_command(
                 commands::logout::run(base_url, workspace.as_deref(), logout_args.all).await
             }
             AuthSub::Token => commands::auth::run_token(base_url, workspace.as_deref()).await,
-            AuthSub::Status { json } => commands::auth::run_status(base_url, json),
+            AuthSub::Status { json } => {
+                commands::auth::run_status(base_url, wants_json(json, output_format))
+            }
             AuthSub::Switch {
                 workspace: selection,
             } => commands::auth::run_switch(base_url, &selection),
@@ -2689,7 +2709,7 @@ async fn run_command(
                     selected_agent_reference: args.agent.as_deref().or(default_agent.as_deref()),
                     no_wait: args.no_wait,
                     stream: args.stream,
-                    json: args.json,
+                    json: wants_json(args.json, output_format),
                     timeout_secs: args.timeout,
                 })
                 .await
@@ -2707,7 +2727,7 @@ async fn run_command(
                     workspace.as_deref(),
                     conversation_id,
                     limit,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -2742,7 +2762,13 @@ async fn run_command(
                     conversation_types: &types,
                     cursor: cursor.as_deref(),
                 };
-                commands::chat::run_search(base_url, workspace.as_deref(), &search, json).await
+                commands::chat::run_search(
+                    base_url,
+                    workspace.as_deref(),
+                    &search,
+                    wants_json(json, output_format),
+                )
+                .await
             }
             Some(ChatSub::Status {
                 run_id,
@@ -2754,7 +2780,7 @@ async fn run_command(
                     base_url,
                     workspace.as_deref(),
                     run_id,
-                    json,
+                    wants_json(json, output_format),
                     wait,
                     timeout,
                 )
@@ -2770,7 +2796,7 @@ async fn run_command(
                     workspace.as_deref(),
                     run_id,
                     reason.as_deref(),
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -2806,7 +2832,7 @@ async fn run_command(
                             .or(default_agent.as_deref()),
                         no_wait: args.no_wait,
                         stream: args.stream,
-                        json: args.json,
+                        json: wants_json(args.json, output_format),
                         timeout_secs: args.timeout,
                     })
                     .await
@@ -2844,7 +2870,7 @@ async fn run_command(
                     base_url,
                     workspace.as_deref(),
                     incident_id,
-                    json,
+                    wants_json(json, output_format),
                     wait,
                     timeout,
                 )
@@ -2878,7 +2904,7 @@ async fn run_command(
                     base_url,
                     workspace.as_deref(),
                     request_id,
-                    json,
+                    wants_json(json, output_format),
                     commands::approvals::WatchTiming {
                         timeout_secs: timeout,
                         interval_secs: interval,
@@ -2899,7 +2925,7 @@ async fn run_command(
                     true,
                     reason.as_deref(),
                     yes || approve_yes,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -2916,7 +2942,7 @@ async fn run_command(
                     false,
                     Some(&reason),
                     yes || deny_yes,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -2926,7 +2952,13 @@ async fn run_command(
                 commands::agents::run_list(base_url, workspace.as_deref(), json).await
             }
             AgentsSub::Show { reference, json } => {
-                commands::agents::run_show(base_url, workspace.as_deref(), &reference, json).await
+                commands::agents::run_show(
+                    base_url,
+                    workspace.as_deref(),
+                    &reference,
+                    wants_json(json, output_format),
+                )
+                .await
             }
         },
         Command::Workspace(args) => match args.command {
@@ -2980,8 +3012,13 @@ async fn run_command(
                 .await
             }
             AutomationSub::Show { automation, json } => {
-                commands::automation::run_show(base_url, workspace.as_deref(), &automation, json)
-                    .await
+                commands::automation::run_show(
+                    base_url,
+                    workspace.as_deref(),
+                    &automation,
+                    wants_json(json, output_format),
+                )
+                .await
             }
             AutomationSub::Run {
                 automation,
@@ -2995,7 +3032,7 @@ async fn run_command(
                     &automation,
                     wait,
                     timeout,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -3050,7 +3087,7 @@ async fn run_command(
                         approval_level: approval_level.as_deref(),
                         action: action.as_deref(),
                         disabled,
-                        json,
+                        json: wants_json(json, output_format),
                     },
                 )
                 .await
@@ -3085,7 +3122,7 @@ async fn run_command(
                     apply,
                     prune,
                     yes || import_yes,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -3103,7 +3140,7 @@ async fn run_command(
                     agent.as_deref().or(default_agent.as_deref()),
                     stream,
                     timeout,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -3114,7 +3151,7 @@ async fn run_command(
                     workspace.as_deref(),
                     &automation,
                     false,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -3124,7 +3161,7 @@ async fn run_command(
                     workspace.as_deref(),
                     &automation,
                     true,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -3138,7 +3175,7 @@ async fn run_command(
                     workspace.as_deref(),
                     &automation,
                     yes || delete_yes,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -3188,7 +3225,7 @@ async fn run_command(
                         description: description.as_deref(),
                         plain,
                         yes: yes || set_yes,
-                        json,
+                        json: wants_json(json, output_format),
                     },
                 )
                 .await
@@ -3212,7 +3249,7 @@ async fn run_command(
                         scope,
                         dry_run,
                         yes: yes || import_yes,
-                        json,
+                        json: wants_json(json, output_format),
                     },
                 )
                 .await
@@ -3233,15 +3270,20 @@ async fn run_command(
                     scope,
                     &key,
                     yes || delete_yes,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
         },
         Command::Policy(args) => match args.command {
-            PolicySub::Export { output } => {
-                commands::policy::run_export(base_url, workspace.as_deref(), output.as_deref())
-                    .await
+            PolicySub::Export { output, json } => {
+                commands::policy::run_export(
+                    base_url,
+                    workspace.as_deref(),
+                    output.as_deref(),
+                    json,
+                )
+                .await
             }
             PolicySub::Import {
                 path,
@@ -3259,8 +3301,14 @@ async fn run_command(
                     prune,
                     activate,
                 };
-                commands::policy::run_import(base_url, workspace.as_deref(), &path, options, json)
-                    .await
+                commands::policy::run_import(
+                    base_url,
+                    workspace.as_deref(),
+                    &path,
+                    options,
+                    wants_json(json, output_format),
+                )
+                .await
             }
         },
         Command::Connections(args) => {
@@ -3274,7 +3322,13 @@ async fn run_command(
                     commands::connections::run_list(base_url, workspace, json).await
                 }
                 ConnectionsSub::Show { target, json } => {
-                    commands::connections::run_show(base_url, workspace, &target, json).await
+                    commands::connections::run_show(
+                        base_url,
+                        workspace,
+                        &target,
+                        wants_json(json, output_format),
+                    )
+                    .await
                 }
                 ConnectionsSub::Status {
                     target,
@@ -3287,7 +3341,7 @@ async fn run_command(
                         workspace,
                         &target,
                         wait(enabled, timeout),
-                        json,
+                        wants_json(json, output_format),
                     )
                     .await
                 }
@@ -3302,13 +3356,19 @@ async fn run_command(
                         workspace,
                         &target,
                         wait(enabled, timeout),
-                        json,
+                        wants_json(json, output_format),
                     )
                     .await
                 }
                 ConnectionsSub::Disconnect { target, json } => {
-                    commands::connections::run_disconnect(base_url, workspace, &target, yes, json)
-                        .await
+                    commands::connections::run_disconnect(
+                        base_url,
+                        workspace,
+                        &target,
+                        yes,
+                        wants_json(json, output_format),
+                    )
+                    .await
                 }
                 ConnectionsSub::ConnectUrl {
                     prefix,
@@ -3321,7 +3381,7 @@ async fn run_command(
                         workspace,
                         &prefix,
                         wait(enabled, timeout),
-                        json,
+                        wants_json(json, output_format),
                     )
                     .await
                 }
@@ -3386,7 +3446,14 @@ async fn run_command(
             Some(ReviewSub::Status { mr_url, json }) => {
                 commands::review::run_status(base_url, workspace.as_deref(), &mr_url, json).await
             }
-            Some(ReviewSub::Findings { mr_url, .. }) if Uuid::parse_str(&mr_url).is_ok() => {
+            Some(ReviewSub::Findings { mr_url, json }) if Uuid::parse_str(&mr_url).is_ok() => {
+                if let Err(error) = commands::review::resolve_output_format(
+                    engine::render::current(),
+                    json,
+                    "review findings",
+                ) {
+                    return engine::exit::report(&error);
+                }
                 commands::public_api::run_folded(
                     base_url,
                     workspace.as_deref(),
@@ -3441,7 +3508,7 @@ async fn run_command(
                     run_id,
                     max_urls,
                     timeout,
-                    json,
+                    wants_json(json, output_format),
                 )
                 .await
             }
@@ -3464,22 +3531,30 @@ async fn run_command(
                         app_id,
                         &output,
                         include_context,
-                        json,
+                        wants_json(json, output_format),
                     )
                     .await
                 }
             },
             CyberSub::Config(args) => match args.command {
-                CyberConfigSub::Show { json } => commands::cyber_config::show(json),
-                CyberConfigSub::Get { key, json } => commands::cyber_config::get(&key, json),
+                CyberConfigSub::Show { json } => {
+                    commands::cyber_config::show(wants_json(json, output_format))
+                }
+                CyberConfigSub::Get { key, json } => {
+                    commands::cyber_config::get(&key, wants_json(json, output_format))
+                }
                 CyberConfigSub::Set {
                     key,
                     value,
                     user,
                     json,
-                } => commands::cyber_config::set(&key, &value, user, json),
+                } => {
+                    commands::cyber_config::set(&key, &value, user, wants_json(json, output_format))
+                }
             },
-            CyberSub::Doctor { fix, json } => commands::cyber_doctor::doctor(fix, json).await,
+            CyberSub::Doctor { fix, json } => {
+                commands::cyber_doctor::doctor(fix, wants_json(json, output_format)).await
+            }
             CyberSub::Pentest {
                 target,
                 mode,
@@ -3503,33 +3578,45 @@ async fn run_command(
                         repo,
                         headless,
                         dry_run,
-                        json,
+                        json: wants_json(json, output_format),
                     },
                 )
                 .await
             }
             CyberSub::Git(args) => match args.command {
                 CyberGitSub::Join { root, worker, json } => {
-                    commands::cyber_git::cmd_join(root, worker, json)
+                    commands::cyber_git::cmd_join(root, worker, wants_json(json, output_format))
                 }
                 CyberGitSub::BlobPut {
                     root,
                     file,
                     media_type,
                     json,
-                } => commands::cyber_git::cmd_blob_put(root, file, media_type, json),
+                } => commands::cyber_git::cmd_blob_put(
+                    root,
+                    file,
+                    media_type,
+                    wants_json(json, output_format),
+                ),
                 CyberGitSub::Integrate {
                     root,
                     worker,
                     commit,
                     json,
-                } => commands::cyber_git::cmd_integrate(root, worker, commit, json),
+                } => commands::cyber_git::cmd_integrate(
+                    root,
+                    worker,
+                    commit,
+                    wants_json(json, output_format),
+                ),
                 CyberGitSub::Restore { root, bundle, json } => {
-                    commands::cyber_git::cmd_restore(root, bundle, json)
+                    commands::cyber_git::cmd_restore(root, bundle, wants_json(json, output_format))
                 }
-                CyberGitSub::Board { root, json } => commands::cyber_git::cmd_board(root, json),
+                CyberGitSub::Board { root, json } => {
+                    commands::cyber_git::cmd_board(root, wants_json(json, output_format))
+                }
                 CyberGitSub::Clusters { root, json } => {
-                    commands::cyber_git::cmd_clusters(root, json)
+                    commands::cyber_git::cmd_clusters(root, wants_json(json, output_format))
                 }
                 CyberGitSub::CheckNovelty {
                     root,
@@ -3542,7 +3629,7 @@ async fn run_command(
                     endpoint,
                     vuln_class,
                     auth_context,
-                    json,
+                    wants_json(json, output_format),
                 ),
                 CyberGitSub::Hook { name } => commands::cyber_git::cmd_hook(&name),
             },
@@ -3550,7 +3637,13 @@ async fn run_command(
         Command::Infra(args) => commands::infra::run(args).await,
         Command::Worker(args) => commands::worker::run(base_url, workspace.as_deref(), args).await,
         Command::Update(args) => {
-            commands::update::run(args.force, args.version.as_deref(), args.json, base_url).await
+            commands::update::run(
+                args.force,
+                args.version.as_deref(),
+                wants_json(args.json, output_format),
+                base_url,
+            )
+            .await
         }
         Command::Agent(args) => {
             commands::agent::run(base_url, workspace.as_deref(), args.args).await
@@ -3835,6 +3928,193 @@ mod tests {
             let mut argv = vec!["cloudthinker"];
             argv.extend(args);
             Cli::try_parse_from(argv).expect("canonical cyber command parses");
+        }
+    }
+
+    #[test]
+    fn global_format_json_resolves_for_json_capable_commands() {
+        use engine::render::{OutputFormat, wants_json};
+        type JsonFlagCase = (
+            &'static str,
+            Vec<&'static str>,
+            fn(&Command) -> Option<bool>,
+        );
+
+        let cases: Vec<JsonFlagCase> = vec![
+            (
+                "chat prompt",
+                vec!["chat", "-p", "hello"],
+                |cmd| match cmd {
+                    Command::Chat(args) => Some(args.json),
+                    _ => None,
+                },
+            ),
+            (
+                "chat status",
+                vec!["chat", "status", "00000000-0000-0000-0000-000000000001"],
+                |cmd| match cmd {
+                    Command::Chat(ChatArgs {
+                        command: Some(ChatSub::Status { json, .. }),
+                        ..
+                    }) => Some(*json),
+                    _ => None,
+                },
+            ),
+            (
+                "chat trace",
+                vec!["chat", "trace", "00000000-0000-0000-0000-000000000001"],
+                |cmd| match cmd {
+                    Command::Chat(ChatArgs {
+                        command: Some(ChatSub::Trace { json, .. }),
+                        ..
+                    }) => Some(*json),
+                    _ => None,
+                },
+            ),
+            (
+                "chat search",
+                vec!["chat", "search", "timeout"],
+                |cmd| match cmd {
+                    Command::Chat(ChatArgs {
+                        command: Some(ChatSub::Search { json, .. }),
+                        ..
+                    }) => Some(*json),
+                    _ => None,
+                },
+            ),
+            (
+                "chat decline",
+                vec!["chat", "decline", "00000000-0000-0000-0000-000000000001"],
+                |cmd| match cmd {
+                    Command::Chat(ChatArgs {
+                        command: Some(ChatSub::Decline { json, .. }),
+                        ..
+                    }) => Some(*json),
+                    _ => None,
+                },
+            ),
+            ("api list", vec!["api", "--list"], |cmd| match cmd {
+                Command::Api(args) => Some(args.json),
+                _ => None,
+            }),
+            ("update", vec!["update"], |cmd| match cmd {
+                Command::Update(args) => Some(args.json),
+                _ => None,
+            }),
+            ("whoami", vec!["whoami"], |cmd| match cmd {
+                Command::Whoami { json } => Some(*json),
+                _ => None,
+            }),
+            ("doctor", vec!["doctor"], |cmd| match cmd {
+                Command::Doctor { json, .. } => Some(*json),
+                _ => None,
+            }),
+            ("auth status", vec!["auth", "status"], |cmd| match cmd {
+                Command::Auth(AuthArgs {
+                    command: AuthSub::Status { json },
+                }) => Some(*json),
+                _ => None,
+            }),
+            (
+                "connections show",
+                vec!["connections", "show", "aws"],
+                |cmd| match cmd {
+                    Command::Connections(ConnectionsArgs {
+                        command: ConnectionsSub::Show { json, .. },
+                    }) => Some(*json),
+                    _ => None,
+                },
+            ),
+            (
+                "cyber discover",
+                vec!["cyber", "discover", "00000000-0000-0000-0000-000000000001"],
+                |cmd| match cmd {
+                    Command::Cyber(CyberArgs {
+                        command: CyberSub::Discover { json, .. },
+                    }) => Some(*json),
+                    _ => None,
+                },
+            ),
+            (
+                "cyber git board",
+                vec!["cyber", "git", "board"],
+                |cmd| match cmd {
+                    Command::Cyber(CyberArgs {
+                        command:
+                            CyberSub::Git(CyberGitArgs {
+                                command: CyberGitSub::Board { json, .. },
+                            }),
+                    }) => Some(*json),
+                    _ => None,
+                },
+            ),
+            ("review local", vec!["review"], |cmd| match cmd {
+                Command::Review(args) => Some(args.json),
+                _ => None,
+            }),
+        ];
+
+        for (label, base_args, extract_json) in cases {
+            let mut argv_default = vec!["cloudthinker"];
+            argv_default.extend(&base_args);
+            let parsed = Cli::try_parse_from(argv_default).expect("default args parse");
+            let local = extract_json(parsed.command.as_ref().expect("command"))
+                .expect("matched expected command");
+            assert_eq!(parsed.format, None, "{label}: default format");
+            assert!(
+                !wants_json(local, parsed.format),
+                "{label}: default not json"
+            );
+
+            let mut argv_fmt_before = vec!["cloudthinker", "--format", "json"];
+            argv_fmt_before.extend(&base_args);
+            let parsed = Cli::try_parse_from(argv_fmt_before).expect("format-before args parse");
+            let local = extract_json(parsed.command.as_ref().expect("command"))
+                .expect("matched expected command");
+            assert_eq!(
+                parsed.format,
+                Some(OutputFormat::Json),
+                "{label}: format before"
+            );
+            assert!(
+                wants_json(local, parsed.format),
+                "{label}: --format json before"
+            );
+
+            let mut argv_fmt_after = vec!["cloudthinker"];
+            argv_fmt_after.extend(&base_args);
+            argv_fmt_after.extend(["--format", "json"]);
+            let parsed = Cli::try_parse_from(argv_fmt_after).expect("format-after args parse");
+            let local = extract_json(parsed.command.as_ref().expect("command"))
+                .expect("matched expected command");
+            assert_eq!(
+                parsed.format,
+                Some(OutputFormat::Json),
+                "{label}: format after"
+            );
+            assert!(
+                wants_json(local, parsed.format),
+                "{label}: --format json after"
+            );
+
+            let mut argv_local = vec!["cloudthinker"];
+            argv_local.extend(&base_args);
+            argv_local.push("--json");
+            let parsed = Cli::try_parse_from(argv_local).expect("local --json args parse");
+            let local = extract_json(parsed.command.as_ref().expect("command"))
+                .expect("matched expected command");
+            assert!(wants_json(local, parsed.format), "{label}: local --json");
+
+            let mut argv_table = vec!["cloudthinker"];
+            argv_table.extend(&base_args);
+            argv_table.extend(["--format", "table"]);
+            let parsed = Cli::try_parse_from(argv_table).expect("--format table args parse");
+            let local = extract_json(parsed.command.as_ref().expect("command"))
+                .expect("matched expected command");
+            assert!(
+                !wants_json(local, parsed.format),
+                "{label}: --format table keeps non-json"
+            );
         }
     }
 }

@@ -166,5 +166,4 @@ mod tests {
         };
         assert_eq!(resolve_base_url(None, &saved, PROD), PROD);
     }
-
 }

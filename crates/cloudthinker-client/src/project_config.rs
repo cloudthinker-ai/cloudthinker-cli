@@ -190,5 +190,4 @@ mod tests {
         assert_eq!(loaded.config.trimmed_agent(), Some("sre"));
         assert_eq!(loaded.config.normalized_format().as_deref(), Some("toon"));
     }
-
 }

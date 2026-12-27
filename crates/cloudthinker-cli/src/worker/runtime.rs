@@ -13,7 +13,7 @@ use cloudthinker_client::{
     },
     worker_types as api,
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
@@ -29,6 +29,7 @@ use crate::engine::watch::{Poll, WatchConfig, watch};
 
 const WORKER_TRANSPORT_RETRY_TIMEOUT: Duration = Duration::from_secs(60);
 const WORKER_HEARTBEAT_RETRY_TIMEOUT: Duration = Duration::from_secs(30);
+const HEARTBEAT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const WORKER_LEASE_SAFETY_MARGIN: Duration = Duration::from_secs(5);
 const GC_EVERY_HEARTBEATS: u32 = 4;
 const RECONNECT_MIN_DELAY: Duration = Duration::from_secs(1);
@@ -56,12 +57,25 @@ struct SessionFlags {
     paused: std::sync::atomic::AtomicBool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialOrigin {
+    Register,
+    Stored,
+    Env,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpectedTarget {
+    pub id: Uuid,
+    pub origin: CredentialOrigin,
+}
+
 pub async fn run(
     client: WorkerClient,
     executor: Arc<WorkdirExecutor>,
     registration: api::RegisterWorkerRequest,
     signals: Signals,
-    expected_target_id: Uuid,
+    expected: ExpectedTarget,
     rotation: Option<RotationHook>,
 ) -> CtResult<()> {
     let flags = SessionFlags::default();
@@ -75,7 +89,7 @@ pub async fn run(
                 &executor,
                 &registration,
                 &signals,
-                expected_target_id,
+                expected,
                 &flags,
                 rotation.as_ref(),
             )
@@ -166,6 +180,7 @@ fn stops_worker(error: &CtError) -> bool {
             | CtError::ObsoleteCredentials { .. }
             | CtError::WorkspaceAccess(_)
             | CtError::WorkerAddress(_)
+            | CtError::WorkerEnrollment(_)
             | CtError::Usage(_)
             | CtError::Store(_)
     )
@@ -176,7 +191,7 @@ async fn session(
     executor: &Arc<WorkdirExecutor>,
     registration: &api::RegisterWorkerRequest,
     signals: &Signals,
-    expected_target_id: Uuid,
+    expected: ExpectedTarget,
     flags: &SessionFlags,
     rotation: Option<&RotationHook>,
 ) -> CtResult<()> {
@@ -220,7 +235,7 @@ async fn session(
             "Workers are turned on again. Resuming.",
         );
     }
-    validate_registration_target(expected_target_id, worker.target_id)?;
+    validate_registration_target(expected, worker.target_id)?;
     let Some(mut deferred) = until_drained(
         &shutdown,
         deliver_saved_results(client, executor, worker.worker_id),
@@ -467,6 +482,10 @@ async fn deliver_saved_results(
         .await
         .unwrap_or_default();
     let deadline = Instant::now() + WORKER_TRANSPORT_RETRY_TIMEOUT;
+    let limit = RetryLimit {
+        deadline,
+        expired: SERVER_SILENT,
+    };
     let mut deferred = false;
     for path in journals {
         let journal = match Journal::open(path.clone()).await {
@@ -504,7 +523,7 @@ async fn deliver_saved_results(
                 return Ok(true);
             }
             let (assignment, operation) = (record.assignment_id, record.operation_id);
-            match recover(client, &journal, worker, record, deadline).await {
+            match recover(client, &journal, worker, record, limit).await {
                 Ok(Recovery::Done) => {}
                 Ok(Recovery::Gone(error)) => {
                     telemetry::emit(
@@ -556,11 +575,23 @@ async fn maintain(executor: &Arc<WorkdirExecutor>) {
     .await;
 }
 
-fn validate_registration_target(expected: Uuid, actual: Uuid) -> CtResult<()> {
-    if expected == actual {
-        Ok(())
-    } else {
-        Err(CtError::Auth("worker credential target mismatch".into()))
+fn validate_registration_target(expected: ExpectedTarget, actual: Uuid) -> CtResult<()> {
+    if expected.id == actual {
+        return Ok(());
+    }
+    match expected.origin {
+        CredentialOrigin::Stored => Err(CtError::WorkerEnrollment(format!(
+            "the stored worker credential for self-hosted sandbox {} belongs to {actual}. Enroll it again with a new command from Settings > Sandboxes.",
+            expected.id
+        ))),
+        CredentialOrigin::Register => Err(CtError::WorkerEnrollment(format!(
+            "the server registered this worker under self-hosted sandbox {actual} instead of {}. Check Settings > Sandboxes and try again with a new registration command, or run `cloudthinker doctor --report` if it keeps failing.",
+            expected.id
+        ))),
+        CredentialOrigin::Env => Err(CtError::Usage(format!(
+            "this worker credential belongs to self-hosted sandbox {actual}, not {}. Re-run with `--outpost {actual}` (or set CLOUDTHINKER_OUTPOST_ID={actual}), or set CLOUDTHINKER_WORKER_TOKEN to the credential for {}.",
+            expected.id, expected.id
+        ))),
     }
 }
 
@@ -591,86 +622,117 @@ async fn serve_with_idle_timeout(
     idle_timeout: Duration,
 ) -> CtResult<()> {
     let (drain, abort) = tokens;
-    let Some(lease) = announce(
-        &client,
-        lease,
-        &drain,
-        api::HeartbeatAssignmentRequestState::Starting,
-    )
-    .await?
-    else {
-        return Ok(());
-    };
-    let Some(lease) = announce(
-        &client,
-        lease,
-        &drain,
-        api::HeartbeatAssignmentRequestState::Active,
-    )
-    .await?
-    else {
-        return Ok(());
+    let mut lease = lease;
+    let cancel = abort.child_token();
+    let _cancel_on_drop = cancel.clone().drop_guard();
+    let setup = async {
+        let Some(starting) = announce(
+            &client,
+            &lease,
+            &drain,
+            api::HeartbeatAssignmentRequestState::Starting,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        lease = starting;
+        let Some(active) = announce(
+            &client,
+            &lease,
+            &drain,
+            api::HeartbeatAssignmentRequestState::Active,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        lease = active;
+        let journal = Journal::open(
+            executor
+                .identity
+                .state
+                .join(lease.assignment_id.to_string()),
+        )
+        .await?;
+        if !reconcile(&client, &journal, &lease, &drain).await? {
+            return Ok(None);
+        }
+        let Some(renewed) = announce(
+            &client,
+            &lease,
+            &drain,
+            api::HeartbeatAssignmentRequestState::Active,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        lease = renewed;
+        Ok(Some(journal))
+    }
+    .await;
+    let journal = match setup {
+        Ok(Some(journal)) => journal,
+        Ok(None) => return release_setup_lease(&client, &executor, &lease).await,
+        Err(error) => {
+            let _ = release_setup_lease(&client, &executor, &lease).await;
+            return Err(error);
+        }
     };
     let workspace = workspace_of(&lease);
     let sandboxed = lease_sandboxed(&lease);
-    let cancel = abort.child_token();
-    let _cancel_on_drop = cancel.clone().drop_guard();
-    let journal = Journal::open(
-        executor
-            .identity
-            .state
-            .join(lease.assignment_id.to_string()),
-    )
-    .await?;
-    if !reconcile(&client, &journal, &lease, &drain).await? {
-        return Ok(());
-    }
-    let Some(lease) = announce(
-        &client,
-        lease,
-        &drain,
-        api::HeartbeatAssignmentRequestState::Active,
-    )
-    .await?
-    else {
-        return Ok(());
-    };
     let isolation = Arc::new(std::sync::RwLock::new(lease.isolation.clone()));
+    let (lease_tx, lease_rx) = watch::channel(lease);
     let renew_client = client.clone();
     let renew_executor = executor.clone();
     let renew_isolation = isolation.clone();
-    let initial_lease = lease.clone();
+    let renew_lease_tx = lease_tx.clone();
+    let initial_lease = lease_rx.borrow().clone();
     let renew_cancel = cancel.clone();
-    let heartbeat = AbortOnDropHandle::new(tokio::spawn(async move {
+    let lost = Arc::new(std::sync::Mutex::new(None));
+    let renew_lost = lost.clone();
+    let mut heartbeat = AbortOnDropHandle::new(tokio::spawn(async move {
         let mut renew_lease = initial_lease;
         loop {
             let renewal_wait = renewal_wait(&renew_lease);
             tokio::select! {
-                _=renew_cancel.cancelled()=>return,
-                _=tokio::time::sleep(renewal_wait)=>{
-                    let retry_client = renew_client.clone();
-                    let retry_lease = renew_lease.clone();
-                    let result = tokio::select! {
-                        _=renew_cancel.cancelled()=>return,
-                        result=retry_transport_until(lease_retry_deadline(&renew_lease), move || {
-                        let client = retry_client.clone();
-                        let lease = retry_lease.clone();
-                        async move {
-                            client
-                                .heartbeat(&lease,api::HeartbeatAssignmentRequestState::Active)
-                                .await
-                        }
-                        })=>result,
-                    };
-                    match result {
-                        Ok(lease) => {
-                            if let Some(policy) = &lease.isolation {
-                                renew_executor.containers.refresh_allowlist(lease.assignment_id, policy).await;
+                _ = renew_cancel.cancelled() => return,
+                _ = tokio::time::sleep(renewal_wait) => {
+                    match renew_lease_with_retry(
+                        &renew_client,
+                        &renew_lease,
+                        &renew_cancel,
+                        &renew_lease_tx,
+                    )
+                    .await
+                    {
+                        Ok(Some(renewed)) => {
+                            if renew_cancel.is_cancelled() {
+                                return;
                             }
-                            *renew_isolation.write().unwrap_or_else(std::sync::PoisonError::into_inner) = lease.isolation.clone();
-                            renew_lease = lease;
+                            if let Some(policy) = &renewed.isolation {
+                                renew_executor
+                                    .containers
+                                    .refresh_allowlist(renewed.assignment_id, policy)
+                                    .await;
+                            }
+                            if !renew_cancel.is_cancelled() {
+                                *renew_isolation
+                                    .write()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                    renewed.isolation.clone();
+                            }
+                            renew_lease = renewed;
                         }
-                        Err(_) => {renew_cancel.cancel();return;}
+                        Ok(None) => return,
+                        Err(error) => {
+                            *renew_lost
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+                            renew_cancel.cancel();
+                            return;
+                        }
                     }
                 }
             }
@@ -681,14 +743,14 @@ async fn serve_with_idle_timeout(
     let mut after = 0;
     let mut last_operation = std::time::Instant::now();
     let mut outcome=async { loop {
-        if cancel.is_cancelled() {break stopped(&abort);}
+        if cancel.is_cancelled() {break stopped(&abort, &lost);}
         if drain.is_cancelled() && operations.is_empty() {break Ok(());}
         if operations.is_empty() && last_operation.elapsed() > idle_timeout {
             break Ok(());
         }
         let available = 4 - operations.len();
         tokio::select! {
-            _=cancel.cancelled()=>break stopped(&abort),
+            _=cancel.cancelled()=>break stopped(&abort, &lost),
             completed=operations.join_next(), if !operations.is_empty()=>{
                 match completed {
                     Some(Ok((id,Ok(()))))=>{
@@ -701,25 +763,42 @@ async fn serve_with_idle_timeout(
             }
             batch=retry_transport({
                 let retry_client = client.clone();
-                let retry_lease = lease.clone();
+                let retry_lease = lease_rx.clone();
                 let retry_after = after;
                 let retry_batch_size = available as u64;
                 move || {
                     let client = retry_client.clone();
-                    let lease = retry_lease.clone();
+                    let lease = retry_lease.borrow().clone();
                     async move {
                         client
                             .operations(&lease, retry_after, retry_batch_size)
                             .await
+                            .map(|batch| (lease, batch))
                     }
                 }
             }), if !drain.is_cancelled() && operations.len()<4=>{
-                let batch=match batch {Ok(batch)=>batch,Err(error)=>break Err(error)};
+                let (fetch_lease, batch) = match batch {Ok(result)=>result,Err(error)=>break Err(error)};
                 if batch.len() > available { break Err(CtError::Protocol("operation batch exceeds available capacity".into())); }
+                let latest_lease = lease_rx.borrow().clone();
+                let lease_changed = latest_lease.fence_token != fetch_lease.fence_token
+                    || latest_lease.lease_token != fetch_lease.lease_token;
+                if lease_changed
+                    && batch
+                        .iter()
+                        .any(|envelope| validate(&latest_lease, envelope).is_err())
+                {
+                    continue;
+                }
+                let validation_lease = if lease_changed {
+                    &latest_lease
+                } else {
+                    &fetch_lease
+                };
                 for envelope in batch {
-                    validate(&lease,&envelope)?;
+                    validate(validation_lease, &envelope)?;
                     if active.contains(&envelope.operation_id) {continue;}
-                    let delivery = Delivery::of(&envelope, lease.worker_id);
+                    let worker_id = validation_lease.worker_id;
+                    let delivery = Delivery::of(&envelope, worker_id);
                     let state=journal.apply(move |j| j.received(delivery)).await?;
                     after=after.max(envelope.operation_sequence as u64);
                     if state==JournalState::Acknowledged {continue;}
@@ -733,7 +812,7 @@ async fn serve_with_idle_timeout(
                             permit=permits.acquire_owned()=>permit,
                         };
                         let permit=match permit {Ok(permit)=>permit,Err(_)=>return (envelope.operation_id,Err(CtError::Protocol("worker operation capacity unavailable".into())))};
-                        (envelope.operation_id,execute(client,executor,journal,envelope,(lease.worker_id,workspace.as_ref(),sandboxed,policy.as_ref()),(cancel,operation_drain),(state,permit)).await)});
+                        (envelope.operation_id,execute(client,executor,journal,envelope,(worker_id,workspace.as_ref(),sandboxed,policy.as_ref()),(cancel,operation_drain),(state,permit)).await)});
                 }
                 journal.apply(move |j| j.advance_cursor(j.cursor().max(after))).await?;
             }
@@ -754,9 +833,17 @@ async fn serve_with_idle_timeout(
         }
     }
     cancel.cancel();
-    heartbeat.abort();
-    executor.containers.forget_assignment(lease.assignment_id);
-    let release = client.release(&lease).await;
+    if tokio::time::timeout(HEARTBEAT_SHUTDOWN_TIMEOUT, &mut heartbeat)
+        .await
+        .is_err()
+    {
+        heartbeat.abort();
+    }
+    let latest_lease = lease_rx.borrow().clone();
+    executor
+        .containers
+        .forget_assignment(latest_lease.assignment_id);
+    let release = client.release(&latest_lease).await;
     settle(
         outcome,
         release,
@@ -764,9 +851,65 @@ async fn serve_with_idle_timeout(
         executor
             .identity
             .state
-            .join(lease.assignment_id.to_string()),
+            .join(latest_lease.assignment_id.to_string()),
     )
     .await
+}
+
+async fn release_setup_lease(
+    client: &WorkerClient,
+    executor: &WorkdirExecutor,
+    lease: &api::AssignmentLease,
+) -> CtResult<()> {
+    executor.containers.forget_assignment(lease.assignment_id);
+    client.release(lease).await
+}
+
+async fn renew_lease_with_retry(
+    client: &WorkerClient,
+    lease: &api::AssignmentLease,
+    cancel: &CancellationToken,
+    lease_tx: &watch::Sender<api::AssignmentLease>,
+) -> CtResult<Option<api::AssignmentLease>> {
+    let deadline = lease_retry_deadline(lease);
+    let mut delay = Duration::from_secs(2);
+    loop {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(CtError::Transport(LEASE_EXPIRED.into()));
+        }
+        let response = tokio::time::timeout(
+            remaining,
+            client.heartbeat(lease, api::HeartbeatAssignmentRequestState::Active),
+        )
+        .await;
+        match response {
+            Ok(Ok(renewed)) => {
+                lease_tx.send_replace(renewed.clone());
+                return Ok(Some(renewed));
+            }
+            Ok(Err(_)) if cancel.is_cancelled() => return Ok(None),
+            Ok(Err(error)) if !error.is_retryable() => return Err(error),
+            Ok(Err(_)) => {}
+            Err(_) => {
+                return Err(CtError::Transport(LEASE_EXPIRED.into()));
+            }
+        }
+        let nap = delay
+            .min(Duration::from_secs(10))
+            .min(deadline.saturating_duration_since(Instant::now()));
+        if nap.is_zero() {
+            return Err(CtError::Transport(LEASE_EXPIRED.into()));
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => return Ok(None),
+            _ = tokio::time::sleep(nap) => {}
+        }
+        delay = delay.saturating_mul(3) / 2;
+    }
 }
 
 async fn settle(
@@ -781,31 +924,34 @@ async fn settle(
     journal.retire(path).await
 }
 
-fn stopped(abort: &CancellationToken) -> CtResult<()> {
+fn stopped(abort: &CancellationToken, lost: &std::sync::Mutex<Option<CtError>>) -> CtResult<()> {
     if abort.is_cancelled() {
         Ok(())
     } else {
-        Err(CtError::Protocol(
-            "assignment lease lost; effects stopped".into(),
-        ))
+        let error = lost
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        Err(error
+            .unwrap_or_else(|| CtError::Protocol("assignment lease lost; effects stopped".into())))
     }
 }
 
 async fn announce(
     client: &WorkerClient,
-    lease: api::AssignmentLease,
+    lease: &api::AssignmentLease,
     drain: &CancellationToken,
     state: api::HeartbeatAssignmentRequestState,
 ) -> CtResult<Option<api::AssignmentLease>> {
     let heartbeat_client = client.clone();
     let heartbeat_lease = lease.clone();
     tokio::select! {
-        _=drain.cancelled()=>client.release(&lease).await.map(|()| None),
-        result=retry_transport_until(lease_retry_deadline(&lease), move || {
+        _ = drain.cancelled() => Ok(None),
+        result = retry_transport_until(lease_retry_limit(lease), move || {
             let client = heartbeat_client.clone();
             let lease = heartbeat_lease.clone();
             async move { client.heartbeat(&lease, state).await }
-        })=>result.map(Some),
+        }) => result.map(Some),
     }
 }
 
@@ -820,8 +966,12 @@ async fn reconcile(
             continue;
         }
         tokio::select! {
-            _=drain.cancelled()=>return client.release(lease).await.map(|()| false),
-            result=recover(client, journal, lease.worker_id, record, lease_retry_deadline(lease))=>if let Recovery::Gone(error)=result? {return Err(error);},
+            _ = drain.cancelled() => return Ok(false),
+            result = recover(client, journal, lease.worker_id, record, lease_retry_limit(lease)) => {
+                if let Recovery::Gone(error) = result? {
+                    return Err(error);
+                }
+            }
         }
     }
     Ok(true)
@@ -837,17 +987,16 @@ async fn recover(
     journal: &Journal,
     worker: Uuid,
     record: OperationRecord,
-    deadline: Instant,
+    limit: RetryLimit,
 ) -> CtResult<Recovery> {
     let (assignment, operation) = (record.assignment_id, record.operation_id);
-    let receipt = match retry_transport_until(deadline, move || {
-        client.receipt(worker, assignment, operation)
-    })
-    .await
-    {
-        Err(error) if receipt_gone(&error) => return Ok(Recovery::Gone(error)),
-        receipt => receipt?,
-    };
+    let receipt =
+        match retry_transport_until(limit, move || client.receipt(worker, assignment, operation))
+            .await
+        {
+            Err(error) if receipt_gone(&error) => return Ok(Recovery::Gone(error)),
+            receipt => receipt?,
+        };
     if receipt.request_digest != record.digest || receipt.session_id != record.session_id {
         return Ok(Recovery::Gone(CtError::Protocol(
             "worker recovery identity mismatch".into(),
@@ -857,7 +1006,7 @@ async fn recover(
         && awaits_result(&receipt)
         && let Some(issuance) = record.issuance()
     {
-        return match resend(client, journal, &issuance, deadline).await {
+        return match resend(client, journal, &issuance, limit).await {
             Err(error) if refused(&error) => {
                 telemetry::emit(
                     Level::Warn,
@@ -905,11 +1054,11 @@ async fn resend(
     client: &WorkerClient,
     journal: &Journal,
     issuance: &OperationIssuance<'_>,
-    deadline: Instant,
+    limit: RetryLimit,
 ) -> CtResult<()> {
     let operation = issuance.operation;
     let result = journal.apply(move |j| j.result(operation)).await?;
-    let receipt = retry_transport_until(deadline, move || {
+    let receipt = retry_transport_until(limit, move || {
         client.complete_with_credential(issuance, result.clone())
     })
     .await?;
@@ -1025,7 +1174,7 @@ async fn execute(
     };
     let receipt = tokio::select! {
         _=async { drain.cancelled().await; tokio::time::sleep(WORKER_TRANSPORT_RETRY_TIMEOUT).await; }=>return Ok(()),
-        receipt=retry_transport_until(delivery_deadline(&envelope), deliver)=>receipt?,
+        receipt=retry_transport_until(delivery_limit(&envelope), deliver)=>receipt?,
     };
     if receipt.operation_id != envelope.operation_id
         || receipt.request_digest != envelope.request_digest
@@ -1044,19 +1193,19 @@ async fn start_operation(
     worker: Uuid,
     envelope: &api::OperationEnvelope,
 ) -> CtResult<()> {
-    retry_transport_until(delivery_deadline(envelope), || {
-        client.start(worker, envelope)
-    })
-    .await
+    retry_transport_until(delivery_limit(envelope), || client.start(worker, envelope)).await
 }
 
-fn delivery_deadline(envelope: &api::OperationEnvelope) -> Instant {
+fn delivery_limit(envelope: &api::OperationEnvelope) -> RetryLimit {
     let remaining = envelope
         .deadline_at
         .signed_duration_since(Utc::now())
         .to_std()
         .unwrap_or_default();
-    Instant::now() + remaining.max(WORKER_TRANSPORT_RETRY_TIMEOUT)
+    RetryLimit {
+        deadline: Instant::now() + remaining.max(WORKER_TRANSPORT_RETRY_TIMEOUT),
+        expired: SERVER_SILENT,
+    }
 }
 
 fn workspace_of(lease: &api::AssignmentLease) -> Option<Workspace> {
@@ -1091,6 +1240,9 @@ fn validate(lease: &api::AssignmentLease, envelope: &api::OperationEnvelope) -> 
     Ok(())
 }
 
+const LEASE_EXPIRED: &str = "CloudThinker did not answer before this machine's hold on the run expired. Check this machine's network connection; the worker keeps running and takes new runs by itself";
+const SERVER_SILENT: &str = "CloudThinker did not answer in time";
+
 async fn retry_heartbeat<T, F, Fut>(fetch: F) -> CtResult<T>
 where
     F: Fn() -> Fut + Send + Sync + 'static,
@@ -1101,7 +1253,7 @@ where
         fetch,
         &worker_retry_config(WORKER_HEARTBEAT_RETRY_TIMEOUT),
         WORKER_HEARTBEAT_RETRY_TIMEOUT,
-        "worker heartbeat retry deadline exceeded",
+        SERVER_SILENT,
     )
     .await
 }
@@ -1115,23 +1267,36 @@ fn lease_retry_deadline(lease: &api::AssignmentLease) -> Instant {
     Instant::now() + remaining.saturating_sub(WORKER_LEASE_SAFETY_MARGIN)
 }
 
-fn renewal_wait(lease: &api::AssignmentLease) -> Duration {
-    Duration::from_secs(15)
-        .min(lease_retry_deadline(lease).saturating_duration_since(Instant::now()))
+#[derive(Clone, Copy)]
+struct RetryLimit {
+    deadline: Instant,
+    expired: &'static str,
 }
 
-async fn retry_transport_until<T, F, Fut>(deadline: Instant, fetch: F) -> CtResult<T>
+fn lease_retry_limit(lease: &api::AssignmentLease) -> RetryLimit {
+    RetryLimit {
+        deadline: lease_retry_deadline(lease),
+        expired: LEASE_EXPIRED,
+    }
+}
+
+fn renewal_wait(lease: &api::AssignmentLease) -> Duration {
+    Duration::from_secs(15)
+        .min(lease_retry_deadline(lease).saturating_duration_since(Instant::now()) / 2)
+}
+
+async fn retry_transport_until<T, F, Fut>(limit: RetryLimit, fetch: F) -> CtResult<T>
 where
     F: Fn() -> Fut + Send + Sync,
     Fut: Future<Output = CtResult<T>> + Send,
     T: Send,
 {
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let remaining = limit.deadline.saturating_duration_since(Instant::now());
     retry_within(
         fetch,
         &worker_retry_config(remaining),
         remaining,
-        "worker lease retry deadline exceeded",
+        limit.expired,
     )
     .await
 }
@@ -1146,7 +1311,7 @@ where
         fetch,
         &worker_retry_config(WORKER_TRANSPORT_RETRY_TIMEOUT),
         WORKER_TRANSPORT_RETRY_TIMEOUT,
-        "worker transport retry deadline exceeded",
+        SERVER_SILENT,
     )
     .await
 }
@@ -1356,9 +1521,10 @@ mod tests {
     #[test]
     fn a_second_interrupt_ends_the_assignment_without_a_lease_error() {
         let abort = CancellationToken::new();
-        assert!(matches!(stopped(&abort), Err(CtError::Protocol(_))));
+        let lost = std::sync::Mutex::new(None);
+        assert!(matches!(stopped(&abort, &lost), Err(CtError::Protocol(_))));
         abort.cancel();
-        assert!(stopped(&abort).is_ok());
+        assert!(stopped(&abort, &lost).is_ok());
     }
 
     #[tokio::test]
@@ -1402,7 +1568,7 @@ mod tests {
         let client =
             WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
 
-        let renewed = retry_transport_until(lease_retry_deadline(&lease), {
+        let renewed = retry_transport_until(lease_retry_limit(&lease), {
             let lease = lease.clone();
             move || {
                 let client = client.clone();
@@ -1447,10 +1613,42 @@ mod tests {
     #[test]
     fn registration_target_must_match_the_saved_credential() {
         let target = Uuid::from_u128(1);
-        assert!(validate_registration_target(target, target).is_ok());
+        let actual = Uuid::from_u128(2);
+        let stored = ExpectedTarget {
+            id: target,
+            origin: CredentialOrigin::Stored,
+        };
+        let registered = ExpectedTarget {
+            id: target,
+            origin: CredentialOrigin::Register,
+        };
+        let env = ExpectedTarget {
+            id: target,
+            origin: CredentialOrigin::Env,
+        };
+        assert!(validate_registration_target(stored, target).is_ok());
+        assert!(validate_registration_target(registered, target).is_ok());
+        assert!(validate_registration_target(env, target).is_ok());
         assert!(matches!(
-            validate_registration_target(target, Uuid::from_u128(2)),
-            Err(CtError::Auth(message)) if message == "worker credential target mismatch"
+            validate_registration_target(env, actual),
+            Err(CtError::Usage(message))
+                if message.contains(&actual.to_string())
+                    && message.contains(&target.to_string())
+                    && message.contains("CLOUDTHINKER_OUTPOST_ID")
+        ));
+        assert!(matches!(
+            validate_registration_target(stored, actual),
+            Err(CtError::WorkerEnrollment(message))
+                if message.contains(&actual.to_string())
+                    && message.contains(&target.to_string())
+                    && message.contains("Settings > Sandboxes")
+        ));
+        assert!(matches!(
+            validate_registration_target(registered, actual),
+            Err(CtError::WorkerEnrollment(message))
+                if message.contains(&actual.to_string())
+                    && message.contains(&target.to_string())
+                    && !message.contains("stored worker credential")
         ));
     }
 
@@ -1526,7 +1724,7 @@ mod tests {
             },
             &config,
             Duration::from_millis(5),
-            "worker heartbeat retry deadline exceeded",
+            SERVER_SILENT,
         )
         .await;
 
@@ -1585,7 +1783,7 @@ mod tests {
             },
             &config,
             Duration::from_secs(1),
-            "worker heartbeat retry deadline exceeded",
+            SERVER_SILENT,
         )
         .await;
 
@@ -1654,12 +1852,12 @@ mod tests {
             sandbox: None,
             isolation: None,
         };
-        let deadline = lease_retry_deadline(&lease);
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let limit = lease_retry_limit(&lease);
+        let remaining = limit.deadline.saturating_duration_since(Instant::now());
         assert!(remaining < Duration::from_millis(200));
 
         let started = Instant::now();
-        let result = retry_transport_until(deadline, || async {
+        let result = retry_transport_until(limit, || async {
             tokio::time::sleep(Duration::from_millis(500)).await;
             Ok::<(), CtError>(())
         })
@@ -1707,7 +1905,7 @@ mod tests {
                 },
                 &config,
                 Duration::from_millis(5),
-                "worker transport retry deadline exceeded",
+                SERVER_SILENT,
             )
             .await
         });
@@ -1926,6 +2124,899 @@ mod tests {
             "second operation must run on the same assignment after a >idle_timeout command completes"
         );
         assert_eq!(state.releases.load(Ordering::SeqCst), 1);
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn heartbeat_renewal_rotates_token_and_fence_for_operations_validate_and_release() {
+        use std::collections::BTreeMap;
+        use std::sync::Mutex;
+
+        use axum::{
+            Router,
+            body::Bytes,
+            extract::{Path, State},
+            http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+            routing::{get, post},
+        };
+        use cloudthinker_client::auth::worker_store::private_directory;
+        use serde_json::json;
+
+        use super::super::config::WorkdirIdentity;
+        use super::super::sandbox::SandboxContext;
+
+        fn json_response<T: serde::Serialize>(
+            value: &T,
+        ) -> ([(axum::http::HeaderName, &'static str); 1], String) {
+            (
+                [(CONTENT_TYPE, "application/json")],
+                serde_json::to_string(value).unwrap(),
+            )
+        }
+
+        struct MockState {
+            initial: api::AssignmentLease,
+            renewed: api::AssignmentLease,
+            heartbeats: AtomicUsize,
+            rotated: AtomicBool,
+            op_served: AtomicBool,
+            ops_saw_renewed: AtomicBool,
+            completed: Mutex<Vec<Uuid>>,
+            released_lease: Mutex<Option<(i64, String, String, String)>>,
+        }
+
+        let target_id = Uuid::new_v4();
+        let worker_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+        let assignment_id = Uuid::new_v4();
+        let initial = api::AssignmentLease {
+            assignment_id,
+            fence_token: 1,
+            lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+            lease_token: "lease-v1".into(),
+            session_id,
+            state: api::AssignmentState::Active,
+            target_id,
+            worker_id,
+            filesystem_id: None,
+            workspace_mode: None,
+            sandbox: None,
+            isolation: None,
+        };
+        let renewed = api::AssignmentLease {
+            fence_token: 2,
+            lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+            lease_token: "lease-v2".into(),
+            ..initial.clone()
+        };
+        let op: api::OperationEnvelope = serde_json::from_value(json!({
+            "target_id": target_id,
+            "session_id": session_id,
+            "assignment_id": assignment_id,
+            "operation_id": Uuid::new_v4(),
+            "operation_sequence": 1,
+            "fence_token": 2,
+            "lease_token": "lease-v2",
+            "nonce": "nonce-v2",
+            "deadline_at": (Utc::now() + chrono::Duration::seconds(30)).to_rfc3339(),
+            "effect": "mutation",
+            "payload": {
+                "kind": "script",
+                "script": "printf rotated-ok",
+                "timeout": 10.0,
+            },
+            "request_digest": "1".repeat(64),
+        }))
+        .unwrap();
+        let op_id = op.operation_id;
+        let op_digest = op.request_digest.clone();
+        let state = Arc::new(MockState {
+            initial: initial.clone(),
+            renewed: renewed.clone(),
+            heartbeats: AtomicUsize::new(0),
+            rotated: AtomicBool::new(false),
+            op_served: AtomicBool::new(false),
+            ops_saw_renewed: AtomicBool::new(false),
+            completed: Mutex::new(Vec::new()),
+            released_lease: Mutex::new(None),
+        });
+
+        let app = Router::new()
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/heartbeat",
+                post(|State(state): State<Arc<MockState>>| async move {
+                    let count = state.heartbeats.fetch_add(1, Ordering::SeqCst) + 1;
+                    if count <= 2 {
+                        json_response(&state.initial)
+                    } else if count == 3 {
+                        let short = api::AssignmentLease {
+                            lease_expires_at: Utc::now() + chrono::Duration::milliseconds(5_400),
+                            ..state.initial.clone()
+                        };
+                        json_response(&short)
+                    } else {
+                        state.rotated.store(true, Ordering::SeqCst);
+                        json_response(&state.renewed)
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations",
+                get({
+                    let op = op.clone();
+                    move |State(state): State<Arc<MockState>>, headers: HeaderMap| {
+                        let op = op.clone();
+                        async move {
+                            let fence = headers
+                                .get("x-executor-fence")
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("");
+                            let token = headers
+                                .get("x-executor-lease")
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("");
+                            if state.rotated.load(Ordering::SeqCst) {
+                                if fence != "2" || token != "lease-v2" {
+                                    return (
+                                        StatusCode::UNAUTHORIZED,
+                                        json_response(&json!({ "detail": "stale lease" })),
+                                    );
+                                }
+                                state.ops_saw_renewed.store(true, Ordering::SeqCst);
+                                if !state.op_served.swap(true, Ordering::SeqCst) {
+                                    return (StatusCode::OK, json_response(&vec![op]));
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            (
+                                StatusCode::OK,
+                                json_response(&Vec::<api::OperationEnvelope>::new()),
+                            )
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/start",
+                post(|| async { StatusCode::NO_CONTENT }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/result",
+                post({
+                    let op_digest = op_digest.clone();
+                    move |State(state): State<Arc<MockState>>,
+                          Path((assignment_id, operation_id)): Path<(Uuid, Uuid)>| {
+                        let op_digest = op_digest.clone();
+                        async move {
+                            state.completed.lock().unwrap().push(operation_id);
+                            json_response(&api::OperationReceiptPublic {
+                                assignment_complete: false,
+                                assignment_id,
+                                operation_id,
+                                operation_sequence: 1,
+                                request_digest: op_digest,
+                                resolution: None,
+                                result: None,
+                                session_id: state.initial.session_id,
+                                state: api::OperationReceiptState::Succeeded,
+                            })
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/release",
+                post(
+                    |State(state): State<Arc<MockState>>,
+                     headers: HeaderMap,
+                     body: Bytes| async move {
+                        let body: api::AssignmentLeaseRequest =
+                            serde_json::from_slice(&body).unwrap();
+                        let hdr_fence = headers
+                            .get("x-executor-fence")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        let hdr_token = headers
+                            .get("x-executor-lease")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        *state.released_lease.lock().unwrap() = Some((
+                            body.fence_token.get() as i64,
+                            body.lease_token.clone(),
+                            hdr_fence,
+                            hdr_token,
+                        ));
+                        if body.fence_token.get() == 2 && body.lease_token == "lease-v2" {
+                            StatusCode::NO_CONTENT
+                        } else {
+                            StatusCode::UNAUTHORIZED
+                        }
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&state));
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = AbortOnDropHandle::new(tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        }));
+
+        let temporary = tempfile::tempdir().unwrap();
+        let work = temporary.path().join("project");
+        std::fs::create_dir(&work).unwrap();
+        let work_state = temporary.path().join("state");
+        private_directory(&work_state).unwrap();
+        let journal_path = work_state.join(assignment_id.to_string());
+        let identity = Arc::new(WorkdirIdentity::open(&work, &work_state, target_id).unwrap());
+        let shim = background::ShimImage::open("/bin/true".into(), &BTreeMap::new())
+            .await
+            .unwrap();
+        let executor = Arc::new(WorkdirExecutor::new(
+            identity,
+            BTreeMap::new(),
+            Vec::new(),
+            shim,
+            SandboxContext::unavailable("tests run without the sandbox"),
+        ));
+        let client =
+            WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
+        let drain = CancellationToken::new();
+        let abort = CancellationToken::new();
+        let permits = Arc::new(Semaphore::new(4));
+
+        serve_with_idle_timeout(
+            client,
+            executor,
+            initial,
+            (drain, abort),
+            permits,
+            Duration::from_millis(1_500),
+        )
+        .await
+        .expect("assignment must complete cleanly with rotated lease credentials");
+
+        assert!(state.rotated.load(Ordering::SeqCst));
+        assert!(
+            state.ops_saw_renewed.load(Ordering::SeqCst),
+            "operations() must send the renewed fence and lease token after heartbeat rotation"
+        );
+        assert_eq!(
+            state.completed.lock().unwrap().clone(),
+            vec![op_id],
+            "validate() must accept envelopes matching the renewed lease"
+        );
+        assert_eq!(
+            *state.released_lease.lock().unwrap(),
+            Some((
+                2,
+                "lease-v2".to_owned(),
+                "2".to_owned(),
+                "lease-v2".to_owned()
+            )),
+            "release() must send the renewed fence and lease token in body and headers"
+        );
+        assert!(
+            !journal_path.exists(),
+            "settle() must retire the journal after accepted release"
+        );
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn setup_journal_or_reconcile_error_releases_the_assignment_lease() {
+        use std::collections::BTreeMap;
+        use std::sync::Mutex;
+
+        use axum::{
+            Router,
+            body::Bytes,
+            extract::State,
+            http::{StatusCode, header::CONTENT_TYPE},
+            routing::{get, post},
+        };
+        use cloudthinker_client::auth::worker_store::private_directory;
+        use serde_json::json;
+
+        use super::super::config::WorkdirIdentity;
+        use super::super::sandbox::SandboxContext;
+
+        fn json_response<T: serde::Serialize>(
+            value: &T,
+        ) -> ([(axum::http::HeaderName, &'static str); 1], String) {
+            (
+                [(CONTENT_TYPE, "application/json")],
+                serde_json::to_string(value).unwrap(),
+            )
+        }
+
+        struct MockState {
+            starting_lease: api::AssignmentLease,
+            active_lease: api::AssignmentLease,
+            heartbeats: AtomicUsize,
+            released: Mutex<Vec<(i64, String)>>,
+        }
+
+        for fail_reconcile in [false, true] {
+            let target_id = Uuid::new_v4();
+            let worker_id = Uuid::new_v4();
+            let session_id = Uuid::new_v4();
+            let assignment_id = Uuid::new_v4();
+            let initial = api::AssignmentLease {
+                assignment_id,
+                fence_token: 1,
+                lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+                lease_token: "lease-v1".into(),
+                session_id,
+                state: api::AssignmentState::Active,
+                target_id,
+                worker_id,
+                filesystem_id: None,
+                workspace_mode: None,
+                sandbox: None,
+                isolation: None,
+            };
+            let starting_lease = api::AssignmentLease {
+                lease_token: "lease-starting".into(),
+                ..initial.clone()
+            };
+            let active_lease = api::AssignmentLease {
+                fence_token: 2,
+                lease_token: "lease-active".into(),
+                ..initial.clone()
+            };
+            let state = Arc::new(MockState {
+                starting_lease,
+                active_lease,
+                heartbeats: AtomicUsize::new(0),
+                released: Mutex::new(Vec::new()),
+            });
+
+            let app = Router::new()
+                .route(
+                    "/api/v1/executor-workers/assignments/{assignment_id}/heartbeat",
+                    post(|State(state): State<Arc<MockState>>| async move {
+                        let count = state.heartbeats.fetch_add(1, Ordering::SeqCst) + 1;
+                        if count == 1 {
+                            json_response(&state.starting_lease)
+                        } else {
+                            json_response(&state.active_lease)
+                        }
+                    }),
+                )
+                .route(
+                    "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/receipt",
+                    get(|| async {
+                        (
+                            StatusCode::NOT_FOUND,
+                            json_response(&json!({
+                                "error": {
+                                    "code": "EXECUTOR_OPERATION_UNAVAILABLE",
+                                    "message": "EXECUTOR_OPERATION_UNAVAILABLE: gone"
+                                }
+                            })),
+                        )
+                    }),
+                )
+                .route(
+                    "/api/v1/executor-workers/assignments/{assignment_id}/release",
+                    post(
+                        |State(state): State<Arc<MockState>>, body: Bytes| async move {
+                            let body: api::AssignmentLeaseRequest =
+                                serde_json::from_slice(&body).unwrap();
+                            state
+                                .released
+                                .lock()
+                                .unwrap()
+                                .push((body.fence_token.get() as i64, body.lease_token));
+                            StatusCode::NO_CONTENT
+                        },
+                    ),
+                )
+                .with_state(Arc::clone(&state));
+
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = AbortOnDropHandle::new(tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            }));
+
+            let temporary = tempfile::tempdir().unwrap();
+            let work = temporary.path().join("project");
+            std::fs::create_dir(&work).unwrap();
+            let work_state = temporary.path().join("state");
+            private_directory(&work_state).unwrap();
+            let journal_path = work_state.join(assignment_id.to_string());
+            if fail_reconcile {
+                let journal = Journal::open(journal_path).await.unwrap();
+                let envelope: api::OperationEnvelope = serde_json::from_value(json!({
+                    "target_id": target_id,
+                    "session_id": session_id,
+                    "assignment_id": assignment_id,
+                    "operation_id": Uuid::new_v4(),
+                    "operation_sequence": 1,
+                    "fence_token": 1,
+                    "lease_token": "lease-v1",
+                    "nonce": "nonce-1",
+                    "deadline_at": (Utc::now() + chrono::Duration::seconds(30)).to_rfc3339(),
+                    "effect": "mutation",
+                    "payload": { "kind": "script", "script": "true", "timeout": 10.0 },
+                    "request_digest": "a".repeat(64),
+                }))
+                .unwrap();
+                let delivery = Delivery::of(&envelope, worker_id);
+                journal.apply(move |j| j.received(delivery)).await.unwrap();
+            } else {
+                std::fs::write(&journal_path, b"not-a-directory").unwrap();
+            }
+
+            let identity = Arc::new(WorkdirIdentity::open(&work, &work_state, target_id).unwrap());
+            let shim = background::ShimImage::open("/bin/true".into(), &BTreeMap::new())
+                .await
+                .unwrap();
+            let executor = Arc::new(WorkdirExecutor::new(
+                identity,
+                BTreeMap::new(),
+                Vec::new(),
+                shim,
+                SandboxContext::unavailable("tests run without the sandbox"),
+            ));
+            let client =
+                WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
+
+            let result = serve_with_idle_timeout(
+                client,
+                executor,
+                initial,
+                (CancellationToken::new(), CancellationToken::new()),
+                Arc::new(Semaphore::new(4)),
+                Duration::from_millis(200),
+            )
+            .await;
+
+            assert!(result.is_err(), "setup/reconcile error must propagate");
+            assert_eq!(
+                state.released.lock().unwrap().clone(),
+                vec![(2, "lease-active".to_owned())],
+                "setup/reconcile error must release the latest announced lease instead of leaking it"
+            );
+            drop(server);
+        }
+    }
+
+    #[tokio::test]
+    async fn graceful_heartbeat_stop_preserves_in_flight_same_fence_token_rotation() {
+        use std::sync::Mutex;
+
+        use axum::{
+            Router,
+            extract::State,
+            http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+            routing::{get, post},
+        };
+        use tokio::sync::Notify;
+
+        fn json_response<T: serde::Serialize>(
+            value: &T,
+        ) -> ([(axum::http::HeaderName, &'static str); 1], String) {
+            (
+                [(CONTENT_TYPE, "application/json")],
+                serde_json::to_string(value).unwrap(),
+            )
+        }
+
+        struct MockState {
+            rotated: api::AssignmentLease,
+            entered_heartbeat: Notify,
+            allow_reply: Notify,
+            release_header_token: Mutex<Option<String>>,
+        }
+
+        let initial = api::AssignmentLease {
+            assignment_id: Uuid::new_v4(),
+            fence_token: 1,
+            lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+            lease_token: "lease-v1".into(),
+            session_id: Uuid::new_v4(),
+            state: api::AssignmentState::Active,
+            target_id: Uuid::new_v4(),
+            worker_id: Uuid::new_v4(),
+            filesystem_id: None,
+            workspace_mode: None,
+            sandbox: None,
+            isolation: None,
+        };
+        let rotated = api::AssignmentLease {
+            lease_token: "lease-v2".into(),
+            ..initial.clone()
+        };
+        let state = Arc::new(MockState {
+            rotated: rotated.clone(),
+            entered_heartbeat: Notify::new(),
+            allow_reply: Notify::new(),
+            release_header_token: Mutex::new(None),
+        });
+
+        let app = Router::new()
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations",
+                get(|| async { json_response(&Vec::<api::OperationEnvelope>::new()) }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/heartbeat",
+                post(|State(state): State<Arc<MockState>>| async move {
+                    state.entered_heartbeat.notify_one();
+                    state.allow_reply.notified().await;
+                    json_response(&state.rotated)
+                }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/release",
+                post(
+                    |State(state): State<Arc<MockState>>, headers: HeaderMap| async move {
+                        let token = headers
+                            .get("x-executor-lease")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        *state.release_header_token.lock().unwrap() = token;
+                        StatusCode::NO_CONTENT
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&state));
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = AbortOnDropHandle::new(tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        }));
+
+        let client =
+            WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
+        client.operations(&initial, 0, 1).await.unwrap();
+        let (lease_tx, lease_rx) = watch::channel(initial.clone());
+        let cancel = CancellationToken::new();
+
+        let hb_client = client.clone();
+        let hb_initial = initial.clone();
+        let hb_cancel = cancel.clone();
+        let hb_tx = lease_tx.clone();
+        let mut heartbeat = AbortOnDropHandle::new(tokio::spawn(async move {
+            let _ = renew_lease_with_retry(&hb_client, &hb_initial, &hb_cancel, &hb_tx).await;
+        }));
+        state.entered_heartbeat.notified().await;
+        cancel.cancel();
+        state.allow_reply.notify_one();
+
+        tokio::time::timeout(HEARTBEAT_SHUTDOWN_TIMEOUT, &mut heartbeat)
+            .await
+            .expect("heartbeat must settle within shutdown timeout")
+            .unwrap();
+
+        let latest = lease_rx.borrow().clone();
+        assert_eq!(latest.lease_token, "lease-v2");
+        client.release(&latest).await.unwrap();
+        assert_eq!(
+            *state.release_header_token.lock().unwrap(),
+            Some("lease-v2".to_owned()),
+            "release must send rotated x-executor-lease header even when fence_token is unchanged"
+        );
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn heartbeat_renewal_retries_retryable_503_before_succeeding() {
+        use axum::{
+            Router,
+            extract::State,
+            http::{StatusCode, header::CONTENT_TYPE},
+            routing::post,
+        };
+
+        struct MockState {
+            attempts: AtomicUsize,
+            renewed: api::AssignmentLease,
+        }
+
+        let initial = api::AssignmentLease {
+            assignment_id: Uuid::new_v4(),
+            fence_token: 1,
+            lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+            lease_token: "lease-v1".into(),
+            session_id: Uuid::new_v4(),
+            state: api::AssignmentState::Active,
+            target_id: Uuid::new_v4(),
+            worker_id: Uuid::new_v4(),
+            filesystem_id: None,
+            workspace_mode: None,
+            sandbox: None,
+            isolation: None,
+        };
+        let renewed = api::AssignmentLease {
+            fence_token: 2,
+            lease_token: "lease-v2".into(),
+            ..initial.clone()
+        };
+        let state = Arc::new(MockState {
+            attempts: AtomicUsize::new(0),
+            renewed,
+        });
+
+        let app = Router::new()
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/heartbeat",
+                post(|State(state): State<Arc<MockState>>| async move {
+                    if state.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            [(CONTENT_TYPE, "application/json")],
+                            r#"{"detail":"temporary outage"}"#.to_owned(),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            [(CONTENT_TYPE, "application/json")],
+                            serde_json::to_string(&state.renewed).unwrap(),
+                        )
+                    }
+                }),
+            )
+            .with_state(Arc::clone(&state));
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = AbortOnDropHandle::new(tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        }));
+
+        let client =
+            WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
+        let (lease_tx, lease_rx) = watch::channel(initial.clone());
+        let cancel = CancellationToken::new();
+
+        let result = renew_lease_with_retry(&client, &initial, &cancel, &lease_tx)
+            .await
+            .expect("transient 503 must be retried instead of cancelling the assignment");
+        assert_eq!(result.unwrap().lease_token, "lease-v2");
+        assert_eq!(lease_rx.borrow().fence_token, 2);
+        assert_eq!(lease_rx.borrow().lease_token, "lease-v2");
+        assert_eq!(state.attempts.load(Ordering::SeqCst), 2);
+        assert!(!cancel.is_cancelled());
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn operations_batch_fetched_before_rotation_repolls_instead_of_aborting() {
+        use std::collections::BTreeMap;
+        use std::sync::Mutex;
+
+        use axum::{
+            Router,
+            body::Bytes,
+            extract::{Path, State},
+            http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+            routing::{get, post},
+        };
+        use cloudthinker_client::auth::worker_store::private_directory;
+        use serde_json::json;
+        use tokio::sync::Notify;
+
+        use super::super::config::WorkdirIdentity;
+        use super::super::sandbox::SandboxContext;
+
+        fn json_response<T: serde::Serialize>(
+            value: &T,
+        ) -> ([(axum::http::HeaderName, &'static str); 1], String) {
+            (
+                [(CONTENT_TYPE, "application/json")],
+                serde_json::to_string(value).unwrap(),
+            )
+        }
+
+        struct MockState {
+            initial: api::AssignmentLease,
+            renewed: api::AssignmentLease,
+            stale_op: api::OperationEnvelope,
+            fresh_op: api::OperationEnvelope,
+            heartbeats: AtomicUsize,
+            v1_poll_entered: Notify,
+            rotated: AtomicBool,
+            rotated_notify: Notify,
+            served_stale: AtomicBool,
+            served_fresh: AtomicBool,
+            completed: Mutex<Vec<Uuid>>,
+            released: Mutex<Option<(i64, String)>>,
+        }
+
+        let target_id = Uuid::new_v4();
+        let worker_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+        let assignment_id = Uuid::new_v4();
+        let initial = api::AssignmentLease {
+            assignment_id,
+            fence_token: 1,
+            lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+            lease_token: "lease-v1".into(),
+            session_id,
+            state: api::AssignmentState::Active,
+            target_id,
+            worker_id,
+            filesystem_id: None,
+            workspace_mode: None,
+            sandbox: None,
+            isolation: None,
+        };
+        let renewed = api::AssignmentLease {
+            fence_token: 2,
+            lease_expires_at: Utc::now() + chrono::Duration::seconds(60),
+            lease_token: "lease-v2".into(),
+            ..initial.clone()
+        };
+        let make_op = |seq: i64, fence: i64, token: &str| -> api::OperationEnvelope {
+            serde_json::from_value(json!({
+                "target_id": target_id,
+                "session_id": session_id,
+                "assignment_id": assignment_id,
+                "operation_id": Uuid::new_v4(),
+                "operation_sequence": seq,
+                "fence_token": fence,
+                "lease_token": token,
+                "nonce": format!("nonce-{seq}"),
+                "deadline_at": (Utc::now() + chrono::Duration::seconds(30)).to_rfc3339(),
+                "effect": "mutation",
+                "payload": { "kind": "script", "script": "printf ok", "timeout": 10.0 },
+                "request_digest": format!("{seq:064}"),
+            }))
+            .unwrap()
+        };
+        let stale_op = make_op(1, 1, "lease-v1");
+        let fresh_op = make_op(2, 2, "lease-v2");
+        let fresh_op_id = fresh_op.operation_id;
+        let state = Arc::new(MockState {
+            initial,
+            renewed,
+            stale_op,
+            fresh_op,
+            heartbeats: AtomicUsize::new(0),
+            v1_poll_entered: Notify::new(),
+            rotated: AtomicBool::new(false),
+            rotated_notify: Notify::new(),
+            served_stale: AtomicBool::new(false),
+            served_fresh: AtomicBool::new(false),
+            completed: Mutex::new(Vec::new()),
+            released: Mutex::new(None),
+        });
+
+        let app = Router::new()
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/heartbeat",
+                post(|State(state): State<Arc<MockState>>| async move {
+                    let count = state.heartbeats.fetch_add(1, Ordering::SeqCst) + 1;
+                    if count <= 2 {
+                        json_response(&state.initial)
+                    } else if count == 3 {
+                        let short = api::AssignmentLease {
+                            lease_expires_at: Utc::now() + chrono::Duration::milliseconds(5_400),
+                            ..state.initial.clone()
+                        };
+                        json_response(&short)
+                    } else {
+                        state.v1_poll_entered.notified().await;
+                        state.rotated.store(true, Ordering::SeqCst);
+                        state.rotated_notify.notify_waiters();
+                        json_response(&state.renewed)
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations",
+                get(|State(state): State<Arc<MockState>>, headers: HeaderMap| async move {
+                    let fence = headers
+                        .get("x-executor-fence")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let token = headers
+                        .get("x-executor-lease")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if fence == "1" && token == "lease-v1" && !state.served_stale.swap(true, Ordering::SeqCst) {
+                        state.v1_poll_entered.notify_one();
+                        if !state.rotated.load(Ordering::SeqCst) {
+                            state.rotated_notify.notified().await;
+                        }
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                        return json_response(&vec![state.stale_op.clone()]);
+                    }
+                    if fence == "2" && token == "lease-v2" && !state.served_fresh.swap(true, Ordering::SeqCst) {
+                        return json_response(&vec![state.fresh_op.clone()]);
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    json_response(&Vec::<api::OperationEnvelope>::new())
+                }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/start",
+                post(|| async { StatusCode::NO_CONTENT }),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/operations/{operation_id}/result",
+                post(
+                    |State(state): State<Arc<MockState>>,
+                     Path((assignment_id, operation_id)): Path<(Uuid, Uuid)>| async move {
+                        state.completed.lock().unwrap().push(operation_id);
+                        json_response(&api::OperationReceiptPublic {
+                            assignment_complete: false,
+                            assignment_id,
+                            operation_id,
+                            operation_sequence: state.fresh_op.operation_sequence,
+                            request_digest: state.fresh_op.request_digest.clone(),
+                            resolution: None,
+                            result: None,
+                            session_id: state.initial.session_id,
+                            state: api::OperationReceiptState::Succeeded,
+                        })
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/executor-workers/assignments/{assignment_id}/release",
+                post(
+                    |State(state): State<Arc<MockState>>, body: Bytes| async move {
+                        let body: api::AssignmentLeaseRequest =
+                            serde_json::from_slice(&body).unwrap();
+                        *state.released.lock().unwrap() =
+                            Some((body.fence_token.get() as i64, body.lease_token));
+                        StatusCode::NO_CONTENT
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&state));
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = AbortOnDropHandle::new(tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        }));
+
+        let temporary = tempfile::tempdir().unwrap();
+        let work = temporary.path().join("project");
+        std::fs::create_dir(&work).unwrap();
+        let work_state = temporary.path().join("state");
+        private_directory(&work_state).unwrap();
+        let identity = Arc::new(WorkdirIdentity::open(&work, &work_state, target_id).unwrap());
+        let shim = background::ShimImage::open("/bin/true".into(), &BTreeMap::new())
+            .await
+            .unwrap();
+        let executor = Arc::new(WorkdirExecutor::new(
+            identity,
+            BTreeMap::new(),
+            Vec::new(),
+            shim,
+            SandboxContext::unavailable("tests run without the sandbox"),
+        ));
+        let client =
+            WorkerClient::new(&format!("http://{address}"), "test-token", "0.8.0").unwrap();
+
+        serve_with_idle_timeout(
+            client,
+            executor,
+            state.initial.clone(),
+            (CancellationToken::new(), CancellationToken::new()),
+            Arc::new(Semaphore::new(4)),
+            Duration::from_millis(1_500),
+        )
+        .await
+        .expect("mid-fetch lease rotation must re-poll instead of failing validation");
+
+        assert!(state.served_stale.load(Ordering::SeqCst));
+        assert!(state.served_fresh.load(Ordering::SeqCst));
+        assert_eq!(state.completed.lock().unwrap().clone(), vec![fresh_op_id]);
+        assert_eq!(
+            *state.released.lock().unwrap(),
+            Some((2, "lease-v2".to_owned()))
+        );
         drop(server);
     }
 }

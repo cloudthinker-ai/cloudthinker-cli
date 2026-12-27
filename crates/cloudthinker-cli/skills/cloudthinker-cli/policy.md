@@ -9,10 +9,12 @@ Export needs `agent_policy:view`; both preview and apply need `agent_policy:edit
 
 ```bash
 cloudthinker policy export
+cloudthinker policy export --format json
 cloudthinker policy export --output policy.yaml
 ```
 
-Stdout contains only YAML when `--output` is absent. There is no export `--json` flag.
+Stdout contains only YAML by default, or valid JSON with `--format json` / `--json`.
+Other global `--format` values (`table`, `tsv`, `csv`, `toon`, `id`) and `--quiet` exit 2.
 `--output` publishes a complete private file and reports its path on stderr.
 Its path must be new. Existing files, symlinks, and directories are refused.
 Relative paths use the caller's directory; missing parent directories are not created.

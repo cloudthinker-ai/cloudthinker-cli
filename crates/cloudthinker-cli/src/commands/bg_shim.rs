@@ -18,13 +18,14 @@ use tokio::task::JoinHandle;
 
 use super::worker::BgShimArgs;
 use crate::worker::background::{
-    CANCEL_GRACE, COMMAND_FILE, EXIT_FILE, LOCK_FILE, MANIFEST_FILE, STDERR_FILE, STDOUT_FILE,
-    STREAM_CAP_BYTES, TRUNCATED_FILE, TaskManifest,
+    ABORTED_FILE, CANCEL_GRACE, COMMAND_FILE, EXIT_FILE, LOCK_FILE, MANIFEST_FILE, STDERR_FILE,
+    STDOUT_FILE, STREAM_CAP_BYTES, TRUNCATED_FILE, TaskManifest,
 };
 use crate::worker::{container, sandbox};
 
 const DRAIN_IDLE: Duration = Duration::from_millis(500);
 const DRAIN_CEILING: Duration = CANCEL_GRACE;
+const ABORT_CHILD_REAP: Duration = Duration::from_secs(1);
 const STRIPPED_ENV: [&str; 2] = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 const READ_CHUNK: usize = 65536;
 const SPAWN_FAILED_EXIT: i32 = 127;
@@ -41,7 +42,13 @@ pub async fn run(args: BgShimArgs) -> CtResult<()> {
     let dir = Dir::open_ambient_dir(&args.task_dir, cap_std::ambient_authority())
         .map_err(|_| shim_error("task directory unreachable"))?;
     let _lock = hold_lock(&dir)?;
+    if is_aborted(&dir) {
+        return Ok(());
+    }
     write_manifest(&dir, args.timeout_secs)?;
+    if is_aborted(&dir) {
+        return Ok(());
+    }
     fchdir(std::io::stdin()).map_err(|_| shim_error("working directory unreachable"))?;
     let recorder = Arc::new(Recorder::new());
     let group = ContainerGroup::of(&args);
@@ -49,6 +56,9 @@ pub async fn run(args: BgShimArgs) -> CtResult<()> {
         Ok(child) => child,
         Err(_) => return write_exit(&dir, SPAWN_FAILED_EXIT),
     };
+    if is_aborted(&dir) {
+        return abort_spawned(&mut child, group.as_ref()).await;
+    }
     if let Some(mut stdin) = child.stdin.take() {
         let script = std::fs::read(args.task_dir.join(COMMAND_FILE)).unwrap_or_default();
         tokio::spawn(async move {
@@ -119,6 +129,24 @@ async fn join_all(streams: &mut Vec<JoinHandle<()>>) {
         let _ = stream.await;
         streams.pop();
     }
+}
+
+fn is_aborted(dir: &Dir) -> bool {
+    dir.exists(ABORTED_FILE) || !dir.exists(COMMAND_FILE)
+}
+
+async fn abort_spawned(child: &mut Child, group: Option<&ContainerGroup>) -> CtResult<()> {
+    drop(child.stdin.take());
+    if let Some(group) = group {
+        group.signal("KILL").await;
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(ABORT_CHILD_REAP, child.wait()).await;
+    } else {
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(ABORT_CHILD_REAP, child.wait()).await;
+        let _ = kill_process_group(getpgrp(), Signal::KILL);
+    }
+    Ok(())
 }
 
 fn hold_lock(dir: &Dir) -> CtResult<cap_std::fs::File> {
@@ -352,5 +380,56 @@ mod tests {
         assert_eq!(writer.written, 0);
         write_exit(&dir, 0).unwrap();
         assert_eq!(dir.read_to_string(EXIT_FILE).unwrap(), "0");
+    }
+
+    #[test]
+    fn is_aborted_triggers_on_aborted_sentinel_or_missing_command() {
+        let temporary = tempfile::tempdir().unwrap();
+        let dir = Dir::open_ambient_dir(temporary.path(), cap_std::ambient_authority()).unwrap();
+        assert!(is_aborted(&dir), "missing cmd.sh must abort");
+        dir.write(COMMAND_FILE, b"true").unwrap();
+        assert!(!is_aborted(&dir), "present cmd.sh without aborted must run");
+        dir.write(ABORTED_FILE, b"1").unwrap();
+        assert!(is_aborted(&dir), "aborted sentinel must abort");
+    }
+
+    #[tokio::test]
+    async fn abort_spawned_signals_kill_to_container_group_and_closes_stdin() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let log_path = temporary.path().join("docker.log");
+        let fake_docker = temporary.path().join("fake-docker");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n",
+            log_path.display()
+        );
+        std::fs::write(&fake_docker, script).unwrap();
+        let mut perms = std::fs::metadata(&fake_docker).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake_docker, perms).unwrap();
+
+        let group = ContainerGroup {
+            program: fake_docker,
+            session: "ct-test-session".into(),
+            cwd: temporary.path().to_path_buf(),
+            keys: Vec::new(),
+            pgid_file: "/tmp/.cloudthinker-bg-test.pgid".into(),
+        };
+        let mut child = Command::new("/bin/sleep")
+            .arg("60")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        abort_spawned(&mut child, Some(&group)).await.unwrap();
+        assert!(child.stdin.is_none());
+        let logged = std::fs::read_to_string(&log_path).unwrap();
+        assert!(
+            logged.contains("KILL") && logged.contains(&group.pgid_file),
+            "expected container KILL signal in log, got: {logged}"
+        );
     }
 }

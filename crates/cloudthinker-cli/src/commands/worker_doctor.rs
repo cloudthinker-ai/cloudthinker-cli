@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use cloudthinker_client::auth::worker_store::{WORKER_TOKEN_ENV, WorkerStore};
+use cloudthinker_client::auth::worker_store::{StoreFailure, WORKER_TOKEN_ENV, WorkerStore};
 use cloudthinker_client::doctor::{Area, Check, Fix, Report, Status};
 use cloudthinker_client::worker_api::{
     ProbeFailure, WorkerClient, outposts_disabled_message, probe_origin,
@@ -265,6 +265,7 @@ fn skew_check(skew: Option<chrono::Duration>) -> Check {
 enum StoredCredential {
     Found { target_id: Uuid, token: String },
     Missing(String),
+    Broken { problem: String, step: String },
 }
 
 fn stored_credential(base_url: &str, selector: Option<&str>) -> StoredCredential {
@@ -280,23 +281,18 @@ fn stored_credential(base_url: &str, selector: Option<&str>) -> StoredCredential
     };
     if !root.is_dir() {
         return StoredCredential::Missing(
-            "No outpost is set up on this machine for this server.".into(),
+            "No self-hosted sandbox is set up on this machine for this server.".into(),
         );
     }
-    let store = match WorkerStore::open_default(base_url) {
-        Ok(store) => store,
-        Err(error) => return StoredCredential::Missing(error.to_string()),
-    };
-    let loaded = match selector {
-        Some(selector) => store.load(selector),
-        None => store.only(),
-    };
-    match loaded {
-        Ok(credential) => StoredCredential::Found {
-            target_id: credential.target_id,
-            token: credential.token,
+    match WorkerStore::inspect(base_url, selector) {
+        Ok(selected) => StoredCredential::Found {
+            target_id: selected.credential.target_id,
+            token: selected.credential.token,
         },
-        Err(error) => StoredCredential::Missing(error.to_string()),
+        Err(
+            StoreFailure::Problem { problem, step } | StoreFailure::Unmatched { problem, step },
+        ) => StoredCredential::Broken { problem, step },
+        Err(StoreFailure::Refused(error)) => StoredCredential::Missing(error.to_string()),
     }
 }
 
@@ -305,9 +301,15 @@ async fn credential_check(base_url: &str, credential: &StoredCredential, reachab
         StoredCredential::Found { token, .. } => token,
         StoredCredential::Missing(detail) => {
             return row("credential", Status::Fail, detail.clone()).fix(Fix::Step(
-                "Run `cloudthinker worker outpost create <name>`, or pass --outpost to pick one."
+                "Run `cloudthinker worker start --register <reference> --workdir <folder>` with a command from Settings > Sandboxes, run `cloudthinker worker outpost create <name>` to create one, or pass --outpost to pick one."
                     .into(),
             ));
+        }
+        StoredCredential::Broken { problem, step } => {
+            return row("credential", Status::Fail, format!("{problem}.")).fix(Fix::Step(format!(
+                "{step} Then run `{}` again.",
+                cloudthinker_client::server_command("worker doctor", base_url)
+            )));
         }
     };
     if !reachable {
@@ -327,7 +329,7 @@ async fn credential_check(base_url: &str, credential: &StoredCredential, reachab
             );
             if days < EXPIRY_WARN_DAYS {
                 row("credential", Status::Warn, detail).fix(Fix::Step(
-                    "Start the worker to renew it, or ask a workspace admin for a new registration reference.".into()))
+                    "Start the worker to renew it, or get a new command in Settings > Sandboxes (or ask a workspace admin for one).".into()))
             } else {
                 pass("credential", detail)
             }
@@ -338,14 +340,15 @@ async fn credential_check(base_url: &str, credential: &StoredCredential, reachab
             format!("The server rejected the credential: {reason}"),
         )
         .fix(Fix::Step(
-            "Ask a workspace admin for a new registration reference, then run `cloudthinker worker start --register <reference> --workdir <folder>`.".into())),
+            cloudthinker_client::worker_api::REGISTRATION_REENROLL_STEP.into(),
+        )),
         Err(CtError::WorkerAddress(reason)) => row(
             "credential",
             Status::Fail,
             format!("The server refused this machine's address: {reason}"),
         )
         .fix(Fix::Step(
-            "Ask a workspace admin to add this machine's address to the self-hosted sandbox's IP allowlist, then run the check again.".into())),
+            "For your own self-hosted sandbox, add this machine's address to its IP allowlist under Settings > Sandboxes; for a shared one, ask a workspace admin. Then run the check again.".into())),
         Err(error) => match outposts_disabled_message(&error) {
             Some(message) => row("credential", Status::Fail, message.to_owned())
                 .fix(Fix::Step("Run the check again after they are turned on.".into())),
@@ -417,6 +420,11 @@ fn state_dir_check(base_url: &str) -> Check {
         );
     }
     let mut loose = Vec::new();
+    if std::fs::metadata(&root).is_ok_and(|metadata| {
+        std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0
+    }) {
+        loose.push("the state directory itself".to_owned());
+    }
     let mut seen = 0;
     scan_state(&root, &root, &mut loose, &mut seen);
     if loose.is_empty() {
@@ -436,7 +444,7 @@ fn state_dir_check(base_url: &str) -> Check {
     )
     .fix(Fix::Step(format!(
         "Run `chmod -R go-rwx {}`.",
-        root.display()
+        output::shell_word(&root.display().to_string())
     )))
 }
 

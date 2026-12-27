@@ -100,6 +100,15 @@ impl WorkdirExecutor {
             .push(secret);
     }
 
+    #[cfg(test)]
+    pub(crate) fn contains_secret(&self, secret: &str) -> bool {
+        self.secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|existing| existing == secret)
+    }
+
     pub fn running(&self) -> usize {
         self.running.load(Ordering::SeqCst)
     }

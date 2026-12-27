@@ -16,9 +16,41 @@ use crate::engine::local_review::{
     ReviewScope, ReviewSnapshot, ServerGuidance,
 };
 use crate::engine::output::{self, ReviewEnvelope};
+use crate::engine::render::{self, OutputFormat, RenderConfig};
 use crate::engine::watch::{Poll, WatchConfig, watch};
 
 use super::build_client;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewOutputFormat {
+    Text,
+    Json,
+}
+
+pub fn resolve_output_format(
+    config: RenderConfig,
+    json: bool,
+    command: &str,
+) -> Result<ReviewOutputFormat, CtError> {
+    if config.quiet && matches!(config.format, None | Some(OutputFormat::Json)) {
+        return Err(CtError::Usage(format!(
+            "{command} does not support --quiet. Remove --quiet. For JSON, use --format json instead of --quiet."
+        )));
+    }
+    match config.format {
+        Some(OutputFormat::Json) => Ok(ReviewOutputFormat::Json),
+        Some(other) if config.quiet => Err(CtError::Usage(format!(
+            "{command} does not support --format {} or --quiet. Remove both, or use only --format json.",
+            other.as_str()
+        ))),
+        Some(other) => Err(CtError::Usage(format!(
+            "{command} does not support --format {}. Omit --format for default output, or use --format json.",
+            other.as_str()
+        ))),
+        None if json => Ok(ReviewOutputFormat::Json),
+        None => Ok(ReviewOutputFormat::Text),
+    }
+}
 
 pub async fn run_setup(base_url: &str, workspace: Option<&str>, worker: Option<&str>) -> ExitCode {
     let client = match setup_client(base_url, workspace).await {
@@ -148,6 +180,10 @@ fn setup_state_label(state: cloudthinker_client::LoupeSetupState) -> &'static st
 }
 
 pub async fn run_doctor(options: DoctorOptions<'_>) -> ExitCode {
+    let format = match resolve_output_format(render::current(), options.json, "review doctor") {
+        Ok(format) => format,
+        Err(error) => return exit::report(&error),
+    };
     let client = match build_client(options.base_url, options.workspace) {
         Ok(client) => client,
         Err(error) => return exit::report(&error),
@@ -195,7 +231,7 @@ pub async fn run_doctor(options: DoctorOptions<'_>) -> ExitCode {
     };
     let checks = doctor_checks(&report);
     let code = exit::for_doctor(checks.outcome());
-    match output::emit_doctor(checks, options.json, move |_| report) {
+    match output::emit_doctor(checks, format == ReviewOutputFormat::Json, move |_| report) {
         Ok(()) => code,
         Err(error) => {
             output::eprintln_error(&error);
@@ -355,6 +391,10 @@ fn threshold_code(fail_on: Option<FailOn>, hits: impl FnOnce(FailOn) -> i64) -> 
 }
 
 pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
+    let format = match resolve_output_format(render::current(), options.json, "review") {
+        Ok(format) => format,
+        Err(error) => return exit::report(&error),
+    };
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
         Err(error) => {
@@ -456,10 +496,9 @@ pub async fn run_local(options: LocalReviewOptions<'_>) -> ExitCode {
     {
         result.uploaded = upload(client, identity, &snapshot, &result, started).await;
     }
-    let rendered = if options.json {
-        output::emit_json(&result)
-    } else {
-        output::print_local_review(&result)
+    let rendered = match format {
+        ReviewOutputFormat::Json => output::emit_json(&result),
+        ReviewOutputFormat::Text => output::print_local_review(&result),
     };
     if let Err(error) = rendered {
         output::eprintln_error(&error);
@@ -659,6 +698,7 @@ pub async fn run_status(
         workspace,
         url,
         json,
+        "review status",
         true,
         output::print_review_status_summary,
     )
@@ -676,6 +716,7 @@ pub async fn run_findings(
         workspace,
         url,
         json,
+        "review findings",
         false,
         output::print_review_findings,
     )
@@ -690,6 +731,10 @@ pub async fn run_watch(
     timeout_secs: u64,
     fail_on: Option<FailOn>,
 ) -> ExitCode {
+    let format = match resolve_output_format(render::current(), json, "review watch") {
+        Ok(format) => format,
+        Err(err) => return exit::report(&err),
+    };
     let coords = match parse_mr_url(url) {
         Ok(coords) => coords,
         Err(err) => return exit::report(&err),
@@ -699,7 +744,7 @@ pub async fn run_watch(
         Err(err) => return exit::report(&err),
     };
 
-    if !json {
+    if format == ReviewOutputFormat::Text {
         output::progress(&format!("Watching review for {url}…"));
     }
 
@@ -727,7 +772,7 @@ pub async fn run_watch(
             ));
             ExitCode::Interrupted
         }
-        Some(Ok(view)) => finish_watch(&view, json, fail_on),
+        Some(Ok(view)) => finish_watch(&view, format, fail_on),
         Some(Err(CtError::Timeout(_))) => {
             output::progress(&format!(
                 "Timed out. The review continues server-side — resume with: cloudthinker review status {url}"
@@ -743,9 +788,14 @@ async fn fetch_and_render(
     workspace: Option<&str>,
     url: &str,
     json: bool,
+    command: &str,
     include_attempt_history: bool,
     human: fn(&ReviewView) -> Result<(), String>,
 ) -> ExitCode {
+    let format = match resolve_output_format(render::current(), json, command) {
+        Ok(format) => format,
+        Err(err) => return exit::report(&err),
+    };
     let coords = match parse_mr_url(url) {
         Ok(coords) => coords,
         Err(err) => return exit::report(&err),
@@ -761,16 +811,19 @@ async fn fetch_and_render(
         client.lookup_review(&coords).await
     };
     match review {
-        Ok(view) => render(&view, json, human),
+        Ok(view) => render(&view, format, human),
         Err(err) => report_lookup_error(&err, url),
     }
 }
 
-fn render(view: &ReviewView, json: bool, human: fn(&ReviewView) -> Result<(), String>) -> ExitCode {
-    let result = if json {
-        output::emit_json(&ReviewEnvelope::from_view(view))
-    } else {
-        human(view)
+fn render(
+    view: &ReviewView,
+    format: ReviewOutputFormat,
+    human: fn(&ReviewView) -> Result<(), String>,
+) -> ExitCode {
+    let result = match format {
+        ReviewOutputFormat::Json => output::emit_json(&ReviewEnvelope::from_view(view)),
+        ReviewOutputFormat::Text => human(view),
     };
     if let Err(err) = result {
         output::eprintln_error(&err);
@@ -779,11 +832,14 @@ fn render(view: &ReviewView, json: bool, human: fn(&ReviewView) -> Result<(), St
     ExitCode::Ok
 }
 
-fn finish_watch(view: &ReviewView, json: bool, fail_on: Option<FailOn>) -> ExitCode {
-    let result = if json {
-        output::emit_json(&ReviewEnvelope::from_view(view))
-    } else {
-        output::print_review_status_summary(view)
+fn finish_watch(
+    view: &ReviewView,
+    format: ReviewOutputFormat,
+    fail_on: Option<FailOn>,
+) -> ExitCode {
+    let result = match format {
+        ReviewOutputFormat::Json => output::emit_json(&ReviewEnvelope::from_view(view)),
+        ReviewOutputFormat::Text => output::print_review_status_summary(view),
     };
     if let Err(err) = result {
         output::eprintln_error(&err);
@@ -810,6 +866,102 @@ fn report_lookup_error(err: &CtError, url: &str) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cfg(
+        format: Option<OutputFormat>,
+        default_format: Option<OutputFormat>,
+        quiet: bool,
+    ) -> RenderConfig {
+        RenderConfig {
+            format,
+            default_format,
+            no_header: false,
+            quiet,
+        }
+    }
+
+    #[test]
+    fn resolve_output_format_defaults_to_text_even_with_list_default_format() {
+        for default_format in [
+            None,
+            Some(OutputFormat::Table),
+            Some(OutputFormat::Tsv),
+            Some(OutputFormat::Csv),
+            Some(OutputFormat::Json),
+        ] {
+            let resolved =
+                resolve_output_format(cfg(None, default_format, false), false, "review status")
+                    .unwrap();
+            assert_eq!(resolved, ReviewOutputFormat::Text);
+        }
+    }
+
+    #[test]
+    fn resolve_output_format_honors_json_flag_and_format_json() {
+        assert_eq!(
+            resolve_output_format(cfg(Some(OutputFormat::Json), None, false), false, "review")
+                .unwrap(),
+            ReviewOutputFormat::Json
+        );
+        assert_eq!(
+            resolve_output_format(cfg(None, None, false), true, "review").unwrap(),
+            ReviewOutputFormat::Json
+        );
+        assert_eq!(
+            resolve_output_format(cfg(Some(OutputFormat::Json), None, false), true, "review")
+                .unwrap(),
+            ReviewOutputFormat::Json
+        );
+    }
+
+    #[test]
+    fn resolve_output_format_rejects_unsupported_formats_and_quiet() {
+        for format in [
+            OutputFormat::Table,
+            OutputFormat::Tsv,
+            OutputFormat::Csv,
+            OutputFormat::Toon,
+            OutputFormat::Id,
+        ] {
+            let err =
+                resolve_output_format(cfg(Some(format), None, false), false, "review findings")
+                    .unwrap_err();
+            assert!(matches!(err, CtError::Usage(_)), "{format:?}: {err}");
+            assert!(err.to_string().contains("review findings"), "{err}");
+            assert!(err.to_string().contains(format.as_str()), "{err}");
+
+            let conflict =
+                resolve_output_format(cfg(Some(format), None, false), true, "review findings")
+                    .unwrap_err();
+            assert!(
+                matches!(conflict, CtError::Usage(_)),
+                "{format:?}: {conflict}"
+            );
+        }
+        let quiet =
+            resolve_output_format(cfg(None, None, true), false, "review watch").unwrap_err();
+        assert!(matches!(quiet, CtError::Usage(_)), "{quiet}");
+        assert!(quiet.to_string().contains("review watch"), "{quiet}");
+        assert!(
+            quiet
+                .to_string()
+                .contains("Remove --quiet. For JSON, use --format json instead of --quiet."),
+            "{quiet}"
+        );
+        let quiet_json = resolve_output_format(
+            cfg(Some(OutputFormat::Json), None, true),
+            true,
+            "review watch",
+        )
+        .unwrap_err();
+        assert!(matches!(quiet_json, CtError::Usage(_)), "{quiet_json}");
+        assert!(
+            quiet_json
+                .to_string()
+                .contains("Remove --quiet. For JSON, use --format json instead of --quiet."),
+            "{quiet_json}"
+        );
+    }
 
     #[test]
     fn snapshot_is_stale_detects_modified_and_reverted_worktrees() {

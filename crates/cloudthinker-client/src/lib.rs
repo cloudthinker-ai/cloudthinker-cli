@@ -24,6 +24,8 @@ pub mod report;
 pub mod text_file;
 pub use outposts::OutpostStatus;
 mod retry;
+mod shell;
+pub use shell::shell_word;
 mod review_url;
 mod tls;
 pub use cloudthinker_api::types::{RetryBookingOperation, ReviewAttemptHistory};
@@ -84,8 +86,8 @@ pub use client::{
     SettleResult, Shard, SubmittedRun, Surface, VaultDeleteOutcome, VaultKeyList, VaultKeyView,
     VaultListScope, VaultScope, VaultSetOutcome, WebPage, WhenBusy, WorkPlan, WorkspaceView,
     Workspaces, build_web_url, display_origin, explicit_url, login_command, origin_of,
-    other_origin, persistent_store, resolve_store, valid_setup_web_url, validate_connect_prefix,
-    validate_vault_key,
+    other_origin, persistent_store, resolve_store, server_command, valid_setup_web_url,
+    validate_connect_prefix, validate_vault_key,
 };
 pub use client::{AutomationCreateRequest, AutomationUpdateRequest};
 pub use client::{
@@ -126,7 +128,7 @@ pub use discovery::{
     CyberDiscoveryManifest, cyber_discovery_artifacts, cyber_discovery_auth_value,
     cyber_discovery_identity_manifest, cyber_discovery_redact,
 };
-pub use error::{CtError, CtResult, is_retryable_status};
+pub use error::{CtError, CtResult, REPORT_FAILURE_HINT, is_retryable_status};
 pub use project_config::{
     LoadedProjectConfig, PROJECT_CONFIG_FILES, ProjectConfig, VALID_LIST_FORMATS,
 };

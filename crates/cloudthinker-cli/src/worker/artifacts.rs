@@ -48,6 +48,7 @@ pub async fn flush(
     })
     .await
     .map_err(|_| "EXECUTOR_ARTIFACT_SCAN_FAILED")??;
+    let batch_cancel = cancel.child_token();
     let lease = Arc::new(UploadLease::of(envelope));
     let total = Arc::new(AtomicUsize::new(0));
     let mut queued = paths.into_iter();
@@ -62,7 +63,7 @@ pub async fn flush(
                 identity.clone(),
                 lease.clone(),
                 worker,
-                cancel.clone(),
+                batch_cancel.clone(),
                 total.clone(),
                 path,
             ));
@@ -71,8 +72,18 @@ pub async fn flush(
             break;
         };
         match joined.map_err(|_| "EXECUTOR_ARTIFACT_READ_FAILED") {
-            Ok(Ok(path)) => uploaded.push(path),
-            Ok(Err(error)) | Err(error) => failure = failure.or(Some(error)),
+            Ok(Ok(path)) => {
+                if failure.is_none() {
+                    uploaded.push(path);
+                }
+            }
+            Ok(Err(error)) | Err(error) => {
+                if failure.is_none() {
+                    failure = Some(error);
+                    batch_cancel.cancel();
+                    running.abort_all();
+                }
+            }
         }
     }
     if let Some(error) = failure {
@@ -80,6 +91,44 @@ pub async fn flush(
     }
     uploaded.sort();
     Ok(json!({"status":"synced", "count":uploaded.len(), "uploaded":uploaded}))
+}
+
+fn reserve_budget(total: &AtomicUsize, len: usize, limit: usize) -> Result<(), &'static str> {
+    let mut current = total.load(Ordering::SeqCst);
+    loop {
+        let next = current
+            .checked_add(len)
+            .filter(|&next| next <= limit)
+            .ok_or("EXECUTOR_ARTIFACT_LIMIT_EXCEEDED")?;
+        match total.compare_exchange_weak(current, next, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return Ok(()),
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+async fn run_before_deadline<T, E>(
+    future: impl std::future::Future<Output = Result<T, E>>,
+    cancel: &CancellationToken,
+    deadline_at: chrono::DateTime<Utc>,
+    on_error: &'static str,
+) -> Result<T, &'static str> {
+    if cancel.is_cancelled() {
+        return Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED");
+    }
+    let remaining = deadline_at
+        .signed_duration_since(Utc::now())
+        .to_std()
+        .map_err(|_| "EXECUTOR_ARTIFACT_UPLOAD_CANCELLED")?;
+    if remaining.is_zero() {
+        return Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED");
+    }
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED"),
+        () = tokio::time::sleep(remaining) => Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED"),
+        result = future => result.map_err(|_| on_error),
+    }
 }
 
 async fn upload(
@@ -94,9 +143,6 @@ async fn upload(
     if cancel.is_cancelled() || Utc::now() >= lease.deadline_at {
         return Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED");
     }
-    if total.load(Ordering::SeqCst) >= files::MAX_ARTIFACT_BYTES {
-        return Err("EXECUTOR_ARTIFACT_LIMIT_EXCEEDED");
-    }
     let path = path.to_string_lossy().into_owned();
     let reading = identity.clone();
     let reading_path = path.clone();
@@ -106,31 +152,34 @@ async fn upload(
     })
     .await
     .map_err(|_| "EXECUTOR_ARTIFACT_READ_FAILED")??;
-    if total.fetch_add(bytes.len(), Ordering::SeqCst) + bytes.len() > files::MAX_ARTIFACT_BYTES {
-        return Err("EXECUTOR_ARTIFACT_LIMIT_EXCEEDED");
+    if cancel.is_cancelled() || Utc::now() >= lease.deadline_at {
+        return Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED");
     }
+    reserve_budget(&total, bytes.len(), files::MAX_ARTIFACT_BYTES)?;
+    let size = i64::try_from(bytes.len()).map_err(|_| "EXECUTOR_ARTIFACT_LIMIT_EXCEEDED")?;
     let digest = format!("{:x}", Sha256::digest(&bytes));
     let fence = u64::try_from(lease.fence_token)
         .ok()
         .and_then(std::num::NonZeroU64::new)
         .ok_or("EXECUTOR_ARTIFACT_LEASE_INVALID")?;
-    let grant = client
-        .artifact_grant(
-            lease.assignment_id,
-            &api::IssueArtifactGrantRequest {
-                worker_id: worker,
-                fence_token: fence,
-                lease_token: lease.lease_token.clone(),
-                operation_id: lease.operation_id,
-                path: path.parse().map_err(|_| "EXECUTOR_ARTIFACT_PATH_INVALID")?,
-                digest: digest
-                    .parse()
-                    .map_err(|_| "EXECUTOR_ARTIFACT_DIGEST_INVALID")?,
-                size: bytes.len() as i64,
-            },
-        )
-        .await
-        .map_err(|_| "EXECUTOR_ARTIFACT_GRANT_REJECTED")?;
+    let grant_request = api::IssueArtifactGrantRequest {
+        worker_id: worker,
+        fence_token: fence,
+        lease_token: lease.lease_token.clone(),
+        operation_id: lease.operation_id,
+        path: path.parse().map_err(|_| "EXECUTOR_ARTIFACT_PATH_INVALID")?,
+        digest: digest
+            .parse()
+            .map_err(|_| "EXECUTOR_ARTIFACT_DIGEST_INVALID")?,
+        size,
+    };
+    let grant = run_before_deadline(
+        client.artifact_grant(lease.assignment_id, &grant_request),
+        &cancel,
+        lease.deadline_at,
+        "EXECUTOR_ARTIFACT_GRANT_REJECTED",
+    )
+    .await?;
     let body = api::UploadWorkerArtifactRequest {
         worker_id: worker,
         fence_token: fence,
@@ -141,11 +190,14 @@ async fn upload(
             .parse()
             .map_err(|_| "EXECUTOR_ARTIFACT_LIMIT_EXCEEDED")?,
     };
-    let receipt = tokio::select! {
-        _=cancel.cancelled()=>return Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED"),
-        result=client.upload_artifact(lease.assignment_id, grant.grant_id, &body)=>result.map_err(|_| "EXECUTOR_ARTIFACT_UPLOAD_UNCONFIRMED")?,
-    };
-    if receipt.path != path || receipt.digest != digest || receipt.size != bytes.len() as i64 {
+    let receipt = run_before_deadline(
+        client.upload_artifact(lease.assignment_id, grant.grant_id, &body),
+        &cancel,
+        lease.deadline_at,
+        "EXECUTOR_ARTIFACT_UPLOAD_UNCONFIRMED",
+    )
+    .await?;
+    if receipt.path != path || receipt.digest != digest || receipt.size != size {
         return Err("EXECUTOR_ARTIFACT_RECEIPT_INVALID");
     }
     Ok(path)
@@ -486,5 +538,254 @@ mod tests {
             Err("TRUSTED_ROOT_REJECTED")
         );
         assert_eq!(stub.uploads.load(Ordering::SeqCst), 0);
+    }
+
+    async fn timed_stub(
+        grant_delay: Duration,
+        upload_delay: Duration,
+        fail_path: Option<&'static str>,
+    ) -> (std::net::SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let grants: Arc<Mutex<HashMap<String, Value>>> = Arc::new(Mutex::new(HashMap::new()));
+        let grant_hits = Arc::new(AtomicUsize::new(0));
+        let completed_uploads = Arc::new(AtomicUsize::new(0));
+        let gh = grant_hits.clone();
+        let cu = completed_uploads.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let grants = grants.clone();
+                let gh = gh.clone();
+                let cu = cu.clone();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    loop {
+                        let mut buffer = [0_u8; 65536];
+                        let Ok(count) = stream.read(&mut buffer).await else {
+                            return;
+                        };
+                        if count == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buffer[..count]);
+                        let text = String::from_utf8_lossy(&request).into_owned();
+                        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                            continue;
+                        };
+                        let length: usize = head
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length: ")
+                                    .or_else(|| line.strip_prefix("Content-Length: "))
+                            })
+                            .and_then(|value| value.trim().parse().ok())
+                            .unwrap_or(0);
+                        if body.len() < length {
+                            continue;
+                        }
+                        let target = head
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split(' ').nth(1))
+                            .unwrap_or_default()
+                            .to_owned();
+                        let last = target.rsplit('/').next().unwrap_or_default().to_owned();
+                        let body = body_of(&text);
+                        let payload = if last == "artifact-grants" {
+                            gh.fetch_add(1, Ordering::SeqCst);
+                            let path_str = body["path"].as_str().unwrap_or_default();
+                            if fail_path == Some(path_str) {
+                                let response = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                let _ = stream.write_all(response.as_bytes()).await;
+                                let _ = stream.shutdown().await;
+                                return;
+                            }
+                            if !grant_delay.is_zero() {
+                                tokio::time::sleep(grant_delay).await;
+                            }
+                            let grant_id = Uuid::new_v4();
+                            grants
+                                .lock()
+                                .unwrap()
+                                .insert(grant_id.to_string(), body.clone());
+                            json!({
+                                "expires_at": "2030-01-01T00:00:00Z",
+                                "grant_id": grant_id,
+                                "token": "grant-token",
+                            })
+                        } else {
+                            if !upload_delay.is_zero() {
+                                tokio::time::sleep(upload_delay).await;
+                            }
+                            let granted = grants.lock().unwrap().get(&last).cloned().unwrap();
+                            cu.fetch_add(1, Ordering::SeqCst);
+                            json!({
+                                "digest": granted["digest"],
+                                "path": granted["path"],
+                                "size": granted["size"],
+                            })
+                        };
+                        let payload = payload.to_string();
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                            payload.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                });
+            }
+        });
+        (address, grant_hits, completed_uploads)
+    }
+
+    #[tokio::test]
+    async fn flush_cancels_sibling_uploads_on_first_failure() {
+        let fixture = fixture();
+        deliverable(&fixture, "a-fail.txt", b"fail");
+        deliverable(&fixture, "b-slow.txt", b"slow-1");
+        deliverable(&fixture, "c-slow.txt", b"slow-2");
+        deliverable(&fixture, "d-slow.txt", b"slow-3");
+        let (addr, _grants, completed) = timed_stub(
+            Duration::ZERO,
+            Duration::from_secs(5),
+            Some("output/a-fail.txt"),
+        )
+        .await;
+        let client = WorkerClient::new(&format!("http://{addr}"), "test-token", "0.8.0").unwrap();
+        let parent_cancel = CancellationToken::new();
+        let started = std::time::Instant::now();
+        let result = flush(
+            &client,
+            fixture.identity.clone(),
+            &envelope(later()),
+            Uuid::new_v4(),
+            parent_cancel.clone(),
+        )
+        .await;
+        assert_eq!(result, Err("EXECUTOR_ARTIFACT_GRANT_REJECTED"));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "flush waited for slow sibling uploads: {:?}",
+            started.elapsed()
+        );
+        assert!(!parent_cancel.is_cancelled());
+        assert_eq!(completed.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn flush_enforces_deadline_and_cancel_during_artifact_grant() {
+        let fixture = fixture();
+        deliverable(&fixture, "report.txt", b"payload");
+        let (addr, grants, completed) =
+            timed_stub(Duration::from_secs(5), Duration::ZERO, None).await;
+        let client = WorkerClient::new(&format!("http://{addr}"), "test-token", "0.8.0").unwrap();
+
+        let started = std::time::Instant::now();
+        let deadline_result = flush(
+            &client,
+            fixture.identity.clone(),
+            &envelope(Utc::now() + chrono::Duration::milliseconds(150)),
+            Uuid::new_v4(),
+            CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(deadline_result, Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED"));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "artifact_grant ignored deadline: {:?}",
+            started.elapsed()
+        );
+        assert!(grants.load(Ordering::SeqCst) >= 1);
+        assert_eq!(completed.load(Ordering::SeqCst), 0);
+
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            trigger.cancel();
+        });
+        let started = std::time::Instant::now();
+        let cancel_result = flush(
+            &client,
+            fixture.identity.clone(),
+            &envelope(later()),
+            Uuid::new_v4(),
+            cancel,
+        )
+        .await;
+        assert_eq!(cancel_result, Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED"));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "artifact_grant ignored cancellation: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(completed.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn flush_enforces_deadline_during_upload_artifact() {
+        let fixture = fixture();
+        deliverable(&fixture, "report.txt", b"payload");
+        let (addr, grants, completed) =
+            timed_stub(Duration::ZERO, Duration::from_secs(5), None).await;
+        let client = WorkerClient::new(&format!("http://{addr}"), "test-token", "0.8.0").unwrap();
+        let started = std::time::Instant::now();
+        let result = flush(
+            &client,
+            fixture.identity.clone(),
+            &envelope(Utc::now() + chrono::Duration::milliseconds(200)),
+            Uuid::new_v4(),
+            CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(result, Err("EXECUTOR_ARTIFACT_UPLOAD_CANCELLED"));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "upload_artifact ignored deadline: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(grants.load(Ordering::SeqCst), 1);
+        assert_eq!(completed.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn reserve_budget_is_atomic_and_overflow_safe() {
+        let total = AtomicUsize::new(0);
+        assert_eq!(reserve_budget(&total, 60, 100), Ok(()));
+        assert_eq!(total.load(Ordering::SeqCst), 60);
+        assert_eq!(
+            reserve_budget(&total, 50, 100),
+            Err("EXECUTOR_ARTIFACT_LIMIT_EXCEEDED")
+        );
+        assert_eq!(total.load(Ordering::SeqCst), 60);
+        assert_eq!(
+            reserve_budget(&total, usize::MAX, 100),
+            Err("EXECUTOR_ARTIFACT_LIMIT_EXCEEDED")
+        );
+        assert_eq!(total.load(Ordering::SeqCst), 60);
+        assert_eq!(reserve_budget(&total, 40, 100), Ok(()));
+        assert_eq!(total.load(Ordering::SeqCst), 100);
+        assert_eq!(reserve_budget(&total, 0, 100), Ok(()));
+        assert_eq!(total.load(Ordering::SeqCst), 100);
+
+        let shared = Arc::new(AtomicUsize::new(0));
+        let limit = 10;
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                let shared = shared.clone();
+                std::thread::spawn(move || reserve_budget(&shared, 4, limit).is_ok())
+            })
+            .collect();
+        let granted = threads
+            .into_iter()
+            .filter_map(|t| t.join().unwrap().then_some(()))
+            .count();
+        assert_eq!(granted, 2);
+        assert_eq!(shared.load(Ordering::SeqCst), 8);
     }
 }

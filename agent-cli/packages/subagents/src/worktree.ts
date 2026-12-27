@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { errorText } from "./error-text.ts";
 
 export interface WorktreeInfo {
   path: string;
@@ -25,6 +26,7 @@ export interface WorktreeCleanupResult {
   hasChanges: boolean;
   branch?: string;
   path?: string;
+  error?: string;
 }
 
 async function git(pi: ExtensionAPI, cwd: string, args: string[], timeout: number): Promise<string> {
@@ -106,9 +108,12 @@ export async function cleanupWorktree(
       branch: worktree.branch,
       path: worktree.path,
     };
-  } catch {
-    try { await removeWorktree(pi, cwd, worktree.path); } catch {  }
-    return { hasChanges: false };
+  } catch (err) {
+    return {
+      hasChanges: true,
+      path: worktree.path,
+      error: errorText(err),
+    };
   }
 }
 

@@ -16,7 +16,7 @@ use crate::doctor::{
 };
 use crate::error::{CtError, CtResult};
 use crate::host_probe::{Libc, OsSupport, ReachFailure};
-use crate::worker_api::{ProbeFailure, probe_origin};
+use crate::worker_api::{InstallKind, ProbeFailure, probe_origin};
 use crate::{display_origin, login_command, origin_of, other_origin};
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
@@ -75,6 +75,7 @@ pub struct Diagnosis {
     pub cli_version: String,
     pub origin: Option<String>,
     pub origin_source: OriginSource,
+    pub install_kind: Option<InstallKind>,
     pub user_id: Option<Uuid>,
     pub workspace_id: Option<Uuid>,
     pub connections: DoctorCoverage,
@@ -262,6 +263,7 @@ pub async fn diagnose(
         cli_version: cli_version.to_string(),
         origin: None,
         origin_source,
+        install_kind: None,
         user_id: None,
         workspace_id: None,
         connections: DoctorCoverage::default(),
@@ -283,10 +285,11 @@ async fn collect(
     workspace: Option<&str>,
 ) {
     let report = &mut diagnosis.report;
+    let env_token = EnvTokenStore::from_env().is_some();
     let origin = match origin_of(base_url) {
         Ok(origin) => origin,
         Err(error) => {
-            report.push(error_check("configuration", &error));
+            report.push(error_check("configuration", &error, env_token));
             skip(
                 report,
                 "configuration",
@@ -339,7 +342,7 @@ async fn collect(
             .fix(step(legacy_recovery(&origin, workspace)))
             .cause(Cause::Auth)
         } else {
-            error_check("credentials", error)
+            error_check("credentials", error, env_token)
         };
         let usage = row.cause == Some(Cause::Usage);
         report.push(row);
@@ -361,7 +364,9 @@ async fn collect(
     }
 
     let api_index = report.checks.len();
-    let (api, skew) = public_probe(base_url).await;
+    let (api, skew, install_kind) = public_probe(base_url).await;
+    diagnosis.install_kind = install_kind;
+    let report = &mut diagnosis.report;
     report.push(api);
     report.push(clock_check(skew));
     let prepared = match prepared {
@@ -399,7 +404,11 @@ async fn collect(
     let identity = match prepared.client.whoami().await {
         Ok(identity) => identity,
         Err(error) => {
-            let mut row = error_check("identity", &error);
+            let mut row = error_check(
+                "identity",
+                &error,
+                prepared.source == CredentialSource::Environment,
+            );
             if row.cause == Some(Cause::Auth)
                 && !matches!(
                     error,
@@ -465,7 +474,11 @@ async fn collect(
     let snapshot = match snapshot_client(&prepared, identity.workspace_id) {
         Ok(snapshot) => snapshot,
         Err(error) => {
-            report.push(error_check("connections", &error));
+            report.push(error_check(
+                "connections",
+                &error,
+                prepared.source == CredentialSource::Environment,
+            ));
             return;
         }
     };
@@ -557,7 +570,9 @@ fn snapshot_client(prepared: &Prepared, workspace_id: Uuid) -> CtResult<CtClient
     )
 }
 
-async fn public_probe(base_url: &str) -> (ServerCheck, Option<chrono::Duration>) {
+async fn public_probe(
+    base_url: &str,
+) -> (ServerCheck, Option<chrono::Duration>, Option<InstallKind>) {
     let failure = match tokio::time::timeout(PROBE_TIMEOUT, probe_origin(base_url)).await {
         Ok(Ok(probe)) => {
             let row = if (200..300).contains(&probe.status) {
@@ -573,7 +588,7 @@ async fn public_probe(base_url: &str) -> (ServerCheck, Option<chrono::Duration>)
                 ))
                 .cause(Cause::Failure)
             };
-            return (with_http(row, probe.status), probe.skew);
+            return (with_http(row, probe.status), probe.skew, probe.install_kind);
         }
         Ok(Err(failure)) => failure,
         Err(_) => ProbeFailure::Timeout,
@@ -594,7 +609,7 @@ async fn public_probe(base_url: &str) -> (ServerCheck, Option<chrono::Duration>)
         } else {
             Cause::Failure
         });
-    (row, None)
+    (row, None, None)
 }
 
 const CLOCK_LIMIT_SECS: i64 = 300;
@@ -761,11 +776,15 @@ fn classify_error(error: &CtError) -> Cause {
     }
 }
 
-fn error_check(id: &'static str, error: &CtError) -> ServerCheck {
+fn error_check(id: &'static str, error: &CtError, env_token: bool) -> ServerCheck {
     let (summary, action) = match error {
         CtError::WorkspaceAccess(_) => (
             "This account has no access to the selected workspace.",
-            "Ask a workspace admin to add you, or pick another with --workspace.",
+            if env_token {
+                "Ask a workspace admin to add you, or set CLOUDTHINKER_TOKEN to a token for that workspace."
+            } else {
+                "Ask a workspace admin to add you, or pick another with --workspace."
+            },
         ),
         CtError::Api { status: 403, .. } => (
             "The server refused this check; this does not establish expired credentials.",
@@ -807,7 +826,7 @@ fn error_check(id: &'static str, error: &CtError) -> ServerCheck {
             status: 500..=599, ..
         } => (
             "CloudThinker had a server error; your login and workspace are not the cause.",
-            "Wait a minute, then run doctor again.",
+            "Wait a minute, then run doctor again. If it keeps failing, run `cloudthinker doctor --report`.",
         ),
         CtError::Api { .. } => (
             "The API did not allow this check to complete.",
@@ -848,9 +867,10 @@ fn legacy_recovery(origin: &str, workspace: Option<&str>) -> String {
 }
 
 async fn collect_connections(diagnosis: &mut Diagnosis, client: Arc<CtClient>, section: Runner) {
+    let env_token = client.store.source() == CredentialSource::Environment;
     let report = &mut diagnosis.report;
     let listed = match section.within(client.list_connections()).await {
-        Ok(result) => result.map_err(|error| error_check("connections", &error)),
+        Ok(result) => result.map_err(|error| error_check("connections", &error, env_token)),
         Err(cause) => Err(stopped_check(cause)),
     };
     let mut installed = match listed {
@@ -906,8 +926,12 @@ async fn collect_connections(diagnosis: &mut Diagnosis, client: Arc<CtClient>, s
                         with_connection(classify_connection(&status, &test), id, kind, &name)
                     }
                     Err(error) => {
-                        let mut row =
-                            with_connection(error_check("connection", &error), id, kind, &name);
+                        let mut row = with_connection(
+                            error_check("connection", &error, env_token),
+                            id,
+                            kind,
+                            &name,
+                        );
                         row.status = Status::Unknown;
                         row
                     }

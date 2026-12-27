@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
@@ -92,12 +92,74 @@ enum Record<O = OperationRecord> {
     Cursor { sequence: u64 },
 }
 
+#[derive(PartialEq, Eq)]
+enum RetireState {
+    Open,
+    Unlinked,
+    Retired,
+}
+
 pub struct ReceiptJournal {
     dir: Dir,
-    file: cap_std::fs::File,
+    file: Option<cap_std::fs::File>,
     records: BTreeMap<Uuid, OperationRecord>,
+    pending_result_removals: BTreeSet<Uuid>,
     cursor: u64,
     appended: usize,
+    retire_state: RetireState,
+    poisoned: bool,
+}
+
+enum AppendError {
+    RolledBack,
+    RollbackFailed,
+}
+
+trait JournalFile {
+    fn len_bytes(&self) -> std::io::Result<u64>;
+    fn write_all_bytes(&mut self, bytes: &[u8]) -> std::io::Result<()>;
+    fn sync_file_data(&self) -> std::io::Result<()>;
+    fn set_file_len(&self, len: u64) -> std::io::Result<()>;
+}
+
+impl JournalFile for cap_std::fs::File {
+    fn len_bytes(&self) -> std::io::Result<u64> {
+        self.metadata().map(|metadata| metadata.len())
+    }
+
+    fn write_all_bytes(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.write_all(bytes)
+    }
+
+    fn sync_file_data(&self) -> std::io::Result<()> {
+        self.sync_data()
+    }
+
+    fn set_file_len(&self, len: u64) -> std::io::Result<()> {
+        self.set_len(len)
+    }
+}
+
+fn append_with_rollback(file: &mut impl JournalFile, bytes: &[u8]) -> Result<(), AppendError> {
+    let Ok(previous_len) = file.len_bytes() else {
+        return Err(AppendError::RolledBack);
+    };
+    if file
+        .write_all_bytes(bytes)
+        .and_then(|()| file.sync_file_data())
+        .is_ok()
+    {
+        return Ok(());
+    }
+    if file
+        .set_file_len(previous_len)
+        .and_then(|()| file.sync_file_data())
+        .is_ok()
+    {
+        Err(AppendError::RolledBack)
+    } else {
+        Err(AppendError::RollbackFailed)
+    }
 }
 
 #[derive(Clone)]
@@ -230,45 +292,99 @@ impl Journal {
     }
 
     pub async fn retire(&self, path: std::path::PathBuf) -> CtResult<()> {
-        let cleared = self
-            .apply(|journal| {
+        self.apply(move |journal| {
+            if journal.retire_state == RetireState::Retired {
+                return Ok(());
+            }
+            let parent = private_directory(path.parent().ok_or_else(journal_error)?)?;
+            let dir_name = path.file_name().ok_or_else(journal_error)?;
+            if journal.retire_state == RetireState::Open {
+                journal.ensure_open()?;
                 if journal
                     .records
                     .values()
                     .any(|record| record.state != JournalState::Acknowledged)
                 {
-                    return Ok(false);
+                    return Ok(());
                 }
                 journal.compact()?;
-                Ok(true)
-            })
-            .await?;
-        if !cleared {
-            return Ok(());
-        }
-        tokio::task::spawn_blocking(move || {
-            let dir = private_directory(&path)?;
-            if dir.entries().map_err(|_| journal_error())?.take(2).count() != 1 {
-                return Ok(());
+                let dir = private_directory(&path)?;
+                let opened_meta = journal
+                    .dir
+                    .open(".")
+                    .map_err(|_| journal_error())?
+                    .metadata()
+                    .map_err(|_| journal_error())?;
+                let target_meta = dir
+                    .open(".")
+                    .map_err(|_| journal_error())?
+                    .metadata()
+                    .map_err(|_| journal_error())?;
+                if opened_meta.dev() != target_meta.dev() || opened_meta.ino() != target_meta.ino()
+                {
+                    return Err(journal_error());
+                }
+                if journal
+                    .dir
+                    .entries()
+                    .map_err(|_| journal_error())?
+                    .take(2)
+                    .count()
+                    != 1
+                {
+                    return Ok(());
+                }
+                journal
+                    .dir
+                    .remove_file("journal.jsonl")
+                    .map_err(|_| journal_error())?;
+                // Close the unlinked file handle and move to Unlinked so later
+                // mutations fail closed while retire() remains retryable for
+                // directory sync and removal if a later step fails.
+                journal.file = None;
+                journal.retire_state = RetireState::Unlinked;
             }
-            dir.remove_file("journal.jsonl")
-                .map_err(|_| journal_error())?;
-            dir.open(".")
-                .map_err(|_| journal_error())?
-                .sync_all()
-                .map_err(|_| journal_error())?;
-            let parent = private_directory(path.parent().ok_or_else(journal_error)?)?;
-            parent
-                .remove_dir(path.file_name().ok_or_else(journal_error)?)
-                .map_err(|_| journal_error())?;
+            let dir_exists = match std::fs::symlink_metadata(&path) {
+                Ok(_) => {
+                    let dir = private_directory(&path)?;
+                    let opened_meta = journal
+                        .dir
+                        .open(".")
+                        .map_err(|_| journal_error())?
+                        .metadata()
+                        .map_err(|_| journal_error())?;
+                    let target_meta = dir
+                        .open(".")
+                        .map_err(|_| journal_error())?
+                        .metadata()
+                        .map_err(|_| journal_error())?;
+                    if opened_meta.dev() != target_meta.dev()
+                        || opened_meta.ino() != target_meta.ino()
+                    {
+                        return Err(journal_error());
+                    }
+                    true
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(_) => return Err(journal_error()),
+            };
+            if dir_exists {
+                journal.sync_dir()?;
+                match parent.remove_dir(dir_name) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(journal_error()),
+                }
+            }
             parent
                 .open(".")
                 .map_err(|_| journal_error())?
                 .sync_all()
-                .map_err(|_| journal_error())
+                .map_err(|_| journal_error())?;
+            journal.retire_state = RetireState::Retired;
+            Ok(())
         })
         .await
-        .map_err(|_| journal_error())?
     }
 }
 
@@ -293,14 +409,18 @@ impl ReceiptJournal {
         {
             return Err(journal_error());
         }
+        let reader_file = file.try_clone().map_err(|_| journal_error())?;
         let mut journal = Self {
             dir,
-            file,
+            file: Some(file),
             records: BTreeMap::new(),
+            pending_result_removals: BTreeSet::new(),
             cursor: 0,
             appended: 0,
+            retire_state: RetireState::Open,
+            poisoned: false,
         };
-        let mut reader = BufReader::new(journal.file.try_clone().map_err(|_| journal_error())?);
+        let mut reader = BufReader::new(reader_file);
         let mut line = Vec::new();
         let mut valid_length = 0;
         loop {
@@ -316,11 +436,9 @@ impl ReceiptJournal {
                 return Err(journal_error());
             }
             if line.last() != Some(&b'\n') {
-                journal
-                    .file
-                    .set_len(valid_length)
-                    .map_err(|_| journal_error())?;
-                journal.file.sync_all().map_err(|_| journal_error())?;
+                let file = journal.file.as_mut().ok_or_else(journal_error)?;
+                file.set_len(valid_length).map_err(|_| journal_error())?;
+                file.sync_all().map_err(|_| journal_error())?;
                 break;
             }
             let record: Record = serde_json::from_slice(&line).map_err(|_| journal_error())?;
@@ -355,6 +473,7 @@ impl ReceiptJournal {
     }
 
     pub fn received(&mut self, delivery: Delivery) -> CtResult<JournalState> {
+        self.ensure_open()?;
         if let Some(record) = self.records.get(&delivery.operation_id) {
             if record.digest != delivery.digest
                 || record.sequence != delivery.sequence
@@ -362,6 +481,11 @@ impl ReceiptJournal {
                 || record.assignment_id != delivery.assignment_id
             {
                 return Err(journal_error());
+            }
+            if delivery.fence < record.fence {
+                return Err(CtError::Protocol(
+                    "stale fence token rejected; operation was already recorded under a newer fence".into(),
+                ));
             }
             if record.fence != delivery.fence && record.state != JournalState::Acknowledged {
                 let replayable = record.state == JournalState::Received
@@ -389,9 +513,26 @@ impl ReceiptJournal {
                 };
                 self.append(&Record::Operation(&redelivered))?;
                 self.records.insert(delivery.operation_id, redelivered);
+                if let Err(error) = self.remove_result_and_sync(delivery.operation_id) {
+                    self.pending_result_removals.insert(delivery.operation_id);
+                    return Err(error);
+                }
+                self.pending_result_removals.remove(&delivery.operation_id);
                 return Ok(JournalState::Received);
             }
-            return Ok(record.state.clone());
+            let state = record.state.clone();
+            if state == JournalState::Received
+                && self
+                    .pending_result_removals
+                    .contains(&delivery.operation_id)
+            {
+                // Always sync the directory even when the file is already absent,
+                // because an earlier attempt may have unlinked it before sync_dir failed.
+                self.remove_result(delivery.operation_id)?;
+                self.sync_dir()?;
+                self.pending_result_removals.remove(&delivery.operation_id);
+            }
+            return Ok(state);
         }
         if self.records.len() >= 4096 {
             self.compact()?;
@@ -419,6 +560,7 @@ impl ReceiptJournal {
     }
 
     pub fn advance_cursor(&mut self, sequence: u64) -> CtResult<()> {
+        self.ensure_open()?;
         if sequence == self.cursor {
             return Ok(());
         }
@@ -431,6 +573,7 @@ impl ReceiptJournal {
     }
 
     pub fn started(&mut self, operation: Uuid) -> CtResult<()> {
+        self.ensure_open()?;
         self.transition(operation, JournalState::Started, None)
     }
 
@@ -439,16 +582,32 @@ impl ReceiptJournal {
         operation: Uuid,
         result: &api::WorkerOperationResult,
     ) -> CtResult<()> {
+        self.ensure_open()?;
+        let previous = self.records.get(&operation).ok_or_else(journal_error)?;
+        if previous.state != JournalState::Started {
+            return Err(journal_error());
+        }
         let bytes = serde_json::to_vec(result).map_err(|_| journal_error())?;
         if bytes.len() > 2_800_000 {
             return Err(journal_error());
         }
         let digest = format!("{:x}", Sha256::digest(&bytes));
         write_private(&self.dir, &format!("{operation}.result"), &bytes)?;
-        self.transition(operation, JournalState::Terminal, Some(digest))
+        if let Err(error) = self.transition(operation, JournalState::Terminal, Some(digest)) {
+            if self
+                .records
+                .get(&operation)
+                .is_none_or(|record| record.state != JournalState::Terminal)
+            {
+                let _ = self.remove_result_and_sync(operation);
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn result(&self, operation: Uuid) -> CtResult<api::WorkerOperationResult> {
+        self.ensure_open()?;
         let record = self.records.get(&operation).ok_or_else(journal_error)?;
         let bytes = read_private(&self.dir, &format!("{operation}.result"), 2_800_000)?;
         if record.result_digest.as_deref() != Some(&format!("{:x}", Sha256::digest(&bytes))) {
@@ -458,14 +617,31 @@ impl ReceiptJournal {
     }
 
     pub fn acknowledge(&mut self, operation: Uuid) -> CtResult<()> {
+        self.ensure_open()?;
         self.transition(operation, JournalState::Acknowledged, None)?;
+        self.remove_result_and_sync(operation)?;
+        self.pending_result_removals.remove(&operation);
+        Ok(())
+    }
+
+    fn ensure_open(&self) -> CtResult<()> {
+        if self.retire_state != RetireState::Open || self.poisoned {
+            return Err(journal_error());
+        }
+        Ok(())
+    }
+
+    fn sync_dir(&self) -> CtResult<()> {
+        self.dir
+            .open(".")
+            .map_err(|_| journal_error())?
+            .sync_all()
+            .map_err(|_| journal_error())
+    }
+
+    fn remove_result_and_sync(&self, operation: Uuid) -> CtResult<()> {
         match self.dir.remove_file(format!("{operation}.result")) {
-            Ok(()) => self
-                .dir
-                .open(".")
-                .map_err(|_| journal_error())?
-                .sync_all()
-                .map_err(|_| journal_error()),
+            Ok(()) => self.sync_dir(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err(journal_error()),
         }
@@ -477,6 +653,7 @@ impl ReceiptJournal {
         state: JournalState,
         result_digest: Option<String>,
     ) -> CtResult<()> {
+        self.ensure_open()?;
         let previous = self.records.get(&operation).ok_or_else(journal_error)?;
         let allowed = matches!(
             (&previous.state, &state),
@@ -513,12 +690,16 @@ impl ReceiptJournal {
     }
 
     fn compact(&mut self) -> CtResult<()> {
+        self.ensure_open()?;
         for record in self
             .records
             .values()
             .filter(|r| r.state == JournalState::Acknowledged)
         {
             self.remove_result(record.operation_id)?;
+        }
+        for operation in &self.pending_result_removals {
+            self.remove_result(*operation)?;
         }
         let mut bytes = Vec::new();
         for record in self
@@ -544,22 +725,37 @@ impl ReceiptJournal {
             .read(true)
             .append(true)
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
-        self.file = self
-            .dir
-            .open_with("journal.jsonl", &options)
-            .map_err(|_| journal_error())?;
+        match self.dir.open_with("journal.jsonl", &options) {
+            Ok(file) => self.file = Some(file),
+            Err(_) => {
+                self.file = None;
+                self.poisoned = true;
+                return Err(journal_error());
+            }
+        }
         self.records
             .retain(|_, r| r.state != JournalState::Acknowledged);
+        self.pending_result_removals.clear();
         self.appended = 0;
         Ok(())
     }
 
     fn append(&mut self, record: &Record<&OperationRecord>) -> CtResult<()> {
-        self.appended += 1;
+        self.ensure_open()?;
         let mut bytes = serde_json::to_vec(record).map_err(|_| journal_error())?;
         bytes.push(b'\n');
-        self.file.write_all(&bytes).map_err(|_| journal_error())?;
-        self.file.sync_data().map_err(|_| journal_error())
+        let file = self.file.as_mut().ok_or_else(journal_error)?;
+        match append_with_rollback(file, &bytes) {
+            Ok(()) => {
+                self.appended += 1;
+                Ok(())
+            }
+            Err(AppendError::RolledBack) => Err(journal_error()),
+            Err(AppendError::RollbackFailed) => {
+                self.poisoned = true;
+                Err(journal_error())
+            }
+        }
     }
 }
 
@@ -970,5 +1166,496 @@ mod tests {
         .unwrap();
         assert!(journal.result(env.operation_id).is_err());
         assert!(journal.received(Delivery::of(&env, WORKER)).unwrap() == JournalState::Terminal);
+    }
+
+    #[tokio::test]
+    async fn retire_is_idempotent_and_blocks_subsequent_mutations() {
+        let root = tempfile::tempdir().unwrap();
+        let state_dir = root.path().join("state");
+        private_directory(&state_dir).unwrap();
+        let path = state_dir.join("journal");
+        let env = envelope();
+        let op_id = env.operation_id;
+        let result: api::WorkerOperationResult = serde_json::from_value(
+            serde_json::json!({"state": "succeeded", "status_code": 200, "content_base64": "e30="}),
+        )
+        .unwrap();
+        let journal = Journal::open(path.clone()).await.unwrap();
+        journal
+            .apply(move |j| {
+                j.received(Delivery::of(&env, WORKER))?;
+                j.acknowledge(op_id)
+            })
+            .await
+            .unwrap();
+
+        journal.retire(path.clone()).await.unwrap();
+        assert!(!path.exists());
+        // Calling retire() again on an already-retired journal is idempotent.
+        journal.retire(path.clone()).await.unwrap();
+        assert!(!path.exists());
+
+        let env_after = envelope();
+        let result_after = result.clone();
+        let outcome = journal
+            .apply(move |j| {
+                assert!(matches!(
+                    j.received(Delivery::of(&env_after, WORKER)),
+                    Err(CtError::Store(_))
+                ));
+                assert!(matches!(j.advance_cursor(1), Err(CtError::Store(_))));
+                assert!(matches!(
+                    j.started(env_after.operation_id),
+                    Err(CtError::Store(_))
+                ));
+                assert!(matches!(
+                    j.terminal(env_after.operation_id, &result_after),
+                    Err(CtError::Store(_))
+                ));
+                assert!(matches!(
+                    j.acknowledge(env_after.operation_id),
+                    Err(CtError::Store(_))
+                ));
+                assert!(matches!(
+                    j.result(env_after.operation_id),
+                    Err(CtError::Store(_))
+                ));
+                assert!(matches!(j.compact(), Err(CtError::Store(_))));
+                assert!(matches!(
+                    j.append(&Record::Cursor { sequence: 1 }),
+                    Err(CtError::Store(_))
+                ));
+                assert!(j.file.is_none());
+                Ok(())
+            })
+            .await;
+        assert!(outcome.is_ok());
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_retire_and_received_never_deletes_a_live_operation() {
+        for _ in 0..50 {
+            let root = tempfile::tempdir().unwrap();
+            let state_dir = root.path().join("state");
+            private_directory(&state_dir).unwrap();
+            let path = state_dir.join("journal");
+            let journal = Journal::open(path.clone()).await.unwrap();
+            let env = envelope();
+            let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+
+            let retire_journal = journal.clone();
+            let retire_path = path.clone();
+            let retire_barrier = barrier.clone();
+            let retire_task = tokio::spawn(async move {
+                retire_barrier.wait().await;
+                retire_journal.retire(retire_path).await
+            });
+
+            let receive_journal = journal.clone();
+            let receive_env = env.clone();
+            let receive_barrier = barrier;
+            let receive_task = tokio::spawn(async move {
+                receive_barrier.wait().await;
+                receive_journal
+                    .apply(move |j| j.received(Delivery::of(&receive_env, WORKER)))
+                    .await
+            });
+
+            let (retire_res, receive_res) = tokio::join!(retire_task, receive_task);
+            retire_res.unwrap().unwrap();
+            match receive_res.unwrap() {
+                Ok(JournalState::Received) => {
+                    assert!(
+                        path.join("journal.jsonl").is_file(),
+                        "retire() deleted a journal with a live unacknowledged operation"
+                    );
+                    let recovered = ReceiptJournal::open(&path).unwrap();
+                    assert_eq!(recovered.records().len(), 1);
+                    assert_eq!(recovered.records()[0].operation_id, env.operation_id);
+                    assert!(recovered.records()[0].state == JournalState::Received);
+                }
+                Err(CtError::Store(_)) => {
+                    assert!(!path.exists());
+                }
+                Ok(_) => panic!("unexpected receive state"),
+                Err(error) => panic!("unexpected receive error: {error:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn stale_fence_is_rejected_without_regressing_record_or_state() {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = ReceiptJournal::open(&root.path().join("journal")).unwrap();
+        let mut env = envelope();
+        env.effect = api::OperationEffect::Read;
+        env.fence_token = 2;
+        let result: api::WorkerOperationResult = serde_json::from_value(
+            serde_json::json!({"state": "succeeded", "status_code": 200, "content_base64": "e30="}),
+        )
+        .unwrap();
+
+        let mut stale = env.clone();
+        stale.fence_token = 1;
+
+        // Received state rejects stale fence.
+        journal.received(Delivery::of(&env, WORKER)).unwrap();
+        assert!(matches!(
+            journal.received(Delivery::of(&stale, WORKER)),
+            Err(CtError::Protocol(_))
+        ));
+        assert_eq!(journal.records()[0].fence, 2);
+        assert!(journal.records()[0].state == JournalState::Received);
+
+        // Started state rejects stale fence.
+        journal.started(env.operation_id).unwrap();
+        assert!(matches!(
+            journal.received(Delivery::of(&stale, WORKER)),
+            Err(CtError::Protocol(_))
+        ));
+        assert_eq!(journal.records()[0].fence, 2);
+        assert!(journal.records()[0].state == JournalState::Started);
+
+        // Terminal state rejects stale fence and keeps committed result intact.
+        journal.terminal(env.operation_id, &result).unwrap();
+        assert!(matches!(
+            journal.received(Delivery::of(&stale, WORKER)),
+            Err(CtError::Protocol(_))
+        ));
+        assert_eq!(journal.records()[0].fence, 2);
+        assert!(journal.records()[0].state == JournalState::Terminal);
+        assert_eq!(
+            journal.result(env.operation_id).unwrap().content_base64,
+            result.content_base64
+        );
+
+        // Acknowledged state (before compaction) also rejects stale fence.
+        journal.acknowledge(env.operation_id).unwrap();
+        assert!(matches!(
+            journal.received(Delivery::of(&stale, WORKER)),
+            Err(CtError::Protocol(_))
+        ));
+        assert_eq!(journal.records()[0].fence, 2);
+        assert!(journal.records()[0].state == JournalState::Acknowledged);
+    }
+
+    #[tokio::test]
+    async fn newer_fence_redelivery_removes_stale_result_so_retire_cleans_directory() {
+        for effect in [
+            api::OperationEffect::Read,
+            api::OperationEffect::IdempotentMutation,
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let state_dir = root.path().join("state");
+            private_directory(&state_dir).unwrap();
+            let path = state_dir.join("journal");
+            let mut env = envelope();
+            env.effect = effect;
+            env.fence_token = 1;
+            let op_id = env.operation_id;
+            let result_path = path.join(format!("{op_id}.result"));
+            let result: api::WorkerOperationResult = serde_json::from_value(
+                serde_json::json!({"state": "succeeded", "status_code": 200, "content_base64": "e30="}),
+            )
+            .unwrap();
+            let journal = Journal::open(path.clone()).await.unwrap();
+            let env_first = env.clone();
+            let first_result = result.clone();
+            journal
+                .apply(move |j| {
+                    j.received(Delivery::of(&env_first, WORKER))?;
+                    j.started(op_id)?;
+                    j.terminal(op_id, &first_result)
+                })
+                .await
+                .unwrap();
+            assert!(result_path.is_file());
+
+            let mut redeliver = env;
+            redeliver.fence_token = 2;
+            let state = journal
+                .apply(move |j| j.received(Delivery::of(&redeliver, WORKER)))
+                .await
+                .unwrap();
+            assert!(state == JournalState::Received);
+            assert!(
+                !result_path.exists(),
+                "stale result file remained after newer-fence redelivery"
+            );
+
+            journal
+                .apply(move |j| {
+                    assert!(j.result(op_id).is_err());
+                    j.started(op_id)?;
+                    j.terminal(op_id, &result)?;
+                    j.acknowledge(op_id)
+                })
+                .await
+                .unwrap();
+            journal.retire(path.clone()).await.unwrap();
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn terminal_rejects_non_started_states_without_overwriting_or_orphaning_result() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal");
+        let mut journal = ReceiptJournal::open(&path).unwrap();
+        let first_result: api::WorkerOperationResult = serde_json::from_value(
+            serde_json::json!({"state": "succeeded", "status_code": 200, "content_base64": "Zmlyc3Q="}),
+        )
+        .unwrap();
+        let second_result: api::WorkerOperationResult = serde_json::from_value(
+            serde_json::json!({"state": "succeeded", "status_code": 200, "content_base64": "c2Vjb25k"}),
+        )
+        .unwrap();
+
+        // Unknown operation creates no orphan result file.
+        let unknown_id = Uuid::new_v4();
+        assert!(matches!(
+            journal.terminal(unknown_id, &first_result),
+            Err(CtError::Store(_))
+        ));
+        assert!(!path.join(format!("{unknown_id}.result")).exists());
+
+        // Received operation creates no orphan result file.
+        let env = envelope();
+        let result_path = path.join(format!("{}.result", env.operation_id));
+        journal.received(Delivery::of(&env, WORKER)).unwrap();
+        assert!(matches!(
+            journal.terminal(env.operation_id, &first_result),
+            Err(CtError::Store(_))
+        ));
+        assert!(!result_path.exists());
+
+        // Valid Started -> Terminal succeeds and stores first_result.
+        journal.started(env.operation_id).unwrap();
+        journal.terminal(env.operation_id, &first_result).unwrap();
+        let committed_bytes = std::fs::read(&result_path).unwrap();
+
+        // Duplicate terminal() fails without overwriting the committed result file.
+        assert!(matches!(
+            journal.terminal(env.operation_id, &second_result),
+            Err(CtError::Store(_))
+        ));
+        assert_eq!(std::fs::read(&result_path).unwrap(), committed_bytes);
+        assert_eq!(
+            journal.result(env.operation_id).unwrap().content_base64,
+            first_result.content_base64
+        );
+
+        // Acknowledged operation rejects terminal() and creates no orphan result file.
+        journal.acknowledge(env.operation_id).unwrap();
+        assert!(!result_path.exists());
+        assert!(matches!(
+            journal.terminal(env.operation_id, &second_result),
+            Err(CtError::Store(_))
+        ));
+        assert!(!result_path.exists());
+    }
+
+    struct FaultyJournalFile {
+        file: std::fs::File,
+        partial_write_len: Option<usize>,
+        fail_sync_count: std::cell::Cell<usize>,
+        fail_set_len: bool,
+    }
+
+    impl JournalFile for FaultyJournalFile {
+        fn len_bytes(&self) -> std::io::Result<u64> {
+            self.file.metadata().map(|metadata| metadata.len())
+        }
+
+        fn write_all_bytes(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            if let Some(partial) = self.partial_write_len.take() {
+                self.file.write_all(&bytes[..partial])?;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    "simulated partial write",
+                ));
+            }
+            self.file.write_all(bytes)
+        }
+
+        fn sync_file_data(&self) -> std::io::Result<()> {
+            let remaining = self.fail_sync_count.get();
+            if remaining > 0 {
+                self.fail_sync_count.set(remaining - 1);
+                return Err(std::io::Error::other("simulated sync_data failure"));
+            }
+            self.file.sync_data()
+        }
+
+        fn set_file_len(&self, len: u64) -> std::io::Result<()> {
+            if self.fail_set_len {
+                return Err(std::io::Error::other("simulated set_len failure"));
+            }
+            self.file.set_len(len)
+        }
+    }
+
+    #[test]
+    fn append_with_rollback_truncates_partial_and_unsynced_writes_and_reports_poison() {
+        let root = tempfile::tempdir().unwrap();
+        let file_path = root.path().join("journal.jsonl");
+        let valid_prefix = b"{\"kind\":\"cursor\",\"sequence\":0}\n";
+        std::fs::write(&file_path, valid_prefix).unwrap();
+
+        let open_append = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .append(true)
+                .open(&file_path)
+                .unwrap()
+        };
+
+        // Case 1: partial write rolls back to exact previous length.
+        let mut partial = FaultyJournalFile {
+            file: open_append(),
+            partial_write_len: Some(12),
+            fail_sync_count: std::cell::Cell::new(0),
+            fail_set_len: false,
+        };
+        let record = b"{\"kind\":\"cursor\",\"sequence\":1}\n";
+        assert!(matches!(
+            append_with_rollback(&mut partial, record),
+            Err(AppendError::RolledBack)
+        ));
+        assert_eq!(std::fs::read(&file_path).unwrap(), valid_prefix);
+
+        // Case 2: sync_data failure after full write rolls back to exact previous length.
+        let mut sync_fail = FaultyJournalFile {
+            file: open_append(),
+            partial_write_len: None,
+            fail_sync_count: std::cell::Cell::new(1),
+            fail_set_len: false,
+        };
+        assert!(matches!(
+            append_with_rollback(&mut sync_fail, record),
+            Err(AppendError::RolledBack)
+        ));
+        assert_eq!(std::fs::read(&file_path).unwrap(), valid_prefix);
+
+        // Next clean append produces valid framed JSONL.
+        let mut healthy = FaultyJournalFile {
+            file: open_append(),
+            partial_write_len: None,
+            fail_sync_count: std::cell::Cell::new(0),
+            fail_set_len: false,
+        };
+        assert!(append_with_rollback(&mut healthy, record).is_ok());
+        let expected = [valid_prefix.as_slice(), record.as_slice()].concat();
+        assert_eq!(std::fs::read(&file_path).unwrap(), expected);
+
+        // Case 3: failed rollback reports RollbackFailed so caller can poison journal.
+        let mut rollback_fail = FaultyJournalFile {
+            file: open_append(),
+            partial_write_len: Some(5),
+            fail_sync_count: std::cell::Cell::new(0),
+            fail_set_len: true,
+        };
+        assert!(matches!(
+            append_with_rollback(&mut rollback_fail, record),
+            Err(AppendError::RollbackFailed)
+        ));
+
+        // Case 4: poisoned journal fails closed on subsequent operations.
+        let journal_path = root.path().join("poisoned-journal");
+        let mut journal = ReceiptJournal::open(&journal_path).unwrap();
+        let env = envelope();
+        journal.poisoned = true;
+        assert!(matches!(
+            journal.received(Delivery::of(&env, WORKER)),
+            Err(CtError::Store(_))
+        ));
+        assert!(matches!(journal.advance_cursor(1), Err(CtError::Store(_))));
+        assert!(matches!(journal.compact(), Err(CtError::Store(_))));
+        assert!(matches!(
+            journal.append(&Record::Cursor { sequence: 1 }),
+            Err(CtError::Store(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn retire_rejects_mismatched_directory_path() {
+        let root = tempfile::tempdir().unwrap();
+        let path_a = root.path().join("journal-a");
+        let path_b = root.path().join("journal-b");
+        let _dir_b = private_directory(&path_b).unwrap();
+        let journal = Journal::open(path_a.clone()).await.unwrap();
+        assert!(matches!(
+            journal.retire(path_b.clone()).await,
+            Err(CtError::Store(_))
+        ));
+        assert!(path_a.join("journal.jsonl").is_file());
+        assert!(path_b.is_dir());
+    }
+
+    #[tokio::test]
+    async fn retire_retries_cleanup_after_unlinked_partial_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let state_dir = root.path().join("state");
+        private_directory(&state_dir).unwrap();
+        let path = state_dir.join("journal");
+        let journal = Journal::open(path.clone()).await.unwrap();
+        let env = envelope();
+
+        // Simulate unlink succeeding before sync_dir / remove_dir failed.
+        journal
+            .apply(move |j| {
+                j.dir
+                    .remove_file("journal.jsonl")
+                    .map_err(|_| journal_error())?;
+                j.file = None;
+                j.retire_state = RetireState::Unlinked;
+                // Mutations already fail closed while Unlinked.
+                assert!(matches!(
+                    j.received(Delivery::of(&env, WORKER)),
+                    Err(CtError::Store(_))
+                ));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(path.is_dir());
+
+        // Retrying retire() completes directory removal and marks Retired.
+        journal.retire(path.clone()).await.unwrap();
+        assert!(!path.exists());
+        journal
+            .apply(|j| {
+                assert!(j.retire_state == RetireState::Retired);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // Subsequent retire() is idempotent.
+        journal.retire(path).await.unwrap();
+    }
+
+    #[test]
+    fn matching_fence_redelivery_retries_pending_stale_result_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal");
+        let mut journal = ReceiptJournal::open(&path).unwrap();
+        let mut env = envelope();
+        env.effect = api::OperationEffect::Read;
+        let op_id = env.operation_id;
+        let result_path = path.join(format!("{op_id}.result"));
+        journal.received(Delivery::of(&env, WORKER)).unwrap();
+        std::fs::write(&result_path, b"stale").unwrap();
+        journal.pending_result_removals.insert(op_id);
+
+        assert!(journal.received(Delivery::of(&env, WORKER)).unwrap() == JournalState::Received);
+        assert!(!result_path.exists());
+        assert!(!journal.pending_result_removals.contains(&op_id));
+
+        // Simulate remove_file having succeeded before sync_dir failed: file is
+        // already absent, yet pending retry still syncs dir and clears the flag.
+        journal.pending_result_removals.insert(op_id);
+        assert!(journal.received(Delivery::of(&env, WORKER)).unwrap() == JournalState::Received);
+        assert!(!journal.pending_result_removals.contains(&op_id));
     }
 }

@@ -143,6 +143,202 @@ class PruneSpecTests(unittest.TestCase):
             {"title": "ConnectionTestPhase", "description": "Test phase.", "type": "string"},
         )
 
+    def test_shared_response_schemas_open_while_request_worker_and_untagged_unions_stay_strict(self):
+        app_path = "/api/v1/cyber/apps/"
+        worker_path = "/api/v1/executor-workers/assignments"
+
+        def json_ref(name: str) -> dict[str, object]:
+            return {"content": {"application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}}}
+
+        spec = {
+            "paths": {
+                path: (
+                    {
+                        "post": {
+                            "requestBody": json_ref("CreateOnly"),
+                            "responses": {"200": json_ref("AppView")},
+                        }
+                    }
+                    if path == app_path
+                    else (
+                        {"get": {"responses": {"200": json_ref("WorkerPayload")}}}
+                        if path == worker_path
+                        else {}
+                    )
+                )
+                for path in ALLOWED_PATHS
+            },
+            "components": {
+                "schemas": {
+                    "CreateOnly": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "prefs": {"$ref": "#/components/schemas/SharedPrefs"},
+                        },
+                    },
+                    "AppView": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "prefs": {
+                                "anyOf": [
+                                    {"$ref": "#/components/schemas/SharedPrefs"},
+                                    {"type": "null"},
+                                ]
+                            },
+                            "stop_rule": {"$ref": "#/components/schemas/StopRule"},
+                            "untagged": {"$ref": "#/components/schemas/UntaggedBox"},
+                        },
+                    },
+                    "SharedPrefs": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"style": {"type": "string"}},
+                    },
+                    "StopRule": {
+                        "discriminator": {
+                            "propertyName": "kind",
+                            "mapping": {
+                                "a": "#/components/schemas/RuleA",
+                                "b": "#/components/schemas/RuleB",
+                            },
+                        },
+                        "oneOf": [
+                            {"$ref": "#/components/schemas/RuleA"},
+                            {"$ref": "#/components/schemas/RuleB"},
+                        ],
+                    },
+                    "RuleA": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"kind": {"type": "string", "enum": ["a"]}},
+                    },
+                    "RuleB": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"kind": {"type": "string", "enum": ["b"]}},
+                    },
+                    "UntaggedBox": {
+                        "anyOf": [
+                            {"$ref": "#/components/schemas/VariantX"},
+                            {"$ref": "#/components/schemas/VariantY"},
+                        ]
+                    },
+                    "VariantX": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"x": {"type": "string"}},
+                    },
+                    "VariantY": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"y": {"type": "string"}},
+                    },
+                    "WorkerPayload": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"id": {"type": "string"}},
+                    },
+                }
+            },
+        }
+
+        result = prune(spec)
+        schemas = result["components"]["schemas"]
+        self.assertNotIn("additionalProperties", schemas["AppView"])
+        self.assertNotIn("additionalProperties", schemas["SharedPrefs"])
+        self.assertNotIn("additionalProperties", schemas["RuleA"])
+        self.assertNotIn("additionalProperties", schemas["RuleB"])
+        self.assertFalse(schemas["CreateOnly"]["additionalProperties"])
+        self.assertFalse(schemas["WorkerPayload"]["additionalProperties"])
+        self.assertFalse(schemas["VariantX"]["additionalProperties"])
+        self.assertFalse(schemas["VariantY"]["additionalProperties"])
+
+    def test_inline_path_untagged_union_and_mappingless_discriminator(self):
+        app_path = "/api/v1/cyber/apps/"
+        runs_path = "/api/v1/cyber/apps/{app_id}/runs"
+        spec = {
+            "paths": {
+                path: (
+                    {
+                        "get": {
+                            "responses": {
+                                "200": {
+                                    "content": {
+                                        "application/json": {
+                                            "schema": {
+                                                "anyOf": [
+                                                    {"$ref": "#/components/schemas/InlineA"},
+                                                    {"$ref": "#/components/schemas/InlineB"},
+                                                ]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if path == app_path
+                    else (
+                        {
+                            "get": {
+                                "responses": {
+                                    "200": {
+                                        "content": {
+                                            "application/json": {
+                                                "schema": {
+                                                    "discriminator": {"propertyName": "kind"},
+                                                    "oneOf": [
+                                                        {"$ref": "#/components/schemas/PropDiscA"},
+                                                        {"$ref": "#/components/schemas/PropDiscB"},
+                                                    ],
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if path == runs_path
+                        else {}
+                    )
+                )
+                for path in ALLOWED_PATHS
+            },
+            "components": {
+                "schemas": {
+                    "InlineA": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"a": {"type": "string"}},
+                    },
+                    "InlineB": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"b": {"type": "string"}},
+                    },
+                    "PropDiscA": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"kind": {"type": "string", "enum": ["a"]}},
+                    },
+                    "PropDiscB": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"kind": {"type": "string", "enum": ["b"]}},
+                    },
+                }
+            },
+        }
+
+        result = prune(spec)
+        schemas = result["components"]["schemas"]
+        self.assertFalse(schemas["InlineA"]["additionalProperties"])
+        self.assertFalse(schemas["InlineB"]["additionalProperties"])
+        self.assertNotIn("additionalProperties", schemas["PropDiscA"])
+        self.assertNotIn("additionalProperties", schemas["PropDiscB"])
+
 
 if __name__ == "__main__":
     unittest.main()

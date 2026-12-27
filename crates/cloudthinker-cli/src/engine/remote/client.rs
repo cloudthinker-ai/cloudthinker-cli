@@ -1991,5 +1991,4 @@ mod tests {
         assert_eq!(agent_exit(2), ExitCode::JobFailed);
         assert_eq!(agent_exit(-1), ExitCode::JobFailed);
     }
-
 }

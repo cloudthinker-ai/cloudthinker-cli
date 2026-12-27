@@ -181,5 +181,4 @@ mod tests {
         );
         assert_eq!(calls.load(Ordering::SeqCst), 6, "5 tolerated, 6th aborts");
     }
-
 }

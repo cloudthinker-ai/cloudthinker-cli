@@ -412,7 +412,10 @@ pub(crate) fn rate_limit_line(retry_after: Option<Duration>) -> String {
 }
 
 pub(crate) fn server_error_line(status: u16) -> String {
-    format!("CloudThinker had a server error (HTTP {status}); try again in a minute.")
+    format!(
+        "CloudThinker had a server error (HTTP {status}); try again in a minute.{}",
+        crate::error::REPORT_FAILURE_HINT
+    )
 }
 
 pub(crate) fn http_proxy_label() -> String {
@@ -534,6 +537,31 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
+            "You do not have access to this workspace (00000000-0000-0000-0000-000000000001). Ask a workspace admin to add you, or set CLOUDTHINKER_TOKEN to a token for that workspace. [code: auth_refresh_workspace_access_denied]"
+        );
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(WHOAMI))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {
+                    "code": "auth_refresh_workspace_access_denied",
+                    "message": "No access to the specified workspace"
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let stored_error = CtClient::new(
+            server.uri(),
+            Arc::new(MockTokenStore::new(Some(stored("live", "refresh")))),
+        )
+        .unwrap()
+        .whoami()
+        .await
+        .unwrap_err();
+        assert_eq!(
+            stored_error.to_string(),
             "You do not have access to this workspace (00000000-0000-0000-0000-000000000001). Ask a workspace admin to add you, or pick another with --workspace. [code: auth_refresh_workspace_access_denied]"
         );
     }
@@ -612,7 +640,7 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "CloudThinker had a server error (HTTP 503); try again in a minute."
+            "CloudThinker had a server error (HTTP 503); try again in a minute. If it keeps failing, run `cloudthinker doctor --report`."
         );
         assert!(matches!(error, CtError::Api { status: 503, .. }));
     }

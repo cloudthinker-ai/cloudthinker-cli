@@ -38,13 +38,58 @@ const READ_ONLY_COMMANDS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const DENIED_FLAGS: Readonly<Record<string, readonly string[]>> = {
-	find: ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"],
+	find: ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"],
+	fd: ["-x", "-X", "--exec", "--exec-batch"],
+	rg: ["--pre"],
 	sort: ["-o", "--output"],
+	tree: ["-o", "--output"],
+	git: ["-c", "--config-env", "--exec-path", "--git-dir", "--output"],
 };
+
+const DENIED_BUNDLED_SHORT_FLAGS: Readonly<Record<string, RegExp>> = {
+	fd: /^-[HIusigFalLp01q]+[xX]/,
+	sort: /^-[bcdfghikMnRrsuVz]+o/,
+	tree: /^-[adlfxiQpugshDFvrtcUnCASRJX]+o/,
+};
+
+const UNIQ_VALUE_FLAGS = new Set(["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]);
 
 const VALUE_FLAGS = new Set([
 	"-n", "--namespace", "--context", "--kubeconfig", "-C", "-c", "--profile", "--region", "--output", "-o", "--project",
 ]);
+
+function matchesDeniedFlag(word: string, flag: string): boolean {
+	if (flag.length === 2 && flag[0] === "-") return word === flag || word.startsWith(flag);
+	return word === flag || word.startsWith(`${flag}=`);
+}
+
+function hasDeniedFlag(program: string, rest: readonly string[]): boolean {
+	const denied = DENIED_FLAGS[program];
+	const bundled = DENIED_BUNDLED_SHORT_FLAGS[program];
+	if (!denied && !bundled) return false;
+	return rest.some((word) =>
+		(denied?.some((flag) => matchesDeniedFlag(word, flag)) ?? false)
+		|| (bundled?.test(word) ?? false),
+	);
+}
+
+function uniqPositionalCount(rest: readonly string[]): number {
+	let count = 0;
+	let afterOptions = false;
+	for (let index = 0; index < rest.length; index++) {
+		const word = rest[index]!;
+		if (!afterOptions && word === "--") {
+			afterOptions = true;
+			continue;
+		}
+		if (!afterOptions && word.startsWith("-") && word.length > 1) {
+			if (UNIQ_VALUE_FLAGS.has(word)) index++;
+			continue;
+		}
+		count++;
+	}
+	return count;
+}
 
 function positional(rest: readonly string[]): string[] {
 	const found: string[] = [];
@@ -64,24 +109,49 @@ const SAFE_REDIRECTS = new Set([">/dev/null", "2>/dev/null", "&>/dev/null", "2>&
 function words(command: string): string[][] | undefined {
 	const segments: string[][] = [[]];
 	let word = "";
+	let hasWord = false;
 	let quote: "'" | '"' | undefined;
 	const flush = () => {
-		if (word) segments[segments.length - 1]!.push(word);
+		if (hasWord) segments[segments.length - 1]!.push(word);
 		word = "";
+		hasWord = false;
 	};
 	for (let index = 0; index < command.length; index++) {
 		const char = command[index]!;
 		if (quote) {
+			if (quote === '"' && char === "\\") {
+				if (index + 1 >= command.length) return undefined;
+				const next = command[++index]!;
+				if (next === '"' || next === "\\" || next === "$" || next === "`") word += next;
+				else if (next !== "\n") word += `\\${next}`;
+				continue;
+			}
 			if (char === quote) quote = undefined;
 			else if (quote === '"' && (char === "`" || (char === "$" && command[index + 1] === "("))) return undefined;
 			else word += char;
 			continue;
 		}
-		if (char === "'" || char === '"') {
-			quote = char;
+		if (char === "\\") {
+			if (index + 1 >= command.length) return undefined;
+			const next = command[++index]!;
+			if (next !== "\n") {
+				word += next;
+				hasWord = true;
+			}
 			continue;
 		}
-		if (char === "`" || (char === "$" && command[index + 1] === "(")) return undefined;
+		if (char === "'" || char === '"') {
+			quote = char;
+			hasWord = true;
+			continue;
+		}
+		if (
+			char === "`"
+			|| (char === "$" && (command[index + 1] === "(" || command[index + 1] === "'"))
+			|| ((char === "<" || char === ">") && command[index + 1] === "(")
+		) {
+			return undefined;
+		}
 		if (char === " " || char === "\t") {
 			flush();
 			continue;
@@ -89,6 +159,7 @@ function words(command: string): string[][] | undefined {
 		if (char === "\n" || char === ";" || char === "|" || char === "&") {
 			if (char === "&" && (command[index - 1] === ">" || command[index + 1] === ">")) {
 				word += char;
+				hasWord = true;
 				continue;
 			}
 			flush();
@@ -96,6 +167,7 @@ function words(command: string): string[][] | undefined {
 			continue;
 		}
 		word += char;
+		hasWord = true;
 	}
 	if (quote) return undefined;
 	flush();
@@ -107,8 +179,8 @@ function readOnlySegment(segment: readonly string[]): boolean {
 	if (!program) return true;
 	if (rest.some((word) => word.includes(">") && !SAFE_REDIRECTS.has(word))) return false;
 	if (program.includes(">")) return false;
-	const denied = DENIED_FLAGS[program] ?? [];
-	if (rest.some((word) => denied.some((flag) => word === flag || word.startsWith(`${flag}=`)))) return false;
+	if (hasDeniedFlag(program, rest)) return false;
+	if (program === "uniq") return uniqPositionalCount(rest) <= 1;
 	if (program === "aws") {
 		const operation = positional(rest)[1] ?? "";
 		return /^(describe-|list-|get-)/.test(operation);

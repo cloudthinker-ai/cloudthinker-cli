@@ -80,7 +80,7 @@ export function readKittyImage(
 	timeoutMs: number = KITTY_ANSWER_TIMEOUT_MS,
 ): Promise<ClipboardImage> {
 	return new Promise((resolve) => {
-		const chunks: string[] = [];
+		const chunks: Buffer[] = [];
 		const finish = (result: ClipboardImage) => {
 			clearTimeout(timer);
 			remove();
@@ -90,9 +90,9 @@ export function readKittyImage(
 		const remove = ui.addInputListener((data) => {
 			const reply = parseKittyReply(data);
 			if (!reply) return undefined;
-			if (reply.status === "DATA" && reply.mime === "image/png") chunks.push(reply.payload);
+			if (reply.status === "DATA" && reply.mime === "image/png") chunks.push(Buffer.from(reply.payload, "base64"));
 			else if (reply.status === "DONE") {
-				const bytes = Buffer.from(chunks.join(""), "base64");
+				const bytes = Buffer.concat(chunks);
 				finish(bytes.length > 0 ? { kind: "image", bytes } : { kind: "empty" });
 			} else if (reply.status === "EPERM") finish({ kind: "refused" });
 			else if (reply.status !== "OK" && reply.status !== "DATA") finish({ kind: "unsupported" });

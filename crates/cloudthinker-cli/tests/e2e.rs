@@ -15,6 +15,7 @@ use axum as _;
 use base64 as _;
 #[cfg(unix)]
 use cap_std as _;
+#[cfg(not(unix))]
 use chrono as _;
 use clap as _;
 use clap_complete as _;
@@ -39,12 +40,14 @@ use open as _;
 use owo_colors as _;
 use rand as _;
 use regex as _;
+#[cfg(not(unix))]
 use reqwest as _;
 #[cfg(unix)]
 use rustix as _;
 #[cfg(target_os = "linux")]
 use seccompiler as _;
 use serde as _;
+use serde_yaml_ng as _;
 use sha2 as _;
 use strsim as _;
 use supports_color as _;
@@ -1188,13 +1191,47 @@ fn a_workspace_access_403_names_the_workspace_and_does_not_ask_for_a_login() {
         stderr.contains("You do not have access to this workspace"),
         "{stderr}"
     );
-    assert!(stderr.contains("pick another with --workspace"), "{stderr}");
+    assert!(
+        stderr.contains("set CLOUDTHINKER_TOKEN to a token for that workspace"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("--workspace"), "{stderr}");
     assert!(stderr.contains("[code: forbidden]"), "{stderr}");
     assert!(
         !stderr.contains("Unauthorized workspace access"),
         "{stderr}"
     );
     assert!(!stderr.contains("not authenticated"));
+}
+
+#[test]
+fn stored_login_workspace_403_suggests_workspace_flag_not_env_token() {
+    let api = MockApi::start_with_status(
+        "403 Forbidden",
+        r#"{"error":{"code":"forbidden","message":"Unauthorized workspace access"}}"#.into(),
+    );
+    let home = tempfile::tempdir().unwrap();
+    seed_credentials(
+        home.path(),
+        &api.base_url,
+        Some(RUN_ID),
+        &[(RUN_ID, "Ops", "2099-01-01T00:00:00Z")],
+    );
+
+    let output = stored_login_cli(&api.base_url, home.path())
+        .arg("whoami")
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("You do not have access to this workspace"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("pick another with --workspace"), "{stderr}");
+    assert!(!stderr.contains("CLOUDTHINKER_TOKEN"), "{stderr}");
 }
 
 #[test]
@@ -1671,9 +1708,10 @@ fn doctor_report_out_saves_the_last_crash_without_personal_data() {
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("Email it to support@cloudthinker.io."),
+        stdout.contains("Send it to your install administrator."),
         "{stdout}"
     );
+    assert!(!stdout.contains("support@cloudthinker.io"), "{stdout}");
     let bundle = std::fs::read_to_string(&out).unwrap();
     for secret in [
         "ct_pat_PLANTED99",
@@ -5297,27 +5335,61 @@ fn chat_stream_preserves_cli_events_across_wire_formats() {
 }
 
 #[test]
-fn chat_stream_reports_ag_ui_failure_once_without_reconnecting() {
-    let api = RecordingApi::start(vec![
-        ("202 Accepted", submit_body()),
-        (
-            "200 OK",
-            concat!(
-                "id: 12-0\ndata: {\"type\":\"TEXT_MESSAGE_CHUNK\",\"messageId\":\"m\",\"delta\":\"Partial reply\"}\n\n",
-                "id: 12-1\ndata: {\"type\":\"RUN_ERROR\",\"message\":\"Agent stopped early\"}\n\n",
-            )
-            .into(),
-        ),
-    ]);
-    let output = cli(&api.base_url)
-        .args(["chat", "-p", "hello", "--stream"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "Partial reply\n");
-    let errors = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(errors.matches("Agent stopped early").count(), 1);
-    assert_eq!(api.requests().len(), 2);
+fn chat_stream_settles_an_ag_ui_error_from_the_run_without_reconnecting() {
+    let stream = concat!(
+        "id: 12-0\ndata: {\"type\":\"TEXT_MESSAGE_CHUNK\",\"messageId\":\"m\",\"delta\":\"Partial reply\"}\n\n",
+        "id: 12-1\ndata: {\"type\":\"RUN_ERROR\",\"message\":\"Agent stopped early\"}\n\n",
+    );
+    for (status, failure_kind, exit, reasons) in [
+        ("failed", "", 1, 0),
+        ("failed", "provider_error", 1, 1),
+        ("succeeded", "", 0, 0),
+        ("cancelled", "", 1, 0),
+    ] {
+        let responses = || {
+            vec![
+                ("202 Accepted", submit_body()),
+                ("200 OK", stream.to_string()),
+                ("200 OK", status_body(status, "Partial reply", failure_kind)),
+            ]
+        };
+
+        let api = RecordingApi::start(responses());
+        let output = cli(&api.base_url)
+            .args(["chat", "-p", "hello", "--stream"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{status} {failure_kind}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "Partial reply\n");
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(errors.matches("Agent stopped early").count(), 1, "{errors}");
+        assert_eq!(
+            errors.matches("the run failed").count(),
+            reasons,
+            "{errors}"
+        );
+        assert_eq!(api.requests().len(), 3, "{status} {failure_kind}");
+
+        let api = RecordingApi::start(responses());
+        let output = cli(&api.base_url)
+            .args(["chat", "-p", "hello", "--stream", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{status} {failure_kind}");
+        let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(lines[0]["content"], "Partial reply");
+        assert_eq!(
+            lines[1],
+            serde_json::json!({"type":"error","message":"Agent stopped early"})
+        );
+        assert_eq!(lines[2]["status"], status);
+        assert_eq!(api.requests().len(), 3, "{status} {failure_kind}");
+    }
 }
 
 #[test]
@@ -5484,6 +5556,240 @@ fn review_watch_fail_on_exits_6_for_a_finished_review_with_a_worse_finding() {
         .args(["review", "watch", MR_URL, "--fail-on", "low"])
         .assert()
         .code(1);
+}
+
+#[test]
+fn review_status_format_json_and_list_default_format() {
+    let api = RecordingApi::start(vec![
+        (
+            "200 OK",
+            review_body("review_complete", "changes_requested", 1)
+        );
+        4
+    ]);
+    let output = cli(&api.base_url)
+        .args(["review", "status", MR_URL, "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["status"], "review_complete");
+    assert_eq!(parsed["findings_count"], 1);
+
+    for default_format in ["json", "table", "csv"] {
+        let home = fresh_home(&format!("review-default-{default_format}"));
+        let config = home.join(".cloudthinker").join("config.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            serde_json::json!({ "default_format": default_format }).to_string(),
+        )
+        .unwrap();
+        cli(&api.base_url)
+            .env("HOME", &home)
+            .args(["review", "status", MR_URL])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains("review complete"))
+            .stdout(predicates::str::contains("changes requested"));
+    }
+}
+
+#[test]
+fn review_findings_url_honors_format_json_and_plain_text() {
+    let api = RecordingApi::start(vec![
+        (
+            "200 OK",
+            review_body("review_complete", "changes_requested", 1)
+        );
+        2
+    ]);
+    cli(&api.base_url)
+        .args(["review", "findings", MR_URL])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("possible SQL injection"));
+
+    let output = cli(&api.base_url)
+        .args(["review", "findings", MR_URL, "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["findings_count"], 1);
+    assert_eq!(
+        parsed["findings"][0]["issue_title"],
+        "possible SQL injection"
+    );
+}
+
+#[test]
+fn review_findings_uuid_honors_format_json_and_rejects_unsupported() {
+    let ws = RUN_ID;
+    let finding_id = "44444444-4444-4444-8444-444444444444";
+    let token_body = serde_json::json!({
+        "token_id": RUN_ID,
+        "user_id": CONV_ID,
+        "client": "cli",
+        "workspace_ids": [ws],
+        "scopes": ["review:read"]
+    })
+    .to_string();
+    let spec_body = serde_json::json!({
+        "openapi": "3.1.0",
+        "servers": [{"url": "/api/public"}],
+        "paths": {
+            "/v1/workspaces/{workspace_id}/review/findings/{finding_id}": {
+                "parameters": [
+                    {"name": "workspace_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+                    {"name": "finding_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+                ],
+                "get": {
+                    "operationId": "review.findings.get",
+                    "summary": "Get review finding",
+                    "x-permission": "review:read",
+                    "x-audience": "public",
+                    "responses": {"200": {"description": "ok"}}
+                }
+            }
+        }
+    })
+    .to_string();
+    let finding_body = serde_json::json!({
+        "id": finding_id,
+        "issue_title": "possible SQL injection"
+    })
+    .to_string();
+
+    for extra_args in [vec![], vec!["--json"], vec!["--format", "json"]] {
+        let api = RoutedApi::start(vec![
+            (
+                "GET /api/public/v1/openapi.json".into(),
+                "200 OK",
+                spec_body.clone(),
+            ),
+            (
+                "GET /api/public/v1/token".into(),
+                "200 OK",
+                token_body.clone(),
+            ),
+            (
+                format!("GET /api/public/v1/workspaces/{ws}/review/findings/{finding_id}"),
+                "200 OK",
+                finding_body.clone(),
+            ),
+        ]);
+        let mut args = vec!["review", "findings", finding_id];
+        args.extend(extra_args.iter().copied());
+        let output = cli(&api.base_url).args(&args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(parsed["id"], finding_id);
+        assert_eq!(parsed["issue_title"], "possible SQL injection");
+    }
+}
+
+#[test]
+fn review_watch_format_json_emits_valid_json_without_progress() {
+    let api = MockApi::start(review_body("review_complete", "changes_requested", 1));
+    let output = cli(&api.base_url)
+        .args(["review", "watch", MR_URL, "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("Watching review for"), "{stderr}");
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["status"], "review_complete");
+    assert_eq!(parsed["findings_count"], 1);
+}
+
+#[test]
+fn review_doctor_format_json_emits_valid_json_report() {
+    let api = RoutedApi::start(vec![(
+        LOUPE_CHECK.into(),
+        "200 OK",
+        loupe_readiness("ready", Some(loupe_observation())),
+    )]);
+    let home = doctor_home();
+    let (code, report, stderr) = doctor_json(
+        doctor_cli(&api.base_url, home.path()).args(["review", "doctor", "--format", "json"]),
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_review_doctor_contract(&report);
+    assert_eq!(report["loupe_readiness"], "full");
+}
+
+#[cfg(unix)]
+#[test]
+fn review_local_format_json_emits_valid_json() {
+    let root = tempfile::tempdir().unwrap();
+    initialize_review_repo(root.path());
+    std::fs::write(root.path().join("src.rs"), "fn value() { 2 }\n").unwrap();
+    let answer = r#"{"findings":[{"severity":"high","file":"src.rs","line":1,"title":"Bad value","explanation":"The value violates the invariant.","suggested_fix":"Use the validated value."}]}"#;
+    let api = RecordingApi::start(vec![("200 OK", WHOAMI_BODY.into())]);
+    let (stub, _) = write_local_review_stub("format-json", answer, "0");
+    let output = run_local_review(root.path(), &api, &stub, &["review", "--format", "json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["findings"][0]["severity"], "high");
+    let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+}
+
+#[test]
+fn review_commands_reject_unsupported_formats_and_quiet_before_request() {
+    let finding_id = "44444444-4444-4444-8444-444444444444";
+    let bases = [
+        vec!["review"],
+        vec!["review", "doctor"],
+        vec!["review", "status", MR_URL],
+        vec!["review", "findings", MR_URL],
+        vec!["review", "findings", finding_id],
+        vec!["review", "watch", MR_URL],
+    ];
+    let bad_flags = [
+        vec!["--format", "table"],
+        vec!["--format", "tsv"],
+        vec!["--format", "csv"],
+        vec!["--format", "toon"],
+        vec!["--format", "id"],
+        vec!["--quiet"],
+        vec!["--format", "csv", "--json"],
+    ];
+    for base in bases {
+        for flag in &bad_flags {
+            let api = RecordingApi::start(vec![]);
+            let mut args = base.clone();
+            args.extend(flag.iter().copied());
+            cli(&api.base_url)
+                .args(&args)
+                .assert()
+                .code(2)
+                .stdout(predicates::str::is_empty());
+            assert!(api.requests().is_empty(), "unexpected request for {args:?}");
+        }
+    }
 }
 
 #[test]
@@ -7353,6 +7659,13 @@ struct RoutedApi {
 
 impl RoutedApi {
     fn start(routes: Vec<Route>) -> Self {
+        Self::start_with(routes, |_, _| None)
+    }
+
+    fn start_with(
+        routes: Vec<Route>,
+        reply: impl Fn(&str, &[String]) -> Option<(String, String)> + Send + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -7383,11 +7696,17 @@ impl RoutedApi {
                             .next()
                             .unwrap_or_default();
                         let route = format!("{method} {path}");
-                        requests_thread.lock().unwrap().push(route.clone());
-                        let (status, body) = match queues.get_mut(&route) {
-                            Some(queue) if queue.len() > 1 => queue.pop_front().unwrap(),
-                            Some(queue) => queue.front().cloned().unwrap(),
-                            None => ("500 Internal Server Error".into(), "{}".into()),
+                        let special = {
+                            let mut seen = requests_thread.lock().unwrap();
+                            let special = reply(&route, &seen);
+                            seen.push(route.clone());
+                            special
+                        };
+                        let (status, body) = match (special, queues.get_mut(&route)) {
+                            (Some(special), _) => special,
+                            (None, Some(queue)) if queue.len() > 1 => queue.pop_front().unwrap(),
+                            (None, Some(queue)) => queue.front().cloned().unwrap(),
+                            (None, None) => ("500 Internal Server Error".into(), "{}".into()),
                         };
                         let response = format!(
                             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -8873,10 +9192,9 @@ fn worker_doctor_keeps_the_server_reason_for_a_rejected_credential() {
         "The server rejected the credential: This worker was revoked by a workspace admin."
     );
     assert!(
-        credential["fix"]
-            .as_str()
-            .unwrap()
-            .starts_with("Ask a workspace admin for a new registration reference"),
+        credential["fix"].as_str().unwrap().starts_with(
+            "Get a new command in Settings > Sandboxes, or ask a workspace admin for one"
+        ),
         "{credential}"
     );
 }
@@ -9577,6 +9895,89 @@ fn policy_import_sends_windows_encoded_files_as_plain_text() {
 }
 
 #[test]
+fn policy_export_defaults_to_verbatim_yaml() {
+    let yaml = "version: 1\nlevel: auto_ai_ask\nrules:\n  - slug: deny-prod\n    effect: deny\n";
+    let api = RecordingApi::start(vec![("200 OK", yaml.into())]);
+    cli(&api.base_url)
+        .args(["policy", "export"])
+        .assert()
+        .success()
+        .stdout(yaml);
+}
+
+#[test]
+fn policy_export_format_json_emits_valid_json_stdout() {
+    let yaml = "version: 1\nlevel: auto_ai_ask\nrules:\n  - slug: deny-prod\n    effect: deny\n";
+    let api = RecordingApi::start(vec![("200 OK", yaml.into())]);
+    let output = cli(&api.base_url)
+        .args(["policy", "export", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(parsed["level"], "auto_ai_ask");
+    assert_eq!(parsed["rules"][0]["slug"], "deny-prod");
+}
+
+#[test]
+fn policy_export_json_flag_writes_valid_json_file() {
+    let yaml = "version: 1\nlevel: auto_ai_ask\nrules: []\n";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("policy.json");
+    let api = RecordingApi::start(vec![("200 OK", yaml.into())]);
+    cli(&api.base_url)
+        .args(["policy", "export", "--json", "--output"])
+        .arg(&file)
+        .assert()
+        .success();
+    let parsed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(parsed["level"], "auto_ai_ask");
+    assert_eq!(parsed["rules"], serde_json::json!([]));
+}
+
+#[test]
+fn policy_export_rejects_unsupported_format_before_request() {
+    for args in [
+        vec!["policy", "export", "--format", "table"],
+        vec!["policy", "export", "--format", "tsv"],
+        vec!["policy", "export", "--format", "csv"],
+        vec!["policy", "export", "--format", "toon"],
+        vec!["policy", "export", "--format", "id"],
+        vec!["policy", "export", "--quiet"],
+        vec!["policy", "export", "--format", "csv", "--json"],
+    ] {
+        let api = RecordingApi::start(vec![]);
+        cli(&api.base_url)
+            .args(&args)
+            .assert()
+            .code(2)
+            .stdout(predicates::str::is_empty());
+        assert!(api.requests().is_empty(), "unexpected request for {args:?}");
+    }
+}
+
+#[test]
+fn policy_export_format_json_rejects_invalid_yaml_without_writing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("policy.json");
+    let api = RecordingApi::start(vec![("200 OK", "version: [broken".into())]);
+    cli(&api.base_url)
+        .args(["policy", "export", "--format", "json", "--output"])
+        .arg(&file)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("not valid YAML"));
+    assert!(!file.exists());
+}
+
+#[test]
 fn automation_export_avoids_windows_reserved_file_names() {
     let tasks = r#"{"data":[{"id":"33333333-3333-4333-8333-333333333333","title":"con","context":"Check","enable":true,"schedule":"0 2 * * *"}],"meta":{"total_items":1}}"#;
     let dir = tempfile::tempdir().unwrap();
@@ -9681,7 +10082,11 @@ async fn public_api_calls_to_a_lost_workspace_exit_as_workspace_access_denied() 
             stderr.contains("Ask a workspace admin to add you"),
             "{stderr}"
         );
-        assert!(stderr.contains("--workspace"), "{stderr}");
+        assert!(
+            stderr.contains("set CLOUDTHINKER_TOKEN to a token for that workspace"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("--workspace"), "{stderr}");
     }
 
     let (code, stderr) = refusing_public_api(wiremock::ResponseTemplate::new(404).set_body_json(
@@ -9723,14 +10128,15 @@ fn a_server_500_is_a_server_error_and_not_a_cli_crash() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("CloudThinker had a server error (HTTP 500); try again in a minute."),
+        stderr.contains(
+            "CloudThinker had a server error (HTTP 500); try again in a minute. If it keeps failing, run `cloudthinker doctor --report`."
+        ),
         "{stderr}"
     );
     assert!(
         !stderr.to_lowercase().contains("crash report sent"),
         "{stderr}"
     );
-    assert!(!stderr.contains("doctor --report"), "{stderr}");
     assert!(
         !api.requests
             .lock()
@@ -9783,7 +10189,7 @@ fn a_retryable_5xx_message_keeps_the_try_again_step() {
     );
     assert!(
         stderr.contains(
-            "The sign-in service is down. Try again in a minute. [code: dependency_unavailable]"
+            "The sign-in service is down. Try again in a minute. If it keeps failing, run `cloudthinker doctor --report`. [code: dependency_unavailable]"
         ),
         "{stderr}"
     );
@@ -9982,10 +10388,185 @@ fn archiving_a_busy_environment_lists_what_still_runs() {
     for part in [
         "\"Nightly audit\" (running)",
         "2 more",
+        "Settings > Sandboxes",
         "ask a workspace admin",
     ] {
         assert!(stderr.contains(part), "{part} missing from {stderr}");
     }
+}
+
+#[test]
+fn archiving_a_busy_environment_without_restricted_blockers_points_to_settings_only() {
+    let home = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({"error": {
+        "code": "EXECUTOR_ASSIGNMENTS_ACTIVE",
+        "message": "This worker still has work attached. Stop it before removing the worker.",
+        "context": {"removal_status": {
+            "target_id": OUTPOST_ID, "can_remove": false, "blocker_count": 1, "offset": 0, "limit": 20,
+            "blockers": [
+                {"title": "Nightly audit", "state": "running", "restricted": false}
+            ]
+        }}
+    }});
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        (
+            "200 OK",
+            format!("[{}]", outpost_json("build", Some(OUTPOST_ID))),
+        ),
+        ("409 Conflict", body.to_string()),
+    ]);
+
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "outpost", "archive", "build"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("\"Nightly audit\" (running)"), "{stderr}");
+    assert!(stderr.contains("Settings > Sandboxes"), "{stderr}");
+    assert!(!stderr.contains("ask a workspace admin"), "{stderr}");
+
+    let hidden_body = serde_json::json!({"error": {
+        "code": "EXECUTOR_ASSIGNMENTS_ACTIVE",
+        "message": "This worker still has work attached. Stop it before removing the worker.",
+        "context": {"removal_status": {
+            "target_id": OUTPOST_ID, "can_remove": false, "blocker_count": 2, "offset": 0, "limit": 20,
+            "blockers": []
+        }}
+    }});
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        (
+            "200 OK",
+            format!("[{}]", outpost_json("build", Some(OUTPOST_ID))),
+        ),
+        ("409 Conflict", hidden_body.to_string()),
+    ]);
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "outpost", "archive", "build"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("2 you cannot see"), "{stderr}");
+    assert!(stderr.contains("Ask a workspace admin"), "{stderr}");
+    assert!(stderr.contains("Settings > Sandboxes"), "{stderr}");
+
+    let truncated_body = serde_json::json!({"error": {
+        "code": "EXECUTOR_ASSIGNMENTS_ACTIVE",
+        "message": "This worker still has work attached. Stop it before removing the worker.",
+        "context": {"removal_status": {
+            "target_id": OUTPOST_ID, "can_remove": false, "blocker_count": 21, "offset": 0, "limit": 20,
+            "blockers": [
+                {"title": "Nightly audit", "state": "running", "restricted": false, "can_cancel": true}
+            ]
+        }}
+    }});
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        (
+            "200 OK",
+            format!("[{}]", outpost_json("build", Some(OUTPOST_ID))),
+        ),
+        ("409 Conflict", truncated_body.to_string()),
+    ]);
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "outpost", "archive", "build"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("20 more"), "{stderr}");
+    assert!(stderr.contains("ask a workspace admin"), "{stderr}");
+
+    let unstoppable_body = serde_json::json!({"error": {
+        "code": "EXECUTOR_ASSIGNMENTS_ACTIVE",
+        "message": "This worker still has work attached. Stop it before removing the worker.",
+        "context": {"removal_status": {
+            "target_id": OUTPOST_ID, "can_remove": false, "blocker_count": 1, "offset": 0, "limit": 20,
+            "blockers": [
+                {"title": "Worker verification", "state": "draining", "restricted": false, "can_cancel": false}
+            ]
+        }}
+    }});
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        (
+            "200 OK",
+            format!("[{}]", outpost_json("build", Some(OUTPOST_ID))),
+        ),
+        ("409 Conflict", unstoppable_body.to_string()),
+    ]);
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "outpost", "archive", "build"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Wait for them to finish"), "{stderr}");
+    assert!(
+        !stderr.contains("Stop them from the removal dialog"),
+        "{stderr}"
+    );
+
+    let restricted_truncated_body = serde_json::json!({"error": {
+        "code": "EXECUTOR_ASSIGNMENTS_ACTIVE",
+        "message": "This worker still has work attached. Stop it before removing the worker.",
+        "context": {"removal_status": {
+            "target_id": OUTPOST_ID, "can_remove": false, "blocker_count": 5, "offset": 0, "limit": 2,
+            "blockers": [
+                {"restricted": true},
+                {"restricted": true}
+            ]
+        }}
+    }});
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        (
+            "200 OK",
+            format!("[{}]", outpost_json("build", Some(OUTPOST_ID))),
+        ),
+        ("409 Conflict", restricted_truncated_body.to_string()),
+    ]);
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "outpost", "archive", "build"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("2 you cannot see, and 3 more"), "{stderr}");
+    assert!(stderr.contains("Settings > Sandboxes"), "{stderr}");
+    assert!(stderr.contains("ask a workspace admin"), "{stderr}");
+
+    let untitled_restricted_body = serde_json::json!({"error": {
+        "code": "EXECUTOR_ASSIGNMENTS_ACTIVE",
+        "message": "This worker still has work attached. Stop it before removing the worker.",
+        "context": {"removal_status": {
+            "target_id": OUTPOST_ID, "can_remove": false, "blocker_count": 5, "offset": 0, "limit": 3,
+            "blockers": [
+                {"restricted": true},
+                {"restricted": true},
+                {"state": "running"}
+            ]
+        }}
+    }});
+    let api = RecordingApi::start(vec![
+        ("200 OK", WHOAMI_BODY.into()),
+        (
+            "200 OK",
+            format!("[{}]", outpost_json("build", Some(OUTPOST_ID))),
+        ),
+        ("409 Conflict", untitled_restricted_body.to_string()),
+    ]);
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "outpost", "archive", "build"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("3 you cannot see, and 2 more"), "{stderr}");
 }
 
 #[cfg(unix)]
@@ -10107,7 +10688,7 @@ fn a_missing_worker_service_names_the_install_command() {
 }
 
 #[test]
-fn a_refused_model_sign_in_names_the_organization_key_and_support() {
+fn a_refused_model_sign_in_uses_server_message_and_fallback_names_both_byok_scopes() {
     let api = MockApi::start(status_body("failed", "", "authentication"));
 
     let output = cli(&api.base_url)
@@ -10117,9 +10698,39 @@ fn a_refused_model_sign_in_names_the_organization_key_and_support() {
 
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("workspace admin"), "{stderr}");
+    assert!(
+        stderr.contains("Workspace settings > Workspace BYOK"),
+        "{stderr}"
+    );
     assert!(stderr.contains("organization owner"), "{stderr}");
-    assert!(stderr.contains("Organization settings > BYOK"), "{stderr}");
-    assert!(!stderr.contains("workspace admin"), "{stderr}");
+    assert!(
+        stderr.contains("Organization settings > Organization BYOK"),
+        "{stderr}"
+    );
+
+    let tailored = "The AI model provider refused the key. A workspace admin can check Workspace settings > BYOK.";
+    let tailored_body = serde_json::json!({
+        "id": RUN_ID,
+        "conversation_id": CONV_ID,
+        "status": "failed",
+        "answer": null,
+        "message": tailored,
+        "failure_kind": "authentication",
+        "url": format!("https://app.example.com/c/{CONV_ID}"),
+        "created_at": "2026-07-20T00:00:00Z",
+        "started_at": null,
+        "ended_at": null
+    })
+    .to_string();
+    let api = MockApi::start(tailored_body);
+    let output = cli(&api.base_url)
+        .args(["chat", "-p", "hello"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains(tailored), "{stderr}");
 }
 
 #[test]
@@ -10233,4 +10844,1282 @@ fn a_known_jwt_flaw_hint_names_a_command_this_cli_has() {
         ),
         "{next}"
     );
+}
+
+#[test]
+fn login_token_reaching_zero_workspaces_exits_3_without_crash_report() {
+    let home = doctor_home();
+    let api = RoutedApi::start(vec![(
+        "GET /api/public/v1/token".into(),
+        "200 OK",
+        serde_json::json!({
+            "token_id": RUN_ID,
+            "user_id": CONV_ID,
+            "client": "cli",
+            "role": "MEMBER",
+            "workspace_ids": [],
+            "expires_at": null
+        })
+        .to_string(),
+    )]);
+
+    let token = format!("ct_sat_{}\n", "a".repeat(46));
+    let output = doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_TOKEN")
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .args(["login", "--token"])
+        .write_stdin(token)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(3));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "This token reaches no workspace; ask a workspace admin to add you, or create a new token."
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !api.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|route| route.contains("cli-report")),
+    );
+}
+
+#[test]
+fn login_token_rejected_401_names_next_step_with_url() {
+    let home = doctor_home();
+    let api = RoutedApi::start(vec![(
+        "GET /api/public/v1/token".into(),
+        "401 Unauthorized",
+        "{}".into(),
+    )]);
+
+    let token = format!("ct_sat_{}\n", "b".repeat(46));
+    let output = doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_TOKEN")
+        .args(["login", "--token"])
+        .write_stdin(token)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(3));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Check --url"), "{stderr}");
+    assert!(stderr.contains("cloudthinker login --url"), "{stderr}");
+    assert!(stderr.contains("--token"), "{stderr}");
+}
+
+#[test]
+fn doctor_report_routes_saas_to_support_and_self_hosted_to_install_admin() {
+    for (install_kind, expected, forbidden) in [
+        (
+            "saas",
+            "Email it to support@cloudthinker.io.",
+            "install administrator",
+        ),
+        (
+            "self_hosted",
+            "Send it to your install administrator.",
+            "support@cloudthinker.io",
+        ),
+    ] {
+        let home = doctor_home();
+        let api = RoutedApi::start(vec![(
+            "GET /api/v1/utils/health-check/".into(),
+            "200 OK",
+            serde_json::json!({
+                "status": "healthy",
+                "timestamp": "2026-12-24T00:00:00Z",
+                "install_kind": install_kind
+            })
+            .to_string(),
+        )]);
+        let out = home.path().join("report.json");
+
+        let output = doctor_cli(&api.base_url, home.path())
+            .args(["doctor", "--report", "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(0));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains(expected), "{install_kind}: {stdout}");
+        assert!(!stdout.contains(forbidden), "{install_kind}: {stdout}");
+    }
+}
+
+#[test]
+fn doctor_report_5xx_does_not_tell_user_to_run_doctor_report_again() {
+    let home = doctor_home();
+    let api = RoutedApi::start(vec![
+        (
+            "GET /api/v1/utils/health-check/".into(),
+            "200 OK",
+            serde_json::json!({
+                "status": "healthy",
+                "timestamp": "2026-12-24T00:00:00Z",
+                "install_kind": "self_hosted"
+            })
+            .to_string(),
+        ),
+        (
+            "POST /api/v1/client-events/cli-report".into(),
+            "500 Internal Server Error",
+            "{}".into(),
+        ),
+    ]);
+
+    let output = doctor_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .args(["doctor", "--report", "--yes"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("HTTP 500"), "{stderr}");
+    assert!(
+        stderr.contains("Save the report with --out <FILE>"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("install administrator"), "{stderr}");
+    assert!(!stderr.contains("doctor --report"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_start_with_mismatched_registration_target_exits_2_naming_sandbox_id() {
+    let home = doctor_home();
+    let workdir = tempfile::tempdir().unwrap();
+    let actual_id = "00000000-0000-0000-0000-0000000000aa";
+    let wrong_id = "00000000-0000-0000-0000-0000000000bb";
+    let api = RecordingApi::start(vec![(
+        "200 OK",
+        serde_json::json!({
+            "credential": "worker-secret",
+            "credential_generation": 1,
+            "expires_at": "2027-01-01T00:00:00Z",
+            "target_id": actual_id
+        })
+        .to_string(),
+    )]);
+
+    let output = worker_cli(&api.base_url, home.path())
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .args([
+            "worker",
+            "start",
+            "--outpost",
+            wrong_id,
+            "--register",
+            "reg-ref",
+            "--workdir",
+        ])
+        .arg(workdir.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains(actual_id), "{stderr}");
+    assert!(stderr.contains(wrong_id), "{stderr}");
+    assert!(stderr.contains("CLOUDTHINKER_OUTPOST_ID"), "{stderr}");
+    assert!(!stderr.contains("malformed response"), "{stderr}");
+    assert!(
+        !api.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|route| route.contains("cli-report")),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_start_with_env_token_mismatched_target_exits_2_naming_env_var() {
+    let home = doctor_home();
+    let workdir = tempfile::tempdir().unwrap();
+    let actual_id = "00000000-0000-0000-0000-0000000000aa";
+    let wrong_id = "00000000-0000-0000-0000-0000000000bb";
+    let worker_id = "00000000-0000-0000-0000-0000000000cc";
+    let api = RecordingApi::start(vec![(
+        "200 OK",
+        serde_json::json!({
+            "worker_id": worker_id,
+            "target_id": actual_id,
+            "max_assignments": 1,
+            "state": "online"
+        })
+        .to_string(),
+    )]);
+
+    let output = worker_cli(&api.base_url, home.path())
+        .env("CLOUDTHINKER_WORKER_TOKEN", "worker-env-token")
+        .env_remove("CLOUDTHINKER_CLI_NO_REPORTS")
+        .args(["worker", "start", "--outpost", wrong_id, "--workdir"])
+        .arg(workdir.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains(actual_id), "{stderr}");
+    assert!(stderr.contains(wrong_id), "{stderr}");
+    assert!(
+        stderr.contains(&format!("CLOUDTHINKER_OUTPOST_ID={actual_id}")),
+        "{stderr}"
+    );
+    assert!(stderr.contains("CLOUDTHINKER_WORKER_TOKEN"), "{stderr}");
+    assert!(!stderr.contains("stored worker credential"), "{stderr}");
+    assert!(
+        !api.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|route| route.contains("cli-report")),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_doctor_covers_own_sandbox_allowlist_and_existing_sandbox_register() {
+    let check = worker_credential_check(
+        "401 Unauthorized",
+        r#"{"error":{"code":"EXECUTOR_WORKER_UNAUTHORIZED","message":"This machine connected from 10.0.0.9, which is not in its IP allowlist.","context":{"reason":"ip_not_allowed","client_ip":"10.0.0.9"}}}"#,
+    );
+    let fix = check["fix"].as_str().unwrap();
+    assert!(fix.contains("Settings > Sandboxes"), "{fix}");
+    assert!(fix.contains("ask a workspace admin"), "{fix}");
+
+    let home = doctor_home();
+    let (_, report, _) = doctor_json(
+        doctor_cli("http://127.0.0.1:1", home.path()).args(["worker", "doctor", "--json"]),
+    );
+    let missing = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "credential")
+        .unwrap();
+    assert!(
+        missing["fix"]
+            .as_str()
+            .unwrap()
+            .contains("worker start --register"),
+        "{missing}"
+    );
+    assert!(
+        missing["detail"]
+            .as_str()
+            .unwrap()
+            .contains("self-hosted sandbox"),
+        "{missing}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_doctor_drains_large_docker_probe_output_and_rejects_oversized_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = doctor_home();
+    let bin = home.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let docker = bin.join("docker");
+    let mode_file = home.path().join("docker.mode");
+    std::fs::write(
+        &docker,
+        format!(
+            r#"#!/bin/sh
+set -eu
+case "${{1:-}}" in
+  version)
+    mode="$(cat "{mode_file}")"
+    if [ "$mode" = "large" ]; then
+      head -c 131072 /dev/zero | tr '\0' ' '
+      echo "27.0.0"
+    else
+      head -c 300000 /dev/zero | tr '\0' 'x'
+    fi
+    exit 0 ;;
+  info)
+    echo '[]'
+    exit 0 ;;
+  image)
+    exit 0 ;;
+  *)
+    exit 0 ;;
+esac
+"#,
+            mode_file = mode_file.display(),
+        ),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&docker).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&docker, perms).unwrap();
+    let path_env = format!("{}:/usr/bin:/bin", bin.display());
+
+    std::fs::write(&mode_file, "large").unwrap();
+    let started = std::time::Instant::now();
+    let (_, report, stderr) = doctor_json(
+        doctor_cli("http://127.0.0.1:1", home.path())
+            .env("PATH", &path_env)
+            .args(["worker", "doctor", "--json"]),
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "large docker probe timed out: {:?}",
+        started.elapsed()
+    );
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "container")
+        .unwrap();
+    assert_eq!(check["status"], "pass", "{check} {stderr}");
+    assert!(
+        check["detail"].as_str().unwrap().contains("docker 27.0.0"),
+        "{check}"
+    );
+
+    std::fs::write(&mode_file, "oversized").unwrap();
+    let started = std::time::Instant::now();
+    let (_, report, stderr) = doctor_json(
+        doctor_cli("http://127.0.0.1:1", home.path())
+            .env("PATH", &path_env)
+            .args(["worker", "doctor", "--json"]),
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "oversized docker probe timed out: {:?}",
+        started.elapsed()
+    );
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "container")
+        .unwrap();
+    assert_eq!(check["status"], "warn", "{check} {stderr}");
+    assert!(
+        check["detail"]
+            .as_str()
+            .unwrap()
+            .contains("cannot reach its daemon"),
+        "{check}"
+    );
+}
+
+#[test]
+fn quiet_on_a_command_without_it_names_a_step_that_works() {
+    let step = "Remove --quiet. For JSON, use --format json instead of --quiet.";
+    let table =
+        "does not support --format table or --quiet. Remove both, or use only --format json.";
+    for command in [vec!["policy", "export"], vec!["review", "status", MR_URL]] {
+        for (flags, json, expected) in [
+            (vec!["--quiet"], false, step),
+            (vec!["--quiet", "--format", "json"], false, step),
+            (vec!["--quiet"], true, step),
+            (vec!["--quiet", "--format", "table"], false, table),
+            (vec!["--quiet", "--format", "table"], true, table),
+        ] {
+            let mut run = cli("http://127.0.0.1:1");
+            run.args(&flags).args(&command);
+            if json {
+                run.arg("--json");
+            }
+            run.assert()
+                .code(2)
+                .stderr(predicates::str::contains(expected));
+        }
+    }
+}
+
+#[cfg(unix)]
+fn write_worker_credential(
+    home: &std::path::Path,
+    origin: &str,
+    id: &str,
+    body: &str,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    private_dir(&home.join("cloudthinker"));
+    let path = private_dir(&worker_state_dir(home, origin)).join(format!("{id}.json"));
+    std::fs::write(&path, body).unwrap();
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+const BROKEN_OUTPOST_ID: &str = "00000000-0000-0000-0000-000000000001";
+
+#[cfg(unix)]
+#[test]
+fn a_broken_worker_credential_file_does_not_block_another_worker() {
+    let home = doctor_home();
+    let workdir = tempfile::tempdir().unwrap();
+    let api = RecordingApi::start(vec![(
+        "401 Unauthorized",
+        r#"{"error":{"code":"EXECUTOR_WORKER_UNAUTHORIZED","message":"This worker was revoked."}}"#
+            .into(),
+    )]);
+    write_worker_credential(home.path(), &api.base_url, BROKEN_OUTPOST_ID, "{");
+    write_worker_credential(
+        home.path(),
+        &api.base_url,
+        OUTPOST_ID,
+        &format!(r#"{{"target_id":"{OUTPOST_ID}","name":"build","token":"worker-token"}}"#),
+    );
+
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "start", "--outpost", "build", "--workdir"])
+        .arg(workdir.path())
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{BROKEN_OUTPOST_ID}.json")) && stderr.contains("not valid JSON"),
+        "{stderr}"
+    );
+    assert!(
+        api.requests()
+            .iter()
+            .any(|request| request.contains("executor-workers/register")),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_worker_credential_file_is_named_with_the_step_that_replaces_it() {
+    let home = doctor_home();
+    let workdir = tempfile::tempdir().unwrap();
+    let origin = "http://127.0.0.1:1";
+    let path = write_worker_credential(home.path(), origin, BROKEN_OUTPOST_ID, "{");
+    let named = format!(
+        "{BROKEN_OUTPOST_ID}.json in {}",
+        path.parent().unwrap().display()
+    );
+
+    for (selector, code) in [("build", 3), (BROKEN_OUTPOST_ID, 1)] {
+        let output = worker_cli(origin, home.path())
+            .args(["worker", "start", "--outpost", selector, "--workdir"])
+            .arg(workdir.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{stderr}");
+        assert!(stderr.contains(BROKEN_OUTPOST_ID), "{stderr}");
+        assert!(stderr.contains("not valid JSON"), "{stderr}");
+        assert!(stderr.contains("Settings > Sandboxes"), "{stderr}");
+    }
+
+    let (_, report, stderr) = doctor_json(
+        worker_cli(origin, home.path())
+            .args(["worker", "doctor", "--json", "--workdir"])
+            .arg(workdir.path()),
+    );
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "credential")
+        .unwrap();
+    assert_eq!(check["status"], "fail", "{stderr}");
+    assert!(
+        check["detail"].as_str().unwrap().contains(&named),
+        "{check}"
+    );
+    let fix = check["fix"].as_str().unwrap();
+    assert!(
+        fix.contains("run `cloudthinker worker doctor --url http://127.0.0.1:"),
+        "{check}"
+    );
+    assert!(fix.contains("removes the saved credential"), "{check}");
+    assert!(!fix.contains("--outpost to pick one"), "{check}");
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_doctor_counts_a_broken_credential_file_when_it_asks_which_sandbox() {
+    let home = doctor_home();
+    let origin = "http://127.0.0.1:1";
+    write_worker_credential(home.path(), origin, BROKEN_OUTPOST_ID, "{");
+    write_worker_credential(
+        home.path(),
+        origin,
+        OUTPOST_ID,
+        &format!(r#"{{"target_id":"{OUTPOST_ID}","name":"build","token":"worker-token"}}"#),
+    );
+
+    let (_, report, _) =
+        doctor_json(worker_cli(origin, home.path()).args(["worker", "doctor", "--json"]));
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "credential")
+        .unwrap();
+    assert!(
+        check["detail"]
+            .as_str()
+            .unwrap()
+            .contains("holds 2 self-hosted sandboxes; pick one with --outpost"),
+        "{check}"
+    );
+    assert!(
+        check["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{BROKEN_OUTPOST_ID}.json")),
+        "{check}"
+    );
+}
+
+#[cfg(unix)]
+fn named_credential(id: &str, name: &str) -> String {
+    format!(r#"{{"target_id":"{id}","name":"{name}","token":"worker-token"}}"#)
+}
+
+#[cfg(unix)]
+fn credential_with_mode(
+    home: &std::path::Path,
+    origin: &str,
+    (id, name): (&str, &str),
+    mode: u32,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = write_worker_credential(home, origin, id, &named_credential(id, name));
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+fn start_worker(origin: &str, home: &std::path::Path, selector: &str) -> (Option<i32>, String) {
+    let workdir = tempfile::tempdir().unwrap();
+    let output = worker_cli(origin, home)
+        .args(["worker", "start", "--outpost", selector, "--workdir"])
+        .arg(workdir.path())
+        .output()
+        .unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_shared_with_an_unusable_credential_file_is_still_ambiguous() {
+    let home = doctor_home();
+    let origin = "http://127.0.0.1:1";
+    credential_with_mode(home.path(), origin, (OUTPOST_ID, "build"), 0o600);
+    credential_with_mode(home.path(), origin, (BROKEN_OUTPOST_ID, "build"), 0o644);
+
+    let (code, stderr) = start_worker(origin, home.path(), "build");
+
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("ambiguous"), "{stderr}");
+    assert!(
+        stderr.contains("`cloudthinker worker outpost ls --json --url http://127.0.0.1:1`"),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mistyped_sandbox_name_is_not_answered_with_advice_to_delete_another_file() {
+    let home = doctor_home();
+    let origin = "http://127.0.0.1:1";
+    credential_with_mode(home.path(), origin, (OUTPOST_ID, "build"), 0o600);
+    let path = credential_with_mode(home.path(), origin, (BROKEN_OUTPOST_ID, "other"), 0o644);
+
+    let (code, stderr) = start_worker(origin, home.path(), "biuld");
+
+    assert_eq!(code, Some(3), "{stderr}");
+    assert!(stderr.contains("sandbox `biuld`"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("chmod 600 {}", path.display())),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("elete"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_open_worker_state_directory_is_named_with_the_command_that_closes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = doctor_home();
+    let origin = "http://127.0.0.1:1";
+    let path = credential_with_mode(home.path(), origin, (OUTPOST_ID, "build"), 0o600);
+    let root = path.parent().unwrap();
+    std::fs::set_permissions(root, PermissionsExt::from_mode(0o755)).unwrap();
+    let step = format!("chmod 700 {}", root.display());
+
+    let (_, stderr) = start_worker(origin, home.path(), "build");
+    assert!(stderr.contains(&step), "{stderr}");
+
+    let (_, report, _) =
+        doctor_json(worker_cli(origin, home.path()).args(["worker", "doctor", "--json"]));
+    let checks = report["checks"].as_array().unwrap();
+    let check = |id: &str| checks.iter().find(|check| check["id"] == id).unwrap();
+    let credential = check("credential");
+    assert_eq!(credential["status"], "fail", "{credential}");
+    assert!(
+        credential["fix"].as_str().unwrap().contains(&step),
+        "{credential}"
+    );
+    assert!(
+        !credential["fix"].as_str().unwrap().contains("--register"),
+        "{credential}"
+    );
+    assert_eq!(check("state_dir")["status"], "fail", "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn outpost_create_refuses_a_bad_enrollment_as_a_credential_error_without_a_crash_report() {
+    for (token, target) in [
+        ("worker token", OUTPOST_ID),
+        ("worker-token", BROKEN_OUTPOST_ID),
+    ] {
+        let home = doctor_home();
+        let api = RecordingApi::start(vec![
+            ("200 OK", WHOAMI_BODY.into()),
+            (
+                "201 Created",
+                format!(
+                    r#"{{"registration":{{"expires_at":"2099-01-01T00:00:00Z","reference":"one-time-ref"}},"target":{}}}"#,
+                    outpost_json("build", Some(OUTPOST_ID))
+                ),
+            ),
+            (
+                "200 OK",
+                serde_json::json!({
+                    "credential": token,
+                    "credential_generation": 1,
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "target_id": target
+                })
+                .to_string(),
+            ),
+        ]);
+
+        let output = worker_cli(&api.base_url, home.path())
+            .args(["worker", "outpost", "create", "build"])
+            .output()
+            .unwrap();
+
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{stderr}");
+        assert!(
+            stderr.contains("nothing was saved. Get a new command from Settings > Sandboxes"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("malformed response"), "{stderr}");
+        assert!(!stderr.contains("Something broke"), "{stderr}");
+        assert_eq!(
+            std::fs::read_dir(worker_state_dir(home.path(), &api.base_url))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_credential_file_is_repaired_before_anyone_enrolls_again() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let home = doctor_home();
+    let origin = "http://127.0.0.1:1";
+    let locked = credential_with_mode(home.path(), origin, (OUTPOST_ID, "build"), 0o600);
+    std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o000)).unwrap();
+    let link = locked.with_file_name(format!("{BROKEN_OUTPOST_ID}.json"));
+    symlink(home.path().join("elsewhere"), &link).unwrap();
+
+    let (code, stderr) = start_worker(origin, home.path(), "build");
+
+    assert_eq!(code, Some(3), "{stderr}");
+    assert!(
+        stderr.contains("may be one of these saved files"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("chmod 600 {}", locked.display())),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("{} (the file is a symlink;", link.display())),
+        "{stderr}"
+    );
+    assert!(
+        stderr.find("chmod 600").unwrap() < stderr.find("enroll").unwrap(),
+        "{stderr}"
+    );
+
+    let (_, report, _) = doctor_json(worker_cli(origin, home.path()).args([
+        "worker",
+        "doctor",
+        "--json",
+        "--outpost",
+        "build",
+    ]));
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "credential")
+        .unwrap();
+    assert!(
+        check["fix"].as_str().unwrap().starts_with("Repair"),
+        "{check}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_machine_with_only_broken_credential_files_is_told_to_repair_them() {
+    let origin = "http://127.0.0.1:1";
+    for ids in [vec![OUTPOST_ID], vec![OUTPOST_ID, BROKEN_OUTPOST_ID]] {
+        let home = doctor_home();
+        let workdir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = ids
+            .iter()
+            .map(|id| credential_with_mode(home.path(), origin, (id, "build"), 0o644))
+            .collect();
+
+        let output = worker_cli(origin, home.path())
+            .args(["worker", "service", "status", "--workdir"])
+            .arg(workdir.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(!stderr.contains("--outpost"), "{stderr}");
+
+        let (_, report, _) =
+            doctor_json(worker_cli(origin, home.path()).args(["worker", "doctor", "--json"]));
+        let check = report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "credential")
+            .unwrap()
+            .to_string();
+        assert!(!check.contains("--outpost"), "{check}");
+        for path in paths {
+            let step = format!("chmod 600 {}", path.display());
+            assert!(stderr.contains(&step), "{stderr}");
+            assert!(check.contains(&step), "{check}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_browser_sign_in_says_what_to_do_and_logs_the_provider_code() {
+    use std::io::BufRead;
+    for (code, logged, reason) in [
+        ("server_error", "server_error", "CloudThinker had a problem"),
+        (
+            "temporarily_unavailable",
+            "temporarily_unavailable",
+            "CloudThinker had a problem",
+        ),
+        (
+            "invalid_scope\u{1b}[31m",
+            "invalid_scope31m",
+            "sign-in could not be completed",
+        ),
+    ] {
+        let home = doctor_home();
+        let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("cloudthinker"))
+            .args(["--url", "http://127.0.0.1:1", "login", "--no-browser"])
+            .env("HOME", home.path())
+            .env("CLOUDTHINKER_CONFIG_DIR", home.path().join("config"))
+            .env("CLOUDTHINKER_CLI_NO_REPORTS", "1")
+            .env("CLOUDTHINKER_LOGIN", "browser")
+            .env("CLOUDTHINKER_NO_UPDATE_CHECK", "1")
+            .env_remove("CLOUDTHINKER_TOKEN")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut stderr = String::new();
+        let url = loop {
+            let Some(Ok(line)) = lines.next() else {
+                child.kill().ok();
+                panic!("no sign-in URL was printed: {stderr}");
+            };
+            stderr.push_str(&line);
+            if let Some(start) = line.find("http://127.0.0.1:1/") {
+                break reqwest::Url::parse(line[start..].split_whitespace().next().unwrap())
+                    .unwrap();
+            }
+        };
+        let query: std::collections::HashMap<String, String> =
+            url.query_pairs().into_owned().collect();
+        let callback = reqwest::Url::parse_with_params(
+            "http://127.0.0.1/callback",
+            [("error", code), ("state", query["state"].as_str())],
+        )
+        .unwrap();
+        let mut socket =
+            std::net::TcpStream::connect(format!("127.0.0.1:{}", query["port"])).unwrap();
+        write!(
+            socket,
+            "GET /callback?{} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            callback.query().unwrap()
+        )
+        .unwrap();
+        socket.read_to_end(&mut Vec::new()).unwrap();
+        for line in lines.map_while(Result::ok) {
+            stderr.push_str(&line);
+        }
+
+        assert_eq!(child.wait().unwrap().code(), Some(3), "{stderr}");
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(stderr.contains(&format!("[code: {logged}]")), "{stderr}");
+        assert!(!stderr.contains('\u{1b}'), "{stderr}");
+        assert!(stderr.contains("cloudthinker login"), "{stderr}");
+        assert_eq!(
+            stderr.contains("run `cloudthinker doctor --report --url http://127.0.0.1:1`"),
+            logged.starts_with("invalid_scope"),
+            "{stderr}"
+        );
+        let log = std::fs::read_to_string(home.path().join("config/cli.log")).unwrap();
+        assert!(log.contains(logged), "{log}");
+        assert!(!log.contains('\u{1b}'), "{log}");
+    }
+}
+
+#[cfg(unix)]
+fn worker_public(target_id: &str) -> String {
+    serde_json::json!({
+        "worker_id": RUN_ID,
+        "target_id": target_id,
+        "max_assignments": 1,
+        "state": "online"
+    })
+    .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worker_registered_under_another_sandbox_is_a_credential_error_and_not_a_usage_error() {
+    let actual = "00000000-0000-0000-0000-0000000000aa";
+    let boot = serde_json::json!({
+        "credential": "worker-token",
+        "credential_generation": 1,
+        "expires_at": "2099-01-01T00:00:00Z",
+        "target_id": OUTPOST_ID
+    })
+    .to_string();
+    for (replies, flag) in [
+        (
+            vec![("200 OK", boot), ("200 OK", worker_public(actual))],
+            Some("--register"),
+        ),
+        (vec![("200 OK", worker_public(actual))], None),
+    ] {
+        let home = doctor_home();
+        let workdir = tempfile::tempdir().unwrap();
+        let api = RecordingApi::start(replies);
+        let mut command = worker_cli(&api.base_url, home.path());
+        command
+            .args(["worker", "start", "--outpost", OUTPOST_ID, "--workdir"])
+            .arg(workdir.path());
+        match flag {
+            Some(flag) => {
+                command.args([flag, "one-time-ref"]);
+            }
+            None => {
+                write_worker_credential(
+                    home.path(),
+                    &api.base_url,
+                    OUTPOST_ID,
+                    &format!(
+                        r#"{{"target_id":"{OUTPOST_ID}","name":"build","token":"worker-token"}}"#
+                    ),
+                );
+            }
+        }
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{stderr}");
+        assert!(!stderr.contains("not authenticated"), "{stderr}");
+        assert!(stderr.contains(actual), "{stderr}");
+        assert!(stderr.contains("Settings > Sandboxes"), "{stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unusable_registration_credential_says_how_to_get_a_new_one() {
+    let home = doctor_home();
+    let workdir = tempfile::tempdir().unwrap();
+    let api = RecordingApi::start(vec![(
+        "200 OK",
+        serde_json::json!({
+            "credential": "worker token",
+            "credential_generation": 1,
+            "expires_at": "2099-01-01T00:00:00Z",
+            "target_id": OUTPOST_ID
+        })
+        .to_string(),
+    )]);
+
+    let output = worker_cli(&api.base_url, home.path())
+        .args(["worker", "start", "--register", "one-time-ref", "--workdir"])
+        .arg(workdir.path())
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr.contains("Get a new command from Settings > Sandboxes"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("malformed response"), "{stderr}");
+    assert!(!stderr.contains("Something broke"), "{stderr}");
+}
+
+#[cfg(unix)]
+fn stderr_until(command: &mut std::process::Command, needle: &str) -> String {
+    use std::io::BufRead;
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut seen = String::new();
+    while let Ok(line) =
+        rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+    {
+        seen.push_str(&line);
+        seen.push('\n');
+        if line.contains(needle) {
+            break;
+        }
+    }
+    child.kill().ok();
+    child.wait().ok();
+    seen
+}
+
+#[cfg(unix)]
+fn assignment_worker(api: &RoutedApi, home: &std::path::Path, path: &str) -> std::process::Command {
+    let workdir = home.join("served");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let mut command = std::process::Command::new(assert_cmd::cargo::cargo_bin("cloudthinker"));
+    command
+        .args(["--url", &api.base_url])
+        .args(["worker", "start", "--outpost", OUTPOST_ID, "--workdir"])
+        .arg(&workdir)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("PATH", path)
+        .env("CLOUDTHINKER_CLI_NO_REPORTS", "1")
+        .env("CLOUDTHINKER_NO_UPDATE_CHECK", "1")
+        .env("CLOUDTHINKER_WORKER_TOKEN", "worker-token")
+        .env_remove("CLOUDTHINKER_TOKEN");
+    command
+}
+
+#[cfg(unix)]
+const ASSIGNMENT_ID: &str = "00000000-0000-0000-0000-0000000000a1";
+#[cfg(unix)]
+const OPERATION_ID: &str = "00000000-0000-0000-0000-0000000000a2";
+
+#[cfg(unix)]
+fn assignment_routes(lease: &serde_json::Value) -> Vec<Route> {
+    let base = "/api/v1/executor-workers";
+    let run = format!("{base}/assignments/{ASSIGNMENT_ID}");
+    vec![
+        (
+            format!("POST {base}/register"),
+            "200 OK",
+            worker_public(OUTPOST_ID),
+        ),
+        (
+            format!("POST {base}/heartbeat"),
+            "200 OK",
+            worker_public(OUTPOST_ID),
+        ),
+        (
+            format!("POST {base}/conformance"),
+            "200 OK",
+            serde_json::json!({"complete": true, "session_id": CONV_ID}).to_string(),
+        ),
+        (
+            format!("GET {base}/assignments"),
+            "200 OK",
+            serde_json::json!([{
+                "assignment_id": ASSIGNMENT_ID,
+                "session_id": CONV_ID
+            }])
+            .to_string(),
+        ),
+        (format!("GET {base}/assignments"), "200 OK", "[]".into()),
+        (format!("POST {run}/claim"), "200 OK", lease.to_string()),
+        (format!("POST {run}/heartbeat"), "200 OK", lease.to_string()),
+        (
+            format!("POST {run}/release"),
+            "204 No Content",
+            String::new(),
+        ),
+    ]
+}
+
+#[cfg(unix)]
+fn assignment_lease(expires_at: &str) -> serde_json::Value {
+    serde_json::json!({
+        "assignment_id": ASSIGNMENT_ID,
+        "fence_token": 1,
+        "lease_expires_at": expires_at,
+        "lease_token": "lease-v1",
+        "session_id": CONV_ID,
+        "state": "active",
+        "target_id": OUTPOST_ID,
+        "worker_id": RUN_ID
+    })
+}
+
+#[cfg(unix)]
+fn script_operation(script: &str, timeout: f64) -> serde_json::Value {
+    serde_json::json!({
+            "target_id": OUTPOST_ID,
+            "session_id": CONV_ID,
+            "assignment_id": ASSIGNMENT_ID,
+            "operation_id": OPERATION_ID,
+            "operation_sequence": 1,
+            "fence_token": 1,
+            "lease_token": "lease-v1",
+            "nonce": "nonce-v1",
+            "deadline_at": "2099-01-01T00:00:00Z",
+            "effect": "mutation",
+            "payload": {"kind": "script", "script": script, "timeout": timeout},
+            "request_digest": "1".repeat(64)
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_whose_lease_ran_out_says_what_happened_and_what_to_check() {
+    let home = doctor_home();
+    let api = RoutedApi::start(assignment_routes(&assignment_lease("2020-01-01T00:00:00Z")));
+
+    let stderr = stderr_until(
+        &mut assignment_worker(&api, home.path(), "/usr/bin:/bin"),
+        "Check this machine's network connection",
+    );
+
+    assert!(!stderr.contains("deadline exceeded"), "{stderr}");
+    assert!(
+        stderr.contains("Check this machine's network connection"),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+fn api_that_stops_renewing_after(
+    after: String,
+    operations: Vec<Route>,
+) -> (RoutedApi, Arc<std::sync::atomic::AtomicUsize>) {
+    let refused = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let refusals = refused.clone();
+    let run = format!("/api/v1/executor-workers/assignments/{ASSIGNMENT_ID}");
+    let claim = format!("POST {run}/claim");
+    let heartbeat = format!("POST {run}/heartbeat");
+    let fresh_lease = || {
+        let expires = chrono::Utc::now() + chrono::Duration::seconds(20);
+        assignment_lease(&expires.to_rfc3339())
+    };
+    let mut routes = assignment_routes(&fresh_lease());
+    routes.extend(operations);
+    let api = RoutedApi::start_with(routes, move |route, seen| {
+        if route == heartbeat && seen.contains(&after) {
+            refusals.fetch_add(1, Ordering::SeqCst);
+            return Some(("503 Service Unavailable".into(), "{}".into()));
+        }
+        (route == claim || route == heartbeat).then(|| ("200 OK".into(), fresh_lease().to_string()))
+    });
+    (api, refused)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_loses_its_lease_after_setup_says_what_to_check() {
+    let home = doctor_home();
+    let operations = format!("GET /api/v1/executor-workers/assignments/{ASSIGNMENT_ID}/operations");
+    let (api, refused) = api_that_stops_renewing_after(
+        operations.clone(),
+        vec![(operations.clone(), "200 OK", "[]".into())],
+    );
+
+    let stderr = stderr_until(
+        &mut assignment_worker(&api, home.path(), "/usr/bin:/bin"),
+        "Check this machine's network connection",
+    );
+
+    assert!(api.count(&operations) > 0, "{stderr}");
+    assert!(refused.load(Ordering::SeqCst) > 0, "{stderr}");
+    assert!(!stderr.contains("malformed response"), "{stderr}");
+    assert!(
+        stderr.contains("Check this machine's network connection"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("the worker keeps running"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lease_lost_while_the_worker_drains_never_says_the_worker_keeps_running() {
+    let home = doctor_home();
+    let run = format!("/api/v1/executor-workers/assignments/{ASSIGNMENT_ID}");
+    let operations = format!("GET {run}/operations");
+    let start = format!("POST {run}/operations/{OPERATION_ID}/start");
+    let (api, refused) = api_that_stops_renewing_after(
+        start.clone(),
+        vec![
+            (
+                operations.clone(),
+                "200 OK",
+                serde_json::json!([script_operation("sleep 300", 300.0)]).to_string(),
+            ),
+            (operations, "200 OK", "[]".into()),
+            (start.clone(), "204 No Content", String::new()),
+            (
+                format!("POST {run}/operations/{OPERATION_ID}/result"),
+                "404 Not Found",
+                "{}".into(),
+            ),
+        ],
+    );
+
+    let child = assignment_worker(&api, home.path(), "/usr/bin:/bin")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while api.count(&start) == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let refused_before_drain = refused.load(Ordering::SeqCst);
+    let pid = rustix::process::Pid::from_child(&child);
+    rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(api.count(&start) > 0, "{stderr}");
+    assert_eq!(refused_before_drain, 0, "{stderr}");
+    assert!(refused.load(Ordering::SeqCst) > 0, "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("Stopped."), "{stderr}");
+    assert!(!stderr.contains("the worker keeps running"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stopped_egress_proxy_reports_its_last_log_line_and_the_next_step() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = doctor_home();
+    let bin = home.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let docker = bin.join("docker");
+    std::fs::write(
+        &docker,
+        format!(
+            r#"#!/bin/sh
+state="{state}"
+case "$1" in
+  version) echo "27.0.0" ;;
+  info) echo "[]" ;;
+  run) : > "$state" ;;
+  rm) rm -f "$state" ;;
+  logs)
+    [ -f "$state" ] || {{ echo "Error: No such container" >&2; exit 1; }}
+    echo "starting" >&2
+    echo "egress proxy failed: address in use" >&2 ;;
+  inspect)
+    case "$3" in
+      *State.Running*) echo "false" ;;
+      *) echo "10.89.0.2" ;;
+    esac ;;
+esac
+"#,
+            state = home.path().join("proxy.state").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&docker, PermissionsExt::from_mode(0o755)).unwrap();
+
+    let mut lease = assignment_lease("2099-01-01T00:00:00Z");
+    lease["isolation"] = serde_json::json!({
+        "mode": "container",
+        "image": "sandbox:v1",
+        "egress_allowlist": []
+    });
+    let run = format!("/api/v1/executor-workers/assignments/{ASSIGNMENT_ID}");
+    let mut routes = assignment_routes(&lease);
+    routes.push((
+        format!("GET {run}/operations"),
+        "200 OK",
+        serde_json::json!([script_operation("true", 10.0)]).to_string(),
+    ));
+    routes.push((format!("GET {run}/operations"), "200 OK", "[]".into()));
+    routes.push((
+        format!("POST {run}/operations/{OPERATION_ID}/start"),
+        "204 No Content",
+        String::new(),
+    ));
+    let api = RoutedApi::start(routes);
+
+    let stderr = stderr_until(
+        &mut assignment_worker(
+            &api,
+            home.path(),
+            &format!("{}:/usr/bin:/bin", bin.display()),
+        ),
+        "Could not start the session container",
+    );
+
+    assert!(
+        stderr.contains("egress proxy failed: address in use"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("CLOUDTHINKER_WORKER_PROXY_IMAGE"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("cloudthinker worker doctor"), "{stderr}");
 }

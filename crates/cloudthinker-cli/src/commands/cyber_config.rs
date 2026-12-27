@@ -714,9 +714,7 @@ fn print_view(view: &CyberConfigView) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        is_auth_key, strip_cyber, trusted_project_values, valid_env_name, write_key,
-    };
+    use super::{is_auth_key, strip_cyber, trusted_project_values, valid_env_name, write_key};
     use std::collections::BTreeMap;
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -788,5 +786,4 @@ mod tests {
         );
         assert!(!stripped.contains_key("review.repo"));
     }
-
 }

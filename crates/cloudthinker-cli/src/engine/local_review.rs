@@ -1929,5 +1929,4 @@ mod tests {
         assert_eq!(capped.dropped_findings, 1);
         assert!(dropped(&snapshot, inference_finding("urgent", 1)));
     }
-
 }

@@ -2756,6 +2756,8 @@ pub mod types {
         #[serde(default)]
         pub is_multi_instance_capable: bool,
         pub is_sandbox_supported: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub is_usable: ::std::option::Option<bool>,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub locations: ::std::vec::Vec<ConnectionLocation>,
         pub name: ::std::string::String,
@@ -2911,6 +2913,8 @@ pub mod types {
         #[serde(default)]
         pub is_multi_instance_capable: bool,
         pub is_sandbox_supported: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub is_usable: ::std::option::Option<bool>,
         pub name: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub needs_reach_check: ::std::option::Option<bool>,
@@ -7102,21 +7106,10 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct CompletionStopRule {
-        #[serde(default = "defaults::completion_stop_rule_kind")]
         pub kind: CompletionStopRuleKind,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub max_hours: ::std::option::Option<::std::num::NonZeroU64>,
-    }
-
-    impl ::std::default::Default for CompletionStopRule {
-        fn default() -> Self {
-            Self {
-                kind: defaults::completion_stop_rule_kind(),
-                max_hours: Default::default(),
-            }
-        }
     }
 
     #[derive(
@@ -7176,12 +7169,6 @@ pub mod types {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
-        }
-    }
-
-    impl ::std::default::Default for CompletionStopRuleKind {
-        fn default() -> Self {
-            CompletionStopRuleKind::Completion
         }
     }
 
@@ -9172,7 +9159,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct CyberReportPreferences {
         #[serde(default = "defaults::cyber_report_preferences_instructions")]
         pub instructions: CyberReportPreferencesInstructions,
@@ -9330,10 +9316,8 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct DurationStopRule {
         pub hours: ::std::num::NonZeroU64,
-        #[serde(default = "defaults::duration_stop_rule_kind")]
         pub kind: DurationStopRuleKind,
     }
 
@@ -9394,12 +9378,6 @@ pub mod types {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
-        }
-    }
-
-    impl ::std::default::Default for DurationStopRuleKind {
-        fn default() -> Self {
-            DurationStopRuleKind::Duration
         }
     }
 
@@ -11982,6 +11960,8 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub http_method: ::std::option::Option<::std::string::String>,
         pub id: ::uuid::Uuid,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub issue_ref: ::std::option::Option<::std::string::String>,
         pub last_confirmed_run: ::uuid::Uuid,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub last_seen_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
@@ -15164,6 +15144,8 @@ pub mod types {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub icon: ::std::option::Option<::std::string::String>,
         pub id: ::uuid::Uuid,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub is_usable: ::std::option::Option<bool>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub kind: ::std::option::Option<CustomConnectionKind>,
         pub mcp_transport_type: McpTransportType,
@@ -21831,7 +21813,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct SavedSelection {
         pub option_id: SavedSelectionOptionId,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -22034,7 +22015,6 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
-    #[serde(deny_unknown_fields)]
     pub struct ScopeSpec {
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub browser_resource_origins: ::std::vec::Vec<BrowserResourceOriginsItem>,
@@ -23109,6 +23089,215 @@ pub mod types {
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct SurfaceCoverageBucketPublic {
+        pub auth_context: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub body_keys: ::std::vec::Vec<::std::string::String>,
+        pub depth: SurfaceCoverageDepth,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub finding_refs: ::std::vec::Vec<::std::string::String>,
+        #[serde(default)]
+        pub observed_requests: i64,
+        pub provenance: SurfaceCoverageProvenance,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub query_keys: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub samples: ::std::vec::Vec<SurfaceCoverageSamplePublic>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub sources: ::std::vec::Vec<::std::string::String>,
+        #[serde(
+            default,
+            skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+        )]
+        pub status_histogram: ::std::collections::HashMap<::std::string::String, i64>,
+        pub test_class: ::std::string::String,
+    }
+
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SurfaceCoverageDepth {
+        #[serde(rename = "untested")]
+        Untested,
+        #[serde(rename = "touched")]
+        Touched,
+        #[serde(rename = "blocked")]
+        Blocked,
+        #[serde(rename = "probed")]
+        Probed,
+        #[serde(rename = "confirmed")]
+        Confirmed,
+    }
+
+    impl ::std::fmt::Display for SurfaceCoverageDepth {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Untested => f.write_str("untested"),
+                Self::Touched => f.write_str("touched"),
+                Self::Blocked => f.write_str("blocked"),
+                Self::Probed => f.write_str("probed"),
+                Self::Confirmed => f.write_str("confirmed"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for SurfaceCoverageDepth {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "untested" => Ok(Self::Untested),
+                "touched" => Ok(Self::Touched),
+                "blocked" => Ok(Self::Blocked),
+                "probed" => Ok(Self::Probed),
+                "confirmed" => Ok(Self::Confirmed),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for SurfaceCoverageDepth {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for SurfaceCoverageDepth {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for SurfaceCoverageDepth {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct SurfaceCoverageProbePublic {
+        pub auth_context: ::std::string::String,
+        #[serde(default)]
+        pub count: i64,
+        pub provenance: SurfaceCoverageProvenance,
+        #[serde(default)]
+        pub sample: ::std::string::String,
+        pub source: ::std::string::String,
+        #[serde(
+            default,
+            skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+        )]
+        pub status_histogram: ::std::collections::HashMap<::std::string::String, i64>,
+        pub test_class: ::std::string::String,
+    }
+
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SurfaceCoverageProvenance {
+        #[serde(rename = "direct_oracle")]
+        DirectOracle,
+        #[serde(rename = "runtime_hook")]
+        RuntimeHook,
+        #[serde(rename = "cmd_heuristic")]
+        CmdHeuristic,
+    }
+
+    impl ::std::fmt::Display for SurfaceCoverageProvenance {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::DirectOracle => f.write_str("direct_oracle"),
+                Self::RuntimeHook => f.write_str("runtime_hook"),
+                Self::CmdHeuristic => f.write_str("cmd_heuristic"),
+            }
+        }
+    }
+
+    impl ::std::str::FromStr for SurfaceCoverageProvenance {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "direct_oracle" => Ok(Self::DirectOracle),
+                "runtime_hook" => Ok(Self::RuntimeHook),
+                "cmd_heuristic" => Ok(Self::CmdHeuristic),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+
+    impl ::std::convert::TryFrom<&str> for SurfaceCoverageProvenance {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<&::std::string::String> for SurfaceCoverageProvenance {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    impl ::std::convert::TryFrom<::std::string::String> for SurfaceCoverageProvenance {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct SurfaceCoverageSamplePublic {
+        #[serde(default)]
+        pub method: ::std::string::String,
+        #[serde(default)]
+        pub request: ::std::string::String,
+        #[serde(default)]
+        pub response: ::std::string::String,
+        #[serde(default)]
+        pub status: i64,
+    }
+
+    impl ::std::default::Default for SurfaceCoverageSamplePublic {
+        fn default() -> Self {
+            Self {
+                method: Default::default(),
+                request: Default::default(),
+                response: Default::default(),
+                status: Default::default(),
+            }
+        }
+    }
+
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
     pub struct SurfaceItemListResponse {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub change_counts: ::std::option::Option<RunChangeCounts>,
@@ -23139,6 +23328,8 @@ pub mod types {
         pub source: SurfaceSource,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub surface_status: ::std::option::Option<SurfaceStatus>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub test_coverage: ::std::option::Option<SurfaceTestCoveragePublic>,
     }
 
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
@@ -23378,6 +23569,44 @@ pub mod types {
                 tested_clean: Default::default(),
                 total: Default::default(),
                 untested: Default::default(),
+            }
+        }
+    }
+
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+    pub struct SurfaceTestCoveragePublic {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub auth_contexts_tested: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub buckets: ::std::vec::Vec<SurfaceCoverageBucketPublic>,
+        #[serde(default)]
+        pub last_run_id: ::std::string::String,
+        #[serde(default)]
+        pub last_tested_at: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub max_depth: ::std::option::Option<SurfaceCoverageDepth>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub probes: ::std::vec::Vec<SurfaceCoverageProbePublic>,
+        #[serde(default)]
+        pub surface_locator: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub test_classes_tested: ::std::vec::Vec<::std::string::String>,
+        #[serde(default)]
+        pub total_observed_requests: i64,
+    }
+
+    impl ::std::default::Default for SurfaceTestCoveragePublic {
+        fn default() -> Self {
+            Self {
+                auth_contexts_tested: Default::default(),
+                buckets: Default::default(),
+                last_run_id: Default::default(),
+                last_tested_at: Default::default(),
+                max_depth: Default::default(),
+                probes: Default::default(),
+                surface_locator: Default::default(),
+                test_classes_tested: Default::default(),
+                total_observed_requests: Default::default(),
             }
         }
     }
@@ -25834,10 +26063,6 @@ pub mod types {
             "code_review".to_string()
         }
 
-        pub(super) fn completion_stop_rule_kind() -> super::CompletionStopRuleKind {
-            super::CompletionStopRuleKind::Completion
-        }
-
         pub(super) fn connection_provider_state_account_noun() -> ::std::string::String {
             "connection".to_string()
         }
@@ -25845,10 +26070,6 @@ pub mod types {
         pub(super) fn cyber_report_preferences_instructions(
         ) -> super::CyberReportPreferencesInstructions {
             super::CyberReportPreferencesInstructions("".to_string())
-        }
-
-        pub(super) fn duration_stop_rule_kind() -> super::DurationStopRuleKind {
-            super::DurationStopRuleKind::Duration
         }
 
         pub(super) fn loaded_connection_content_cloud_root() -> ::std::string::String {

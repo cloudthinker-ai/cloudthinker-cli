@@ -20,6 +20,7 @@ use super::cyber_config::{self, CyberConfigSnapshot};
 use super::{build_client, render_fetched};
 use crate::engine::exit::{self, ExitCode};
 use crate::engine::output;
+use crate::engine::render;
 use crate::{CyberAppSub, CyberDomainSub, CyberFindingSub, CyberProbeSub, CyberRunSub};
 
 #[derive(Debug, clap::Args)]
@@ -121,8 +122,10 @@ impl Ctx<'_> {
         T: Serialize,
         Fut: Future<Output = CtResult<T>>,
     {
-        self.with(call, |value| render_fetched(Ok(value), json, print))
-            .await
+        self.with(call, |value| {
+            render_fetched(Ok(value), render::wants_json_current(json), print)
+        })
+        .await
     }
 }
 
@@ -542,7 +545,11 @@ fn render_bound_brief(mut brief: CyberRunBrief, json: bool) -> ExitCode {
     match workspace {
         Ok(workspace) => {
             brief.local_workspace = Some(workspace);
-            render_fetched(Ok(brief), json, output::print_run_brief)
+            render_fetched(
+                Ok(brief),
+                render::wants_json_current(json),
+                output::print_run_brief,
+            )
         }
         Err(error) => {
             output::eprintln_error(&format!(
@@ -566,7 +573,11 @@ async fn watch(
         let run = client.cyber_get_run(run_id).await.map_err(report)?;
         if run.is_terminal() {
             let succeeded = run.result == CyberRunResult::Success;
-            let code = render_fetched(Ok(run), json, output::print_cyber_run);
+            let code = render_fetched(
+                Ok(run),
+                render::wants_json_current(json),
+                output::print_cyber_run,
+            );
             return Ok(if succeeded { code } else { ExitCode::JobFailed });
         }
         if Instant::now() >= deadline {
@@ -604,9 +615,11 @@ async fn run_session(ctx: Ctx<'_>, run_id: Uuid, json: bool) -> Result<ExitCode,
         entries: &entries,
         truncated: transcript.truncated,
     };
-    Ok(render_fetched(Ok(envelope), json, |_| {
-        output::print_cyber_session(&run, &entries)
-    }))
+    Ok(render_fetched(
+        Ok(envelope),
+        render::wants_json_current(json),
+        |_| output::print_cyber_session(&run, &entries),
+    ))
 }
 
 async fn scan(
@@ -667,7 +680,7 @@ async fn scan(
         client
             .cyber_ingest_observations(run_id, &plan.plan_id, observations)
             .await,
-        json,
+        render::wants_json_current(json),
         output::print_coverage_report,
     ))
 }
@@ -854,5 +867,4 @@ mod tests {
         assert!(!row("https://app.example.test:8443/").targets_origin_of("app.example.test"));
         assert!(!row("http://169.254.169.254/").targets_origin_of(""));
     }
-
 }

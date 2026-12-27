@@ -970,4 +970,49 @@ mod tests {
         );
         assert_eq!(run_with_counts(json!({})).findings_resolved, 0);
     }
+
+    #[test]
+    fn shared_response_models_ignore_additive_fields_and_require_union_tags() {
+        let _prefs: api::CyberReportPreferences =
+            serde_json::from_value(json!({"future_optional_field": 123})).unwrap();
+        let _selection: api::SavedSelection =
+            serde_json::from_value(json!({"option_id": "mode:pro", "future_optional_field": 123}))
+                .unwrap();
+        let _scope: api::ScopeSpec =
+            serde_json::from_value(json!({"include": [], "future_optional_field": 123})).unwrap();
+
+        let completion: api::InvestigationStopRule =
+            serde_json::from_value(json!({"kind": "completion", "future_optional_field": 123}))
+                .unwrap();
+        assert!(matches!(
+            completion,
+            api::InvestigationStopRule::CompletionStopRule(_)
+        ));
+
+        let duration: api::InvestigationStopRule = serde_json::from_value(json!({
+            "kind": "duration",
+            "hours": 4,
+            "future_optional_field": 123
+        }))
+        .unwrap();
+        assert!(matches!(
+            duration,
+            api::InvestigationStopRule::DurationStopRule(_)
+        ));
+
+        assert!(
+            serde_json::from_value::<api::InvestigationStopRule>(json!({"hours": 4})).is_err(),
+            "missing discriminator tag must not silently match CompletionStopRule"
+        );
+        assert!(
+            serde_json::from_value::<api::InvestigationStopRule>(json!({"kind": "duration"}))
+                .is_err(),
+            "missing required hours field must still be rejected"
+        );
+        assert!(
+            serde_json::from_value::<api::SavedSelection>(json!({"future_optional_field": 123}))
+                .is_err(),
+            "missing required option_id field must still be rejected"
+        );
+    }
 }

@@ -9,10 +9,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cap_std::fs::{Dir, DirBuilder, DirBuilderExt, OpenOptions, OpenOptionsExt};
 use chrono::{DateTime, Utc};
-use cloudthinker_client::auth::worker_store::private_directory;
+use cloudthinker_client::auth::worker_store::{private_directory, write_private};
 use cloudthinker_client::worker_types as api;
 use rustix::fs::FlockOperation;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, getpgid, getpgrp, getpid, kill_process, kill_process_group};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -21,6 +22,7 @@ use super::config::WorkdirIdentity;
 use super::container;
 use super::files::relative;
 use super::sandbox::SandboxPlan;
+use super::shell::sanitized_environment;
 
 pub(crate) const STREAM_CAP_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) const PAGE_ENCODED_BYTES: usize = 1024 * 1024;
@@ -30,6 +32,7 @@ pub(crate) const EXIT_CODE_UNKNOWN_TERMINAL: i32 = -1;
 pub(crate) const CANCEL_GRACE: Duration = Duration::from_secs(30);
 pub(crate) const COMMAND_FILE: &str = "cmd.sh";
 pub(crate) const LOCK_FILE: &str = "task.lock";
+pub(crate) const ABORTED_FILE: &str = "aborted";
 pub(crate) const MANIFEST_FILE: &str = "manifest.json";
 pub(crate) const STDOUT_FILE: &str = "stdout";
 pub(crate) const STDERR_FILE: &str = "stderr";
@@ -39,6 +42,10 @@ const BG_DIR: &str = "bg";
 const DEFAULT_TIMEOUT_SECS: u64 = 1800;
 const START_WAIT: Duration = Duration::from_secs(2);
 const START_POLL: Duration = Duration::from_millis(20);
+const ABORT_WAIT: Duration = Duration::from_secs(5);
+const CONTAINER_ABORT_TERM_GRACE: Duration = Duration::from_secs(CANCEL_GRACE.as_secs() + 5);
+const ABORT_POLL: Duration = Duration::from_millis(10);
+const CHILD_REAP_WAIT: Duration = Duration::from_secs(1);
 const TAIL_POLL: Duration = Duration::from_millis(250);
 const TAIL_DEADLINE_MARGIN: Duration = Duration::from_secs(5);
 const PAGE_OVERHEAD_BYTES: usize = 160;
@@ -136,6 +143,7 @@ impl ShimImage {
         );
         #[cfg(not(target_os = "linux"))]
         let (program, stdout) = (self.path.clone(), Stdio::null());
+        let sanitized = sanitized_environment(environment);
         let mut command = match &self.launch {
             Launch::Scope(bus) => {
                 let mut command = tokio::process::Command::new("systemd-run");
@@ -143,13 +151,13 @@ impl ShimImage {
                     .args(["--user", "--scope", "--collect", "--quiet", "--"])
                     .arg(program)
                     .env_clear()
-                    .envs(environment)
+                    .envs(sanitized.as_ref())
                     .envs(bus);
                 command
             }
             Launch::Direct => {
                 let mut command = tokio::process::Command::new(program);
-                command.env_clear().envs(environment);
+                command.env_clear().envs(sanitized.as_ref());
                 command
             }
             Launch::Refused(_) => return Err("EXECUTOR_BACKGROUND_START_FAILED"),
@@ -177,10 +185,11 @@ pub(crate) async fn probe_transient_scope(
         .iter()
         .filter_map(|key| std::env::var(key).ok().map(|value| ((*key).into(), value)))
         .collect();
+    let sanitized = sanitized_environment(environment);
     let probe = tokio::process::Command::new("systemd-run")
         .args(["--user", "--scope", "--collect", "--quiet", "--", "true"])
         .env_clear()
-        .envs(environment)
+        .envs(sanitized.as_ref())
         .envs(&bus)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -228,7 +237,7 @@ pub(crate) async fn execute(
             .await
         }
         api::BackgroundAction::Tail => {
-            let wait = tail_wait(op.wait_seconds, deadline);
+            let wait = tail_wait(op.wait_seconds, deadline)?;
             blocking(move || tail(&identity, &op, wait, &cancel)).await
         }
         api::BackgroundAction::Cancel => {
@@ -286,13 +295,15 @@ async fn start(
     deadline: DateTime<Utc>,
     cancel: CancellationToken,
 ) -> Result<Value, &'static str> {
+    if cancel.is_cancelled() {
+        return Err("EXECUTOR_BACKGROUND_START_FAILED");
+    }
+    let timeout_secs = resolve_timeout_secs(op.timeout)?;
+    if deadline <= Utc::now() {
+        return Err("EXECUTOR_BACKGROUND_START_FAILED");
+    }
     let (sandbox, target) = confinement;
     let cmd = op.cmd.ok_or("EXECUTOR_BACKGROUND_START_FAILED")?;
-    let timeout_secs = op
-        .timeout
-        .and_then(|t| u64::try_from(t).ok())
-        .filter(|t| *t > 0)
-        .unwrap_or(DEFAULT_TIMEOUT_SECS);
     let working_directory = op.working_directory.unwrap_or_else(|| ".".into());
     let container_cwd = identity.path.join(relative(&working_directory)?);
     let task_id = op.task_id;
@@ -306,7 +317,8 @@ async fn start(
     let Some((task, cwd)) = prepared? else {
         return Ok(json!({"started": false}));
     };
-    let forwarded = container::forwarded_env(&environment);
+    let sanitized_env = sanitized_environment(&environment);
+    let forwarded = container::forwarded_env(sanitized_env.as_ref());
     let container_environment: BTreeMap<String, String> = container::client_env()
         .into_iter()
         .chain(forwarded.clone())
@@ -322,16 +334,21 @@ async fn start(
             }),
         },
         None => Spawn {
-            environment: sandbox.as_ref().map_or(&environment, |plan| &plan.env),
+            environment: sandbox
+                .as_ref()
+                .map_or(sanitized_env.as_ref(), |plan| &plan.env),
             sandbox: sandbox.as_ref(),
             container: None,
         },
     };
-    let outcome = launch(&task, cwd, &shim, spawn, timeout_secs, deadline, cancel).await;
-    if outcome.is_err() {
-        let _ = tokio::task::spawn_blocking(move || abort(&identity, &task_id)).await;
+    let is_container = target.is_some();
+    match launch(&task, cwd, &shim, spawn, timeout_secs, deadline, cancel).await {
+        LaunchOutcome::Started => Ok(json!({"started": true})),
+        LaunchOutcome::Failed { code, child } => {
+            abort_launch(identity, task_id, child, is_container).await;
+            Err(code)
+        }
     }
-    outcome.map(|()| json!({"started": true}))
 }
 
 fn prepare(
@@ -364,12 +381,29 @@ fn prepare(
         .and_then(|mut file| {
             file.write_all(cmd.as_bytes())
                 .and_then(|()| file.sync_all())
-        });
+        })
+        .and_then(|()| task.dir.open_with(LOCK_FILE, &options).map(|_| ()));
     if written.is_err() {
         let _ = root.remove_dir_all(task_id);
         return Err("EXECUTOR_BACKGROUND_START_FAILED");
     }
     Ok(Some((task, OwnedFd::from(cwd))))
+}
+
+enum LaunchOutcome {
+    Started,
+    Failed {
+        code: &'static str,
+        child: Option<tokio::process::Child>,
+    },
+}
+
+fn resolve_timeout_secs(timeout: Option<i64>) -> Result<u64, &'static str> {
+    match timeout {
+        None => Ok(DEFAULT_TIMEOUT_SECS),
+        Some(t) if t > 0 => u64::try_from(t).map_err(|_| "INVALID_TIMEOUT"),
+        Some(_) => Err("INVALID_TIMEOUT"),
+    }
 }
 
 async fn launch(
@@ -380,8 +414,17 @@ async fn launch(
     timeout_secs: u64,
     deadline: DateTime<Utc>,
     cancel: CancellationToken,
-) -> Result<(), &'static str> {
-    let mut command = shim.command(spawn.environment)?;
+) -> LaunchOutcome {
+    if cancel.is_cancelled() || deadline <= Utc::now() {
+        return LaunchOutcome::Failed {
+            code: "EXECUTOR_BACKGROUND_START_FAILED",
+            child: None,
+        };
+    }
+    let mut command = match shim.command(spawn.environment) {
+        Ok(command) => command,
+        Err(code) => return LaunchOutcome::Failed { code, child: None },
+    };
     command
         .args(["worker", "bg-shim", "--task-dir"])
         .arg(&task.path)
@@ -402,11 +445,19 @@ async fn launch(
             command.arg("--container-env").arg(key);
         }
     }
-    let mut child = command
+    let mut child = match command
         .stdin(Stdio::from(cwd))
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "EXECUTOR_BACKGROUND_START_FAILED")?;
+    {
+        Ok(child) => child,
+        Err(_) => {
+            return LaunchOutcome::Failed {
+                code: "EXECUTOR_BACKGROUND_START_FAILED",
+                child: None,
+            };
+        }
+    };
     let wait = (deadline - Utc::now())
         .to_std()
         .unwrap_or_default()
@@ -414,22 +465,198 @@ async fn launch(
     let started = tokio::time::Instant::now();
     loop {
         if task.dir.exists(MANIFEST_FILE) {
-            return Ok(());
+            return LaunchOutcome::Started;
         }
         let exited = child.try_wait().ok().flatten().is_some();
         if exited || cancel.is_cancelled() || started.elapsed() >= wait {
             return if task.dir.exists(MANIFEST_FILE) {
-                Ok(())
+                LaunchOutcome::Started
             } else {
-                Err("EXECUTOR_BACKGROUND_START_FAILED")
+                LaunchOutcome::Failed {
+                    code: "EXECUTOR_BACKGROUND_START_FAILED",
+                    child: Some(child),
+                }
             };
         }
         tokio::time::sleep(START_POLL).await;
     }
 }
 
-fn abort(identity: &WorkdirIdentity, task_id: &str) {
-    kill_supervisor(identity, task_id);
+enum AbortStep {
+    Removed,
+    LockHeld {
+        has_manifest: bool,
+        signaled_term: bool,
+    },
+}
+
+async fn abort_launch(
+    identity: Arc<WorkdirIdentity>,
+    task_id: String,
+    mut child: Option<tokio::process::Child>,
+    is_container: bool,
+) {
+    {
+        let identity = identity.clone();
+        let task_id = task_id.clone();
+        let _ = tokio::task::spawn_blocking(move || write_abort_fence(&identity, &task_id)).await;
+    }
+    let started = tokio::time::Instant::now();
+    let abort_wait = if is_container {
+        CONTAINER_ABORT_TERM_GRACE + ABORT_WAIT
+    } else {
+        ABORT_WAIT
+    };
+    let mut term_sent_at: Option<tokio::time::Instant> = None;
+    let mut removed = false;
+    loop {
+        if let Some(proc) = child.as_mut()
+            && matches!(proc.try_wait(), Ok(Some(_)))
+        {
+            child = None;
+        }
+        let elapsed_past_grace =
+            term_sent_at.is_some_and(|at| at.elapsed() >= CONTAINER_ABORT_TERM_GRACE);
+        let step = {
+            let identity = identity.clone();
+            let task_id = task_id.clone();
+            let term_already_sent = term_sent_at.is_some();
+            tokio::task::spawn_blocking(move || {
+                abort_step(
+                    &identity,
+                    &task_id,
+                    is_container,
+                    term_already_sent,
+                    elapsed_past_grace,
+                )
+            })
+            .await
+            .unwrap_or(AbortStep::LockHeld {
+                has_manifest: false,
+                signaled_term: term_sent_at.is_some(),
+            })
+        };
+        match step {
+            AbortStep::Removed => {
+                removed = true;
+                break;
+            }
+            AbortStep::LockHeld {
+                has_manifest,
+                signaled_term,
+            } => {
+                if signaled_term && term_sent_at.is_none() {
+                    term_sent_at = Some(tokio::time::Instant::now());
+                }
+                if !has_manifest && let Some(proc) = child.as_mut() {
+                    if matches!(proc.try_wait(), Ok(Some(_))) {
+                        child = None;
+                    } else if let Some(pid) = proc.id().and_then(safe_pid) {
+                        if is_container {
+                            if term_sent_at.is_none() {
+                                let _ = signal_process(pid, Signal::TERM);
+                                term_sent_at = Some(tokio::time::Instant::now());
+                            }
+                        } else if is_safe_process_group(pid) {
+                            if let Err(err) = kill_process_group(pid, Signal::KILL)
+                                && err != Errno::SRCH
+                            {
+                                let _ = signal_process(pid, Signal::KILL);
+                            }
+                        } else {
+                            let _ = signal_process(pid, Signal::KILL);
+                        }
+                    }
+                }
+            }
+        }
+        if started.elapsed() >= abort_wait {
+            break;
+        }
+        tokio::time::sleep(ABORT_POLL).await;
+    }
+    if !removed {
+        let identity = identity.clone();
+        let task_id = task_id.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            kill_supervisor(&identity, &task_id);
+            remove_task_dir(&identity, &task_id);
+        })
+        .await;
+    }
+    if let Some(child) = child {
+        reap_child(child, term_sent_at.is_none()).await;
+    }
+}
+
+async fn reap_child(mut child: tokio::process::Child, send_term: bool) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    if send_term && let Some(pid) = child.id().and_then(safe_pid) {
+        let _ = signal_process(pid, Signal::TERM);
+    }
+    if tokio::time::timeout(CHILD_REAP_WAIT, child.wait())
+        .await
+        .is_ok()
+    {
+        return;
+    }
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(CHILD_REAP_WAIT, child.wait()).await;
+}
+
+fn write_abort_fence(identity: &WorkdirIdentity, task_id: &str) {
+    if let Ok(Some(task)) = TaskDir::open(identity, task_id) {
+        let _ = write_private(&task.dir, ABORTED_FILE, b"1");
+    }
+}
+
+fn abort_step(
+    identity: &WorkdirIdentity,
+    task_id: &str,
+    is_container: bool,
+    term_already_sent: bool,
+    escalate_to_kill: bool,
+) -> AbortStep {
+    let Ok(Some(task)) = TaskDir::open(identity, task_id) else {
+        return AbortStep::Removed;
+    };
+    let Ok(lock) = task.dir.open(LOCK_FILE) else {
+        remove_task_dir(identity, task_id);
+        return AbortStep::Removed;
+    };
+    if rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive).is_ok() {
+        remove_task_dir(identity, task_id);
+        drop(lock);
+        return AbortStep::Removed;
+    }
+    if let Some(pid) = manifest_pid(&task) {
+        if is_container && !escalate_to_kill {
+            if !term_already_sent {
+                let _ = signal_group(pid, Signal::TERM);
+            }
+            return AbortStep::LockHeld {
+                has_manifest: true,
+                signaled_term: true,
+            };
+        }
+        let _ = signal_group(pid, Signal::KILL);
+        return AbortStep::LockHeld {
+            has_manifest: true,
+            signaled_term: term_already_sent,
+        };
+    }
+    AbortStep::LockHeld {
+        has_manifest: false,
+        signaled_term: term_already_sent,
+    }
+}
+
+fn remove_task_dir(identity: &WorkdirIdentity, task_id: &str) {
+    if let Ok(Some(task)) = TaskDir::open(identity, task_id) {
+        let _ = task.dir.remove_file(COMMAND_FILE);
+    }
     if let Ok(root) = bg_root(identity) {
         let _ = root.remove_dir_all(task_id);
     }
@@ -439,7 +666,7 @@ fn kill_supervisor(identity: &WorkdirIdentity, task_id: &str) {
     if let Ok(Some(task)) = TaskDir::open(identity, task_id)
         && let Some(pid) = supervisor_pid(&task)
     {
-        let _ = kill_process_group(pid, Signal::KILL);
+        let _ = signal_group(pid, Signal::KILL);
     }
 }
 
@@ -488,19 +715,39 @@ fn manifest_pid(task: &TaskDir) -> Option<Pid> {
     pid_of(manifest(task).as_ref())
 }
 
-fn pid_of(manifest: Option<&TaskManifest>) -> Option<Pid> {
-    Pid::from_raw(i32::try_from(manifest?.pid).ok()?)
+fn safe_pid(raw: u32) -> Option<Pid> {
+    let raw = i32::try_from(raw).ok()?;
+    (raw > 1).then(|| Pid::from_raw(raw)).flatten()
 }
 
-fn tail_wait(wait_seconds: Option<i64>, deadline: DateTime<Utc>) -> Duration {
-    let requested = wait_seconds
-        .and_then(|seconds| u64::try_from(seconds).ok())
-        .map_or(Duration::ZERO, Duration::from_secs);
+fn is_safe_process_group(pid: Pid) -> bool {
+    pid.as_raw_nonzero().get() > 1 && pid != getpgrp() && getpgid(Some(pid)) == Ok(pid)
+}
+
+fn signal_group(pid: Pid, signal: Signal) -> bool {
+    is_safe_process_group(pid) && kill_process_group(pid, signal).is_ok()
+}
+
+fn signal_process(pid: Pid, signal: Signal) -> bool {
+    pid.as_raw_nonzero().get() > 1 && pid != getpid() && kill_process(pid, signal).is_ok()
+}
+
+fn pid_of(manifest: Option<&TaskManifest>) -> Option<Pid> {
+    safe_pid(manifest?.pid)
+}
+
+fn tail_wait(wait_seconds: Option<i64>, deadline: DateTime<Utc>) -> Result<Duration, &'static str> {
+    let requested = match wait_seconds {
+        None => Duration::ZERO,
+        Some(seconds) => u64::try_from(seconds)
+            .map(Duration::from_secs)
+            .map_err(|_| "INVALID_TIMEOUT")?,
+    };
     let until_deadline = (deadline - Utc::now())
         .to_std()
         .unwrap_or_default()
         .saturating_sub(TAIL_DEADLINE_MARGIN);
-    requested.min(until_deadline)
+    Ok(requested.min(until_deadline))
 }
 
 fn tail(
@@ -652,7 +899,7 @@ fn encoded_len(text: &str) -> usize {
 fn cancel_task(identity: &WorkdirIdentity, task_id: &str) -> Result<Value, &'static str> {
     let signaled = match TaskDir::open(identity, task_id)? {
         Some(task) => match liveness(&task) {
-            Liveness::Running(Some(pid)) => kill_process_group(pid, Signal::TERM).is_ok(),
+            Liveness::Running(Some(pid)) => signal_group(pid, Signal::TERM),
             _ => false,
         },
         None => false,
@@ -686,7 +933,7 @@ fn collect(identity: &WorkdirIdentity, now: SystemTime, retention: Duration, bud
             continue;
         }
         if let Some(pid) = task.pid {
-            let _ = kill_process_group(pid, Signal::KILL);
+            let _ = signal_group(pid, Signal::KILL);
         }
         if root.remove_dir_all(&task.task_id).is_ok() {
             total -= task.bytes;
@@ -1557,4 +1804,469 @@ mod tests {
         assert!(elapsed < Duration::from_millis(2500), "took {elapsed:?}");
     }
 
+    #[tokio::test]
+    async fn aborted_launch_waits_for_lock_and_prevents_unmanifested_shim_from_running() {
+        let fixture = fixture().await;
+        let marker = fixture.work.join("orphan-lock.txt");
+        let cmd = format!("echo ORPHAN > '{}'; sleep 30", marker.display());
+        let (task, cwd) = prepare(&fixture.identity, "race-lock", ".", &cmd)
+            .unwrap()
+            .unwrap();
+        let lock = task.dir.open(LOCK_FILE).unwrap();
+        rustix::fs::flock(&lock, FlockOperation::LockExclusive).unwrap();
+
+        let child = tokio::process::Command::new(shim_binary())
+            .args(["worker", "bg-shim", "--task-dir"])
+            .arg(&task.path)
+            .args(["--timeout-secs", "30"])
+            .stdin(Stdio::from(cwd))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let identity = fixture.identity.clone();
+        let abort_task = tokio::spawn(async move {
+            abort_launch(identity, "race-lock".into(), Some(child), false).await;
+        });
+
+        wait_for(|| task.dir.exists(ABORTED_FILE)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            fixture.task("race-lock").is_some(),
+            "abort must wait for task.lock before removing the task directory"
+        );
+        assert!(!task.dir.exists(MANIFEST_FILE));
+
+        drop(lock);
+        abort_task.await.unwrap();
+        assert!(fixture.task("race-lock").is_none());
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!marker.exists(), "aborted shim must never execute cmd.sh");
+    }
+
+    #[tokio::test]
+    async fn cancelled_launch_before_manifest_leaves_no_dir_or_orphan() {
+        let fixture = fixture().await;
+        let marker = fixture.work.join("orphan-cancel.txt");
+        let cmd = format!("sleep 0.2; echo ORPHAN > '{}'", marker.display());
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let res = fixture
+            .run_with(
+                operation("start", "c1", json!({"cmd": cmd})),
+                far_deadline(),
+                cancel,
+            )
+            .await;
+        assert_eq!(res, Err("EXECUTOR_BACKGROUND_START_FAILED"));
+        assert!(fixture.task("c1").is_none());
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(
+            !marker.exists(),
+            "cancelled launch must never leave an orphaned command running"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn abort_step_in_container_mode_sends_sigterm_before_sigkill() {
+        use std::os::unix::process::CommandExt;
+
+        let fixture = fixture().await;
+        let marker = fixture.work.join("got-term.txt");
+        let trap_ready = fixture.work.join("trap-ready.txt");
+        let (task, _cwd) = prepare(&fixture.identity, "race-container", ".", "sleep 30")
+            .unwrap()
+            .unwrap();
+        let lock = task.dir.open(LOCK_FILE).unwrap();
+        rustix::fs::flock(&lock, FlockOperation::LockExclusive).unwrap();
+
+        let script = format!(
+            "trap 'echo got-term > \"{}\"; exit 0' TERM; : > \"{}\"; sleep 60",
+            marker.display(),
+            trap_ready.display()
+        );
+        let mut proc = std::process::Command::new("/bin/bash")
+            .args(["-c", &script])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let manifest = TaskManifest {
+            pid: proc.id(),
+            started_at: Utc::now().to_rfc3339(),
+            timeout_secs: 60,
+        };
+        write_private(
+            &task.dir,
+            MANIFEST_FILE,
+            &serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        wait_for(|| trap_ready.exists()).await;
+
+        let step = abort_step(&fixture.identity, "race-container", true, false, false);
+        assert!(matches!(
+            step,
+            AbortStep::LockHeld {
+                has_manifest: true,
+                signaled_term: true,
+            }
+        ));
+        wait_for(|| marker.exists()).await;
+        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "got-term");
+        let status = proc.wait().unwrap();
+        assert!(status.success());
+
+        drop(lock);
+        assert!(matches!(
+            abort_step(&fixture.identity, "race-container", true, true, false),
+            AbortStep::Removed
+        ));
+        assert!(fixture.task("race-container").is_none());
+    }
+
+    #[test]
+    fn resolve_timeout_secs_rejects_non_positive_and_defaults_none() {
+        assert_eq!(resolve_timeout_secs(None), Ok(DEFAULT_TIMEOUT_SECS));
+        assert_eq!(resolve_timeout_secs(Some(1)), Ok(1));
+        assert_eq!(resolve_timeout_secs(Some(7200)), Ok(7200));
+        for bad in [0, -1, -60, i64::MIN] {
+            assert_eq!(resolve_timeout_secs(Some(bad)), Err("INVALID_TIMEOUT"));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_start_timeout_fails_before_creating_task_dir() {
+        let fixture = fixture().await;
+        for bad in [0, -1, -300, i64::MIN] {
+            let res = fixture
+                .run(operation(
+                    "start",
+                    "bad-timeout",
+                    json!({"cmd": "echo SHOULD_NOT_RUN", "timeout": bad}),
+                ))
+                .await;
+            assert_eq!(res, Err("INVALID_TIMEOUT"));
+            assert!(
+                fixture.task("bad-timeout").is_none(),
+                "invalid timeout {bad} must fail before prepare() creates a task directory"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn negative_tail_wait_seconds_is_refused() {
+        let fixture = fixture().await;
+        assert_eq!(
+            tail_wait(None, far_deadline()),
+            Ok(Duration::ZERO),
+            "omitted wait_seconds stays zero"
+        );
+        assert_eq!(
+            tail_wait(Some(0), far_deadline()),
+            Ok(Duration::ZERO),
+            "zero wait_seconds stays valid"
+        );
+        assert_eq!(tail_wait(Some(-1), far_deadline()), Err("INVALID_TIMEOUT"));
+        fixture.start("tw1", "true").await;
+        assert_eq!(
+            fixture
+                .run(operation("tail", "tw1", json!({"wait_seconds": -5})))
+                .await,
+            Err("INVALID_TIMEOUT")
+        );
+    }
+
+    #[tokio::test]
+    async fn pre_cancelled_and_expired_start_never_create_task_dir_or_spawn() {
+        let fixture = fixture().await;
+        let marker = fixture.work.join("never.txt");
+        let cmd = format!("echo RAN > '{}'", marker.display());
+
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let res = fixture
+            .run_with(
+                operation("start", "pre-cancel", json!({"cmd": cmd})),
+                far_deadline(),
+                cancel,
+            )
+            .await;
+        assert_eq!(res, Err("EXECUTOR_BACKGROUND_START_FAILED"));
+        assert!(fixture.task("pre-cancel").is_none());
+
+        let expired = Utc::now() - chrono::Duration::seconds(1);
+        let res = fixture
+            .run_with(
+                operation("start", "pre-expired", json!({"cmd": cmd})),
+                expired,
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(res, Err("EXECUTOR_BACKGROUND_START_FAILED"));
+        assert!(fixture.task("pre-expired").is_none());
+        assert!(!marker.exists());
+    }
+
+    #[tokio::test]
+    async fn launch_rechecks_cancel_and_deadline_before_spawning() {
+        let fixture = fixture().await;
+        let marker = fixture.work.join("launch-never.txt");
+        let cmd = format!("echo RAN > '{}'", marker.display());
+        let (task, cwd) = prepare(&fixture.identity, "l-cancel", ".", &cmd)
+            .unwrap()
+            .unwrap();
+        let env = BTreeMap::new();
+        let spawn = Spawn {
+            environment: &env,
+            sandbox: None,
+            container: None,
+        };
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let outcome = launch(&task, cwd, &fixture.shim, spawn, 30, far_deadline(), cancel).await;
+        assert!(matches!(
+            outcome,
+            LaunchOutcome::Failed {
+                code: "EXECUTOR_BACKGROUND_START_FAILED",
+                child: None,
+            }
+        ));
+        let (task2, cwd2) = prepare(&fixture.identity, "l-expired", ".", &cmd)
+            .unwrap()
+            .unwrap();
+        let spawn2 = Spawn {
+            environment: &env,
+            sandbox: None,
+            container: None,
+        };
+        let outcome2 = launch(
+            &task2,
+            cwd2,
+            &fixture.shim,
+            spawn2,
+            30,
+            Utc::now() - chrono::Duration::seconds(1),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(matches!(
+            outcome2,
+            LaunchOutcome::Failed {
+                code: "EXECUTOR_BACKGROUND_START_FAILED",
+                child: None,
+            }
+        ));
+        assert!(!marker.exists());
+    }
+
+    #[tokio::test]
+    async fn background_env_sanitizes_dangerous_vars_and_keeps_safe_and_bundle_vars() {
+        let fixture = fixture().await;
+        let dirty_env = BTreeMap::from([
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+            ("SAFE_KEY".to_owned(), "kept".to_owned()),
+            (
+                "CLOUDTHINKER_SKILL_BUNDLES".to_owned(),
+                "/bundles".to_owned(),
+            ),
+            ("BASH_ENV".to_owned(), "/evil".to_owned()),
+            ("ENV".to_owned(), "/evil".to_owned()),
+            (
+                "BASH_FUNC_pwn%%".to_owned(),
+                "() { echo pwned; }".to_owned(),
+            ),
+            ("LD_PRELOAD".to_owned(), "/nonexistent.so".to_owned()),
+            ("LD_LIBRARY_PATH".to_owned(), "/evil".to_owned()),
+            ("LD_AUDIT".to_owned(), "/evil.so".to_owned()),
+            ("LD_DYNAMIC_WEAK".to_owned(), "1".to_owned()),
+            ("DYLD_INSERT_LIBRARIES".to_owned(), "/evil.dylib".to_owned()),
+            ("SHELLOPTS".to_owned(), "xtrace".to_owned()),
+            ("BASHOPTS".to_owned(), "extglob".to_owned()),
+            ("PROMPT_COMMAND".to_owned(), "echo pwned".to_owned()),
+            ("PS4".to_owned(), "$(echo pwned)".to_owned()),
+            ("CDPATH".to_owned(), "/evil".to_owned()),
+            ("GLOBIGNORE".to_owned(), "*".to_owned()),
+            ("IFS".to_owned(), ":".to_owned()),
+        ]);
+
+        // Verify ShimImage::command strips dangerous vars for direct & sandbox envs.
+        let cmd = fixture.shim.command(&dirty_env).unwrap();
+        let envs: BTreeMap<_, _> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.is_some()))
+            .collect();
+        assert_eq!(envs.get("SAFE_KEY"), Some(&true));
+        assert_eq!(envs.get("CLOUDTHINKER_SKILL_BUNDLES"), Some(&true));
+        for forbidden in [
+            "BASH_ENV",
+            "ENV",
+            "BASH_FUNC_pwn%%",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "LD_AUDIT",
+            "LD_DYNAMIC_WEAK",
+            "DYLD_INSERT_LIBRARIES",
+            "SHELLOPTS",
+            "BASHOPTS",
+            "PROMPT_COMMAND",
+            "PS4",
+            "CDPATH",
+            "GLOBIGNORE",
+            "IFS",
+        ] {
+            assert_ne!(
+                envs.get(forbidden),
+                Some(&true),
+                "expected {forbidden} stripped by ShimImage::command"
+            );
+        }
+
+        // Verify a real spawned background command sees safe + bundle vars and none of the dangerous ones.
+        execute(
+            fixture.identity.clone(),
+            fixture.shim.clone(),
+            operation("start", "env-check", json!({"cmd": "env | sort"})),
+            dirty_env,
+            (None, None),
+            far_deadline(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let (stdout, _, code, _) = fixture.drain("env-check").await;
+        assert_eq!(code, 0);
+        assert!(stdout.contains("SAFE_KEY=kept"), "{stdout}");
+        assert!(
+            stdout.contains("CLOUDTHINKER_SKILL_BUNDLES=/bundles"),
+            "{stdout}"
+        );
+        for forbidden in [
+            "BASH_ENV=",
+            "ENV=",
+            "BASH_FUNC_",
+            "LD_PRELOAD=",
+            "LD_LIBRARY_PATH=",
+            "LD_AUDIT=",
+            "LD_DYNAMIC_WEAK=",
+            "DYLD_INSERT_LIBRARIES=",
+            "SHELLOPTS=",
+            "BASHOPTS=",
+            "PROMPT_COMMAND=",
+            "PS4=",
+            "CDPATH=",
+            "GLOBIGNORE=",
+            "IFS=",
+        ] {
+            assert!(
+                !stdout.contains(forbidden),
+                "leaked {forbidden} in background stdout: {stdout}"
+            );
+        }
+    }
+
+    #[test]
+    fn safe_pid_and_group_guards_reject_init_worker_group_and_non_leaders() {
+        assert_eq!(safe_pid(0), None);
+        assert_eq!(safe_pid(1), None);
+        assert_eq!(safe_pid(u32::MAX), None);
+        assert_eq!(safe_pid((i32::MAX as u32) + 1), None);
+        assert!(safe_pid(2).is_some());
+
+        let init_manifest = TaskManifest {
+            pid: 1,
+            started_at: Utc::now().to_rfc3339(),
+            timeout_secs: 60,
+        };
+        assert_eq!(pid_of(Some(&init_manifest)), None);
+
+        let init = Pid::from_raw(1).unwrap();
+        assert!(!is_safe_process_group(init));
+        assert!(!signal_group(init, Signal::KILL));
+        assert!(!signal_process(init, Signal::KILL));
+
+        let own_group = getpgrp();
+        assert!(!is_safe_process_group(own_group));
+        assert!(!signal_group(own_group, Signal::KILL));
+        assert!(!signal_process(getpid(), Signal::KILL));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn abort_launch_kills_non_leader_child_without_signaling_worker_group() {
+        let fixture = fixture().await;
+        let (task, _cwd) = prepare(&fixture.identity, "non-leader", ".", "sleep 30")
+            .unwrap()
+            .unwrap();
+        let lock = task.dir.open(LOCK_FILE).unwrap();
+        rustix::fs::flock(&lock, FlockOperation::LockExclusive).unwrap();
+
+        // Spawn a child intentionally left in our own process group (no setsid/process_group(0)).
+        let child = tokio::process::Command::new("/bin/sleep")
+            .arg("60")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let child_pid = child.id().and_then(safe_pid).unwrap();
+        assert_eq!(getpgid(Some(child_pid)), Ok(getpgrp()));
+        assert!(!is_safe_process_group(child_pid));
+
+        let identity = fixture.identity.clone();
+        let abort_task = tokio::spawn(async move {
+            abort_launch(identity, "non-leader".into(), Some(child), false).await;
+        });
+
+        wait_for(|| rustix::process::test_kill_process(child_pid).is_err()).await;
+        drop(lock);
+        abort_task.await.unwrap();
+        assert!(fixture.task("non-leader").is_none());
+    }
+
+    #[tokio::test]
+    async fn page_and_fit_handle_nul_bytes_without_stalling() {
+        let fixture = fixture().await;
+        bg_root(&fixture.identity)
+            .unwrap()
+            .create_dir("nul-page")
+            .unwrap();
+        let task = fixture.task("nul-page").unwrap();
+        task.dir.write(EXIT_FILE, b"0").unwrap();
+        // Fill stdout past one page of NUL bytes (each encodes to 6 JSON bytes: \u0000).
+        let stdout_bytes = vec![0u8; 200_000];
+        let stderr_bytes = vec![0u8; 100];
+        task.dir.write(STDOUT_FILE, &stdout_bytes).unwrap();
+        task.dir.write(STDERR_FILE, &stderr_bytes).unwrap();
+
+        let (mut offset, mut stderr_offset) = (0u64, 0u64);
+        let mut exited = None;
+        for _ in 0..10 {
+            let page_val = page_of(&task, offset, stderr_offset).unwrap();
+            assert!(serde_json::to_vec(&page_val).unwrap().len() <= PAGE_ENCODED_BYTES);
+            let next_offset = page_val["new_offset"].as_u64().unwrap();
+            let next_stderr = page_val["new_stderr_offset"].as_u64().unwrap();
+            assert!(
+                next_offset > offset || next_stderr > stderr_offset,
+                "pagination stalled at ({offset}, {stderr_offset})"
+            );
+            offset = next_offset;
+            stderr_offset = next_stderr;
+            exited = page_val["exit_code"].as_i64();
+            if exited.is_some() {
+                break;
+            }
+        }
+        assert_eq!(exited, Some(0));
+        assert_eq!(offset, stdout_bytes.len() as u64);
+        assert_eq!(stderr_offset, stderr_bytes.len() as u64);
+
+        // When budget < 8 and input starts with NUL, fit returns empty cleanly without looping.
+        assert_eq!(fit(b"\x00abc", 5), (String::new(), 0));
+    }
 }

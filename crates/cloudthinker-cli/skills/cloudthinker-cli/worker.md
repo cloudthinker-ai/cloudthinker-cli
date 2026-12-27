@@ -25,8 +25,9 @@ the served folder, which the container mounts at the same path. The container ha
 no capabilities, a read-only root, and no DNS. Its only way out is an egress proxy
 that allows the hosts on the self-hosted sandbox allowlist; an empty allowlist blocks all
 outbound access. A blocked request answers 403 with a line that starts
-`Blocked by the Worker egress policy:`; tell the user which host to ask an admin
-to add, and do not retry through another route. The worker needs Docker.
+`Blocked by the Worker egress policy:`; tell the user which host to add to the
+self-hosted sandbox allowlist under Settings > Sandboxes (or ask a workspace
+admin for a shared sandbox), and do not retry through another route. The worker needs Docker.
 Without it, `worker start`
 exits with code 2, and a command fails with `EXECUTOR_ISOLATION_UNAVAILABLE`; it
 never runs on the host instead.
@@ -55,10 +56,15 @@ running never expires. About every 25 days the server asks the worker to rotate;
 a worker that read its credential from the private store gets a new one, saves it,
 and keeps serving with no action from you. A credential from
 `CLOUDTHINKER_WORKER_TOKEN` is renewed by use but never replaced, so replace it
-yourself from the Sandboxes page. If a worker prints "This Worker's credential
-expired or was revoked" and exits with code 3, enroll it again with the command
-from the Sandboxes page. The systemd unit does not restart on exit code 3. A
-LaunchAgent cannot skip that restart, so unload it and enroll again.
+yourself from the Sandboxes page. Exit code 3 means the server refused the
+worker's credential or this machine's IP address. If the worker prints "This
+Worker's credential expired or was revoked", enroll it again with the command
+from Settings > Sandboxes. If it says this machine's address is not in the IP
+allowlist, add the address under Settings > Sandboxes (or ask a workspace admin
+for a shared sandbox) rather than enrolling again, because the credential is
+still valid. The systemd unit does not restart on exit code 3. A LaunchAgent
+cannot skip that restart, so unload it until the credential or IP allowlist is
+fixed.
 
 Pass `--label` to `worker start` to name the served folder. The Sandboxes page
 shows the label for each worker.

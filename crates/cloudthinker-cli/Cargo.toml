@@ -1,6 +1,6 @@
 [package]
 name = "cloudthinker-cli"
-version = "0.13.18"
+version = "0.13.20"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -21,6 +21,7 @@ clap = { workspace = true, features = ["string"] }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml_ng.workspace = true
 uuid.workspace = true
 rand.workspace = true
 sha2.workspace = true

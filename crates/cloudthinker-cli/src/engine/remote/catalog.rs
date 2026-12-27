@@ -760,5 +760,4 @@ mod tests {
         assert_eq!(many.len(), COMPLETION_LIMIT);
         assert_eq!(many[0], "~/many00/");
     }
-
 }

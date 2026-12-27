@@ -84,5 +84,6 @@ Your shell has no terminal, so the CLI cannot ask the user itself: `--yes` stand
 for the user's yes, and you must never pass it without one. Without a terminal the
 recent CLI log is not attached. If the machine cannot reach CloudThinker, use
 `cloudthinker doctor --report --out report.json --message "<the note>"` instead
-and ask the user to email the file to support@cloudthinker.io. Give the user the
-reference the send prints.
+and tell the user to follow the sharing instruction that command prints
+(CloudThinker support on CloudThinker Cloud, or their install administrator on
+a self-hosted install). Give the user the reference the send prints.

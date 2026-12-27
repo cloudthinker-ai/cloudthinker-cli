@@ -1,3 +1,19 @@
+## [0.13.20]
+
+- CLI error recovery now gives actionable next steps without dead ends: `chat` prints the server's workspace/organization BYOK guidance on model authentication failures; persistent 5xx errors point to `cloudthinker doctor --report`; `doctor --report` routes saved reports to your install administrator on self-hosted installs instead of `support@cloudthinker.io`; workspace-access errors under `CLOUDTHINKER_TOKEN` tell you to update the token instead of passing `--workspace`; `login --token` exits 3 without a crash report when a token reaches zero workspaces and gives a next step when rejected; PKCE browser login failures keep `--url`; `worker outpost archive` blockers point to the Settings > Sandboxes removal dialog and mention workspace admins only for restricted runs; worker target mismatches exit 2 naming the matching self-hosted sandbox ID; and `worker doctor`, the egress proxy, and worker credential messages reflect self-hosted sandbox ownership and Settings > Sandboxes (APT-6486).
+- Worker target mismatches now distinguish newly enrolled credentials from saved credentials and environment tokens, and truncated all-restricted sandbox archive blocker pages report both hidden blockers and remaining unshown runs (APT-6486).
+- Local worker containers now stay running during temporary Docker errors or timeouts instead of being torn down mid-command, keep shared containers safe while another assignment uses them, clean up cleanly during concurrent shutdown and failed starts, reclaim stopped or missing containers during idle cleanup, and read large Docker probe output without stalling startup (APT-6672).
+- Local worker receipt journals now stay safe during cleanup races, reject outdated delivery retries without corrupting saved results, remove stale result files on newer retries so folders clean up properly, and recover cleanly from interrupted writes (APT-6686).
+- CLI and Worker errors now name a step that works (APT-6799). `--quiet` on `policy export` and `review` says what to remove, also together with an unsupported `--format`.
+- One unusable worker credential file no longer blocks the other self-hosted sandboxes on the machine. The Worker warns about the skipped file, and the error or `cloudthinker worker doctor` gives the `chmod` command or the repair step for each file, and asks for the repair before a new enrollment.
+- A worker that the server registers under another self-hosted sandbox exits 3 with a step to get a new command, not a usage error. `worker outpost create` and `worker start --register` do the same for an unusable credential, without a crash report.
+- A failed browser sign-in, a run that loses its hold after a network problem, and an unusable worker credential say what to do next. The sign-in error code is in the message and in the CLI log.
+- A container that stops at start shows its last log line and the image to check.
+- Model key errors use the settings tab names Workspace BYOK and Organization BYOK.
+- `chat --stream` no longer exits 1 on every error event. It checks the run and exits with the run's real result, so a reply that finishes after a passing error exits 0. With `--json` the last line is always the run, on one line (APT-6327).
+- Local worker recursive file searches (`glob`, `glob_read`, `grep`, and filtered `list`) now skip VCS, dependency, and cache directories (`.git`, `node_modules`, `.venv`, `__pycache__`, `.next`) unless explicitly targeted or rooted under `output/`, report skipped directories in `glob`/`glob_read`/`grep` `message`, and prefilter non-matching `grep` files before line splitting (APT-6849).
+- Also ships the unpublished 0.13.18: Agent CLI retries loading session memory while the sandbox starts, without delaying your first prompt (APT-6552).
+
 ## [0.13.18]
 
 - Agent CLI retries loading session memory while the sandbox starts, without delaying your first prompt (APT-6552).

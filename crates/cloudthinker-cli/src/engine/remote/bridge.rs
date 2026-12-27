@@ -612,5 +612,4 @@ mod tests {
         let long = paste_name(7, 1, &"x".repeat(300), UploadKind::File);
         assert_eq!(long.len(), "7-0001-".len() + PASTE_NAME_MAX);
     }
-
 }

@@ -8,6 +8,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use reqwest::header::{DATE, HeaderMap, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{CtError, CtResult, origin_of, worker_types as api};
@@ -23,7 +24,16 @@ const UNAUTHORIZED_CODE: &str = "EXECUTOR_WORKER_UNAUTHORIZED";
 const UNAUTHORIZED_FALLBACK: &str = "This Worker's credential expired or was revoked. Enroll it again with the command from Settings > Sandboxes.";
 const LEASE_REFUSED: &str = "EXECUTOR_WORKER_UNAUTHORIZED: this run's lease is no longer valid";
 const REGISTRATION_INVALID_CODE: &str = "EXECUTOR_REGISTRATION_INVALID";
-const REGISTRATION_INVALID_LINE: &str = "This registration reference is wrong, expired or was already used. Get a new command in Settings > Sandboxes, or ask a workspace admin for one, then run `cloudthinker worker start --register <reference> --workdir <folder>`.";
+macro_rules! reenroll_step {
+    () => {
+        "Get a new command in Settings > Sandboxes, or ask a workspace admin for one, then run `cloudthinker worker start --register <reference> --workdir <folder>`."
+    };
+}
+pub const REGISTRATION_REENROLL_STEP: &str = reenroll_step!();
+const REGISTRATION_INVALID_LINE: &str = concat!(
+    "This registration reference is wrong, expired or was already used. ",
+    reenroll_step!()
+);
 const OUTDATED_CODE: &str = "EXECUTOR_WORKER_OUTDATED";
 const OUTPOSTS_DISABLED_CODE: &str = "EXECUTOR_OUTPOSTS_DISABLED";
 const OUTPOSTS_DISABLED_FALLBACK: &str = "Workers are turned off.";
@@ -44,11 +54,19 @@ pub enum ProbeFailure {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallKind {
+    Saas,
+    SelfHosted,
+    Enterprise,
+}
+
 #[derive(Debug, Clone)]
 pub struct OriginProbe {
     pub status: u16,
     pub skew: Option<chrono::Duration>,
     pub elapsed: Duration,
+    pub install_kind: Option<InstallKind>,
 }
 
 #[derive(Default)]
@@ -100,13 +118,20 @@ impl<'a> OperationIssuance<'a> {
     }
 }
 
+struct LeasedClient {
+    worker: Uuid,
+    fence: i64,
+    lease_token_digest: [u8; 32],
+    api: cloudthinker_api::Client,
+}
+
 #[derive(Clone)]
 pub struct WorkerClient {
     origin: String,
     cli_version: String,
     wire: Arc<RwLock<Wire>>,
     observed: Arc<Observed>,
-    leased: Arc<Mutex<HashMap<(Uuid, i64), cloudthinker_api::Client>>>,
+    leased: Arc<Mutex<HashMap<Uuid, LeasedClient>>>,
 }
 
 impl WorkerClient {
@@ -130,14 +155,26 @@ impl WorkerClient {
         fence: i64,
         lease_token: &str,
     ) -> CtResult<cloudthinker_api::Client> {
+        let lease_token_digest: [u8; 32] = Sha256::digest(lease_token.as_bytes()).into();
         let mut leased = self.leased.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(api) = leased.get(&(assignment, fence)) {
-            return Ok(api.clone());
+        if let Some(entry) = leased.get(&assignment)
+            && entry.worker == worker
+            && entry.fence == fence
+            && entry.lease_token_digest == lease_token_digest
+        {
+            return Ok(entry.api.clone());
         }
         let headers = lease_headers(&self.cli_version, worker, fence, lease_token)?;
         let api = client_for_origin(&self.origin, headers)?.api;
-        leased.retain(|(id, _), _| *id != assignment);
-        leased.insert((assignment, fence), api.clone());
+        leased.insert(
+            assignment,
+            LeasedClient {
+                worker,
+                fence,
+                lease_token_digest,
+                api: api.clone(),
+            },
+        );
         Ok(api)
     }
 
@@ -167,7 +204,7 @@ impl WorkerClient {
         self.leased
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(id, _), _| *id != assignment);
+            .remove(&assignment);
     }
 
     fn wire(&self) -> Wire {
@@ -654,17 +691,37 @@ pub async fn probe_origin(base_url: &str) -> Result<OriginProbe, ProbeFailure> {
         .map_err(|error| probe_failure(&error))?;
     let elapsed = started.elapsed();
     let midpoint = sent + chrono::Duration::from_std(elapsed / 2).unwrap_or_default();
+    let status = response.status().as_u16();
     let skew = response
         .headers()
         .get(DATE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| DateTime::parse_from_rfc2822(value).ok())
         .map(|server| server.with_timezone(&Utc).signed_duration_since(midpoint));
+    let install_kind = if (200..300).contains(&status) {
+        read_capped(response, 4096)
+            .await
+            .ok()
+            .and_then(|bytes| parse_install_kind(&bytes))
+    } else {
+        None
+    };
     Ok(OriginProbe {
-        status: response.status().as_u16(),
+        status,
         skew,
         elapsed,
+        install_kind,
     })
+}
+
+fn parse_install_kind(bytes: &[u8]) -> Option<InstallKind> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    match value.get("install_kind")?.as_str()? {
+        "saas" => Some(InstallKind::Saas),
+        "self_hosted" => Some(InstallKind::SelfHosted),
+        "enterprise" => Some(InstallKind::Enterprise),
+        _ => None,
+    }
 }
 
 fn probe_failure(error: &reqwest::Error) -> ProbeFailure {

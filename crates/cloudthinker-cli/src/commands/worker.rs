@@ -2,7 +2,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use cloudthinker_client::auth::worker_store::{WorkerCredential, WorkerStore};
+use cloudthinker_client::auth::worker_store::{
+    WorkerCredential, WorkerStore, validate_worker_token,
+};
 use cloudthinker_client::{CtError, CtResult, worker_api::WorkerClient, worker_types as api};
 use serde::Serialize;
 use uuid::Uuid;
@@ -14,6 +16,7 @@ use crate::engine::{
     output,
 };
 
+#[cfg(unix)]
 #[path = "worker_credentials.rs"]
 mod worker_credentials;
 
@@ -356,14 +359,14 @@ async fn execute(base_url: &str, workspace: Option<&str>, args: WorkerArgs) -> C
                 WorkerClient::exchange(base_url, &created.registration.reference, CLI_VERSION)
                     .await?;
             if created.target.target_id != Some(boot.target_id) {
-                return Err(CtError::Protocol(
-                    "worker registration target mismatch".into(),
+                return Err(CtError::WorkerEnrollment(
+                    "the server enrolled this machine under another self-hosted sandbox, so nothing was saved. Get a new command from Settings > Sandboxes and run it on this machine.".into(),
                 ));
             }
             store.save(&WorkerCredential {
                 target_id: boot.target_id,
                 name: created.target.name.clone(),
-                token: boot.credential,
+                token: usable_token(boot.credential)?,
             })?;
             let human = output::outpost_created_line(&created.target.name, boot.target_id);
             let result = OutpostOutput {
@@ -571,7 +574,11 @@ async fn start(base_url: &str, workspace: Option<&str>, mut args: StartArgs) -> 
         ));
     }
     let store = WorkerStore::open_default(base_url)?;
-    let (credential, rotates) = resolve_credential(base_url, &store, &args).await?;
+    let (credential, origin) = resolve_credential(base_url, &store, &args).await?;
+    let rotates = matches!(
+        origin,
+        runtime::CredentialOrigin::Register | runtime::CredentialOrigin::Stored
+    );
     if args.background {
         if !rotates {
             return Err(CtError::Usage(
@@ -648,14 +655,14 @@ async fn start(base_url: &str, workspace: Option<&str>, mut args: StartArgs) -> 
     );
     let containers_executor = executor.clone();
     let rotation: Option<runtime::RotationHook> = rotates.then(|| {
-        let rotator = Arc::new(Rotator {
+        let rotator = Arc::new(Rotator::new(
             store,
-            client: client.clone(),
-            executor: executor.clone(),
-            target_id: credential.target_id,
-            name: credential.name.clone(),
-            token: std::sync::Mutex::new(credential.token.clone()),
-        });
+            client.clone(),
+            executor.clone(),
+            credential.target_id,
+            credential.name.clone(),
+            credential.token.clone(),
+        ));
         Arc::new(move || -> runtime::RotationFuture {
             let rotator = rotator.clone();
             Box::pin(async move { rotator.rotate().await })
@@ -718,7 +725,10 @@ async fn start(base_url: &str, workspace: Option<&str>, mut args: StartArgs) -> 
         executor,
         registration,
         signals,
-        credential.target_id,
+        runtime::ExpectedTarget {
+            id: credential.target_id,
+            origin,
+        },
         rotation,
     )
     .await;
@@ -751,13 +761,28 @@ struct PrunedRow {
     pruned: crate::worker::worktree::Pruned,
 }
 
+fn usable_token(token: String) -> CtResult<String> {
+    validate_worker_token(&token).map_err(|_| {
+        CtError::WorkerEnrollment("the registration returned an unusable worker credential, so nothing was saved. Get a new command from Settings > Sandboxes and run it on this machine.".into())
+    })?;
+    Ok(token)
+}
+
+pub(super) fn select_credential(store: &WorkerStore, selector: &str) -> CtResult<WorkerCredential> {
+    let selected = store.select(selector)?;
+    for file in selected.skipped {
+        crate::engine::output::warn(&format!("Skipped a saved worker credential: {file}."));
+    }
+    Ok(selected.credential)
+}
+
 #[cfg(unix)]
 fn state_directories(store: &WorkerStore, outpost: Option<&str>) -> CtResult<Vec<(Uuid, PathBuf)>> {
     let wanted = match outpost {
         None => None,
         Some(selector) => Some(match Uuid::parse_str(selector) {
             Ok(id) => id,
-            Err(_) => store.load(selector)?.target_id,
+            Err(_) => select_credential(store, selector)?.target_id,
         }),
     };
     let mut found = Vec::new();

@@ -27,6 +27,13 @@ impl WebPage {
             Self::Policy => "/policy",
         }
     }
+
+    pub fn query(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Incidents => &[("tab", "open")],
+            _ => &[],
+        }
+    }
 }
 
 pub fn build_web_url(
@@ -60,4 +67,18 @@ pub fn build_web_url(
         }
     }
     Ok(url.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WebPage, build_web_url};
+
+    #[test]
+    fn incidents_open_the_open_tab() {
+        let page = WebPage::Incidents;
+        assert_eq!(
+            build_web_url("https://app.example.com", page, None, page.query()).ok(),
+            Some("https://app.example.com/resolve/issues?tab=open".to_string())
+        );
+    }
 }
